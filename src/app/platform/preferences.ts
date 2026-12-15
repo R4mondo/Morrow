@@ -163,8 +163,6 @@ export interface Preferences {
   hiddenModules: SidebarModule[];
   // the order of what the sidebar shows, dragged in settings
   sidebarOrder: SidebarItem[];
-  // plugins in a vault only run on a computer where this was turned on
-  plugins: boolean;
   // the colour last picked for words, which ctrl shift h puts on again
   lastColor: { kind: 'text' | 'bg'; color: ColorName } | null;
 }
@@ -230,7 +228,6 @@ const defaults: Preferences = {
   webContent: true,
   hiddenModules: [],
   sidebarOrder: [...SIDEBAR_GROUPS.top, ...SIDEBAR_GROUPS.sections, ...SIDEBAR_GROUPS.bottom],
-  plugins: false,
   lastColor: null,
 };
 
@@ -378,7 +375,6 @@ function read(): Preferences {
           : '',
       spellcheck: parsed.spellcheck !== false,
       webContent: parsed.webContent !== false,
-      plugins: parsed.plugins === true,
       lastColor:
         parsed.lastColor &&
         (parsed.lastColor.kind === 'text' || parsed.lastColor.kind === 'bg') &&

@@ -132,23 +132,11 @@ export const ru: TranslationSchema = {
     sections: {
       language: 'Язык и регион',
       general: 'Общие',
-      plugins: 'Плагины',
       appearance: 'Оформление',
       assistant: 'Ассистент',
       sync: 'Синхронизация',
       vault: 'Хранилище и файлы',
       about: 'О программе',
-    },
-    plugins: {
-      allow: 'Включить плагины на этом компьютере',
-      allowHelp:
-        'Плагины — это JavaScript в папке .morrow/plugins этого хранилища. Они могут читать и менять любую заметку, как и сам Morrow, поэтому включайте только те, которым доверяете.',
-      none: 'В этом хранилище пока нет плагинов.',
-      folder: 'Открыть папку плагинов',
-      reload: 'Перезагрузить',
-      by: 'автор: {author}',
-      failed: 'Не удалось запустить: {error}',
-      installed: 'В этом хранилище',
     },
     pageParts: {
       databaseLimit: 'Сколько строк базы данных показывать сразу',

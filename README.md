@@ -103,8 +103,6 @@ https://github.com/user-attachments/assets/6e0859f6-08d0-4084-bb30-48cd82ebc703
   Windows copies and Linux AppImages download, verify and install the new version themselves
 - **Obsidian Bases**: a `base` code block, or `/base`, shows the pages it finds as a live table,
   cards or a list, with filters, formulas and sorting written the way Obsidian writes them
-- **Plugins**: JavaScript in your vault's `.morrow/plugins` folder can add commands, `/` items
-  and more. They stay off until you turn them on, see [PLUGINS.md](PLUGINS.md)
 - **Custom CSS** kept in the vault as `.morrow/style.css`
 - A full emoji picker for page icons, drawn the same on every system
 - Find and replace, Markdown shortcuts, Markdown paste, an outline of each page, focus mode

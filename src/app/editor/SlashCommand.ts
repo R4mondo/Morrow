@@ -77,7 +77,6 @@ const linkChild = (
     .run();
 };
 
-import { pluginBlocks } from '../plugins/registry';
 import { SAMPLE_BASE } from './bases';
 
 const SAMPLE_DIAGRAM = `flowchart LR
@@ -511,7 +510,7 @@ export const BLOCK_ITEMS: BlockItem[] = [
 ];
 
 export function getLocalizedBlocks(): BlockItem[] {
-  return [...BLOCK_ITEMS.map(localized), ...pluginBlocks()];
+  return BLOCK_ITEMS.map(localized);
 }
 
 function localized(item: BlockItem): BlockItem {
