@@ -30,7 +30,6 @@ import { getPreferences, setPreferences, usePreferences } from '../platform/pref
 import { openDialog } from '../ui';
 import { getState } from '../workspace';
 import { SETTINGS_CHANGED } from './AssistantSettings';
-import { AgentClientView } from './AgentClientView';
 import { answerProposal, newChat, sendMessage, stopTurn, undoChange, useChat } from './chat';
 import { clearSelection, useAttachedSelection } from './selection';
 import type { ChatItem } from './chat';
@@ -171,7 +170,7 @@ function ToolLine({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
 }
 
 export function AssistantPanel() {
-  const { assistantWidth, assistantEngine } = usePreferences();
+  const { assistantWidth } = usePreferences();
 
   // the panel's left edge drags to make it wider or narrower
   const startResize = (event: React.PointerEvent) => {
@@ -187,31 +186,6 @@ export function AssistantPanel() {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
-
-  if (assistantEngine === 'acp' && desktop?.acp) {
-    return (
-      <aside
-        className="assistant-panel"
-        aria-label={t('settings.sections.assistant')}
-        style={{ width: assistantWidth }}
-      >
-        <div
-          className="assistant-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('assistant.resize')}
-          onPointerDown={startResize}
-          onDoubleClick={() => setPreferences({ assistantWidth: 380 })}
-        />
-        <AgentClientView
-          origin="panel"
-          onOpenSessionManager={() => openDialog({ kind: 'sessionManager' })}
-          onOpenSettings={() => openDialog({ kind: 'settings', section: 'assistant' })}
-          onClose={() => setPreferences({ assistantOpen: false })}
-        />
-      </aside>
-    );
-  }
 
   return <ApiAssistantPanel assistantWidth={assistantWidth} startResize={startResize} />;
 }

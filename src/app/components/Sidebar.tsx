@@ -310,18 +310,12 @@ export function Sidebar() {
         onClick={go(() => navigate({ name: 'files' }))}
       />
     ),
-    assistant: prefs.assistant && (desktop?.assistant || desktop?.acp) && (
+    assistant: prefs.assistant && desktop?.assistant && (
       <NavItem
         icon={Sparkles}
         label={t('settings.sections.assistant')}
-        active={prefs.assistantOpen || route.name === 'agent'}
-        onClick={go(() => {
-          if (prefs.assistantEngine === 'acp' && desktop?.acp && prefs.acpChatLocation === 'tab') {
-            navigate({ name: 'agent' });
-          } else {
-            setPreferences({ assistantOpen: !prefs.assistantOpen });
-          }
-        })}
+        active={prefs.assistantOpen}
+        onClick={go(() => setPreferences({ assistantOpen: !prefs.assistantOpen }))}
       />
     ),
   };
