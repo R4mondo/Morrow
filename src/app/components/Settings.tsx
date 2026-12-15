@@ -485,13 +485,6 @@ function PageParts() {
           onChange={(mentionsButton) => setPreferences({ mentionsButton })}
         />
       </SettingRow>
-      <SettingRow label={t('settings.pageParts.webContent')} help={t('settings.pageParts.webContentHelp')}>
-        <Switch
-          label={t('settings.pageParts.webContent')}
-          checked={prefs.webContent}
-          onChange={(webContent) => setPreferences({ webContent })}
-        />
-      </SettingRow>
     </SettingsGroup>
   );
 }

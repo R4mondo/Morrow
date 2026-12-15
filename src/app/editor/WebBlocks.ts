@@ -1,10 +1,9 @@
-// the web in a page: a website shown live in a frame, a bookmark card with a link's title and description,
-// and a mention, a link drawn as a small chip with the page's title
+// links in a page: a website link card, a bookmark card, and a mention chip. opening a page never
+// contacts the linked site; links only open in the browser when clicked (Whoop Whoop confidentiality trim)
 import { mergeAttributes, Node } from '@tiptap/core';
 import type { Editor } from '@tiptap/core';
 import { t } from '../i18n';
-import { desktop, openExternal } from '../platform/desktop';
-import { getPreferences } from '../platform/preferences';
+import { openExternal } from '../platform/desktop';
 
 export function hostOf(url: string): string {
   try {
@@ -14,71 +13,19 @@ export function hostOf(url: string): string {
   }
 }
 
-export interface LinkPreview {
-  title: string;
-  description: string;
-  site: string;
-}
-
-// what a link is about, read from the top of its page: its own title for sharing first, then the page's
-// title, and the description it gives. without a connection, the site's name stands in
-export async function linkPreview(url: string): Promise<LinkPreview> {
-  const fallback = { title: hostOf(url), description: '', site: hostOf(url) };
-  const html = await desktop?.fetchPageHead?.(url).catch(() => null);
-  if (!html) return fallback;
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const meta = (...names: string[]) => {
-    for (const name of names) {
-      const value = doc
-        .querySelector(`meta[property="${name}"], meta[name="${name}"]`)
-        ?.getAttribute('content')
-        ?.trim();
-      if (value) return value;
-    }
-    return '';
-  };
-  const title = meta('og:title', 'twitter:title') || doc.querySelector('title')?.textContent?.trim() || '';
-  return {
-    title: (title || fallback.title).replace(/\s+/g, ' ').slice(0, 200),
-    description: meta('og:description', 'twitter:description', 'description')
-      .replace(/\s+/g, ' ')
-      .slice(0, 300),
-    site: meta('og:site_name') || fallback.site,
-  };
-}
-
 const globe =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
 
-// the icon of the site a link goes to, read from the site itself, or a globe when it has none or web content
-// waits to be asked for in Settings
-function siteIcon(url: string): HTMLElement {
+// a globe stands for every linked site; the site itself is never contacted for its icon
+function siteIcon(_url: string): HTMLElement {
   const holder = document.createElement('span');
   holder.className = 'site-icon';
   holder.innerHTML = globe;
-  let origin = '';
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') origin = parsed.origin;
-  } catch {
-    // not an address, the globe stays
-  }
-  if (!origin || !getPreferences().webContent) return holder;
-  const image = document.createElement('img');
-  image.alt = '';
-  image.width = 14;
-  image.height = 14;
-  image.draggable = false;
-  image.referrerPolicy = 'no-referrer';
-  image.addEventListener('load', () => {
-    if (image.naturalWidth > 0) holder.replaceChildren(image);
-  });
-  image.src = `${origin}/favicon.ico`;
   return holder;
 }
 
-// a website shown in the page. it only loads when asked, opening a page never contacts anyone, and it runs
-// walled off from morrow, unable to reach it or move it elsewhere
+// a website link in the page, shown as a static card. the site is never loaded in the page; the card
+// only opens it in the browser. the node and its attrs stay so existing documents round-trip unchanged
 export const WebEmbed = Node.create({
   name: 'webEmbed',
   group: 'block',
@@ -120,8 +67,7 @@ export const WebEmbed = Node.create({
   },
 
   addNodeView() {
-    return ({ node, getPos, editor }) => {
-      let current = node;
+    return ({ node }) => {
       const dom = document.createElement('div');
       dom.className = 'web-embed';
       dom.contentEditable = 'false';
@@ -134,118 +80,18 @@ export const WebEmbed = Node.create({
       open.type = 'button';
       open.className = 'link-button small';
       open.textContent = t('editor.web.openInBrowser');
-      open.addEventListener('click', () => openExternal(String(current.attrs.src)));
+      open.addEventListener('click', () => openExternal(String(node.attrs.src)));
       bar.append(host, open);
-      const body = document.createElement('div');
-      body.className = 'web-embed-body';
-      const height = () => (typeof current.attrs.height === 'number' ? current.attrs.height : 420);
-      body.style.height = `${height()}px`;
-      const load = document.createElement('button');
-      load.type = 'button';
-      load.className = 'button small web-embed-load';
-      load.textContent = t('editor.web.load');
-      const show = async () => {
-        const src = String(current.attrs.src);
-        load.disabled = true;
-        // a site that refuses to be shown in another page would only show an error in the frame, it gets a
-        // card that opens it in the browser instead
-        const allowed = desktop?.frameAllowed ? await desktop.frameAllowed(src).catch(() => true) : true;
-        if (!allowed) {
-          body.replaceChildren(refusedCard(src));
-          return;
-        }
-        // the window lets the site load in the frame rather than sending it to the browser
-        await desktop?.allowFrame?.(src).catch(() => false);
-        const frame = document.createElement('iframe');
-        frame.src = String(current.attrs.src);
-        frame.title = hostOf(String(current.attrs.src));
-        // scripts and forms of its own, never the window it is in
-        frame.setAttribute(
-          'sandbox',
-          'allow-scripts allow-same-origin allow-forms allow-popups allow-presentation',
-        );
-        frame.allow = 'fullscreen; clipboard-write; encrypted-media; picture-in-picture';
-        frame.referrerPolicy = 'strict-origin-when-cross-origin';
-        body.replaceChildren(frame);
-      };
-      load.addEventListener('click', (event) => {
-        event.preventDefault();
-        void show();
-      });
-      body.append(load);
-      // shown straight away unless web content waits to be asked for in Settings
-      if (getPreferences().webContent && /^https:\/\//i.test(String(node.attrs.src))) void show();
-      dom.append(bar, body);
-      // dragged at its bottom edge to make it taller or shorter
-      if (editor.isEditable) {
-        const grip = document.createElement('div');
-        grip.className = 'web-embed-grip';
-        grip.addEventListener('pointerdown', (event) => {
-          event.preventDefault();
-          const startY = event.clientY;
-          const start = height();
-          let next = start;
-          // the frame would take the pointer while it passes over it
-          body.style.pointerEvents = 'none';
-          const move = (moved: PointerEvent) => {
-            next = Math.round(Math.min(1600, Math.max(160, start + moved.clientY - startY)));
-            body.style.height = `${next}px`;
-          };
-          const up = () => {
-            window.removeEventListener('pointermove', move);
-            window.removeEventListener('pointerup', up);
-            body.style.pointerEvents = '';
-            const pos = typeof getPos === 'function' ? getPos() : undefined;
-            if (pos === undefined || next === start) return;
-            editor.view.dispatch(
-              editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, height: next }),
-            );
-          };
-          window.addEventListener('pointermove', move);
-          window.addEventListener('pointerup', up);
-        });
-        dom.append(grip);
-      }
+      dom.append(bar);
       return {
         dom,
-        update: (updated) => {
-          if (updated.type !== current.type || updated.attrs.src !== current.attrs.src) return false;
-          current = updated;
-          body.style.height = `${height()}px`;
-          return true;
-        },
-        stopEvent: (event) =>
-          event.target instanceof HTMLButtonElement ||
-          (event.target as Element)?.closest?.('.web-embed-body') !== null,
+        update: (updated) => updated.type === node.type && updated.attrs.src === node.attrs.src,
+        stopEvent: (event) => event.target instanceof HTMLButtonElement,
         ignoreMutation: () => true,
       };
     };
   },
 });
-
-// what a website that won't be shown in another page shows instead: its icon, title and what it says about
-// itself, with a button that opens it in the browser
-function refusedCard(src: string): HTMLElement {
-  const card = document.createElement('div');
-  card.className = 'web-embed-refused';
-  const title = document.createElement('span');
-  title.className = 'web-embed-refused-title';
-  title.append(siteIcon(src), hostOf(src));
-  const description = document.createElement('span');
-  description.className = 'web-embed-refused-text';
-  description.textContent = t('editor.web.refused');
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'button small';
-  open.textContent = t('editor.web.openInBrowser');
-  open.addEventListener('click', () => openExternal(src));
-  card.append(title, description, open);
-  void linkPreview(src).then((preview) => {
-    if (preview.title) title.lastChild!.textContent = preview.title;
-    if (preview.description) description.textContent = preview.description;
-  });
-  return card;
-}
 
 // a link as a card: the page's title, what it says about itself, and its site
 export const Bookmark = Node.create({
@@ -373,22 +219,20 @@ export const LinkMention = Node.create({
   },
 });
 
-// a link pasted or typed in turned into a mention, a bookmark or a website shown in the page. the card
-// shows the site's name at once and its own title once it has been read
+// a link pasted or typed in turned into a mention or a bookmark card, titled with the site's name.
+// the linked page is never fetched to fill in its title
 export function insertLinkAs(
   editor: Editor,
   from: number,
   to: number,
   url: string,
-  kind: 'mention' | 'bookmark' | 'embed',
+  kind: 'mention' | 'bookmark',
 ): void {
-  const chain = editor.chain().focus().deleteRange({ from, to });
-  if (kind === 'embed') {
-    chain.insertContentAt(from, { type: 'webEmbed', attrs: { src: url } }).run();
-    return;
-  }
   const placeholder = hostOf(url);
-  chain
+  editor
+    .chain()
+    .focus()
+    .deleteRange({ from, to })
     .insertContentAt(
       from,
       kind === 'mention'
@@ -396,19 +240,4 @@ export function insertLinkAs(
         : { type: 'bookmark', attrs: { href: url, title: placeholder, description: '' } },
     )
     .run();
-  void linkPreview(url).then((preview) => {
-    if (editor.isDestroyed) return;
-    const { tr } = editor.state;
-    const type = kind === 'mention' ? 'linkMention' : 'bookmark';
-    tr.doc.descendants((node, pos) => {
-      if (node.type.name !== type || node.attrs.href !== url || node.attrs.title !== placeholder) return true;
-      tr.setNodeMarkup(pos, undefined, {
-        ...node.attrs,
-        title: preview.title,
-        ...(kind === 'bookmark' ? { description: preview.description } : {}),
-      });
-      return false;
-    });
-    if (tr.docChanged) editor.view.dispatch(tr.setMeta('addToHistory', false));
-  });
 }

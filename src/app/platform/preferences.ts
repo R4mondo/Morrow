@@ -158,7 +158,6 @@ export interface Preferences {
   spellcheck: boolean;
   // websites and posts on x shown in a page load by themselves, and links show their site's icon. off, they
   // wait to be asked and opening a page contacts no one
-  webContent: boolean;
   // views left out of the sidebar, they still open from search and their shortcuts
   hiddenModules: SidebarModule[];
   // the order of what the sidebar shows, dragged in settings
@@ -225,7 +224,6 @@ const defaults: Preferences = {
   mcpEnabled: false,
   codeLanguage: '',
   spellcheck: true,
-  webContent: true,
   hiddenModules: [],
   sidebarOrder: [...SIDEBAR_GROUPS.top, ...SIDEBAR_GROUPS.sections, ...SIDEBAR_GROUPS.bottom],
   lastColor: null,
@@ -374,7 +372,6 @@ function read(): Preferences {
           ? parsed.codeLanguage
           : '',
       spellcheck: parsed.spellcheck !== false,
-      webContent: parsed.webContent !== false,
       lastColor:
         parsed.lastColor &&
         (parsed.lastColor.kind === 'text' || parsed.lastColor.kind === 'bg') &&

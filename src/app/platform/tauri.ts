@@ -202,9 +202,6 @@ export function tauriBridge(): DesktopBridge | null {
           spellAdd: (word: string) => invoke<void>('spell_add', { word }),
         }
       : {}),
-    fetchPageHead: (url) => invoke<string>('fetch_page_head', { url }),
-    allowFrame: (url) => invoke<boolean>('allow_frame', { url }),
-    frameAllowed: (url) => invoke<boolean>('frame_allowed', { url }),
     ...(['win32', 'darwin', 'linux'].includes(info.platform)
       ? {
           backgroundSettings: () => invoke<BackgroundSettings>('background_settings'),
@@ -216,13 +213,6 @@ export function tauriBridge(): DesktopBridge | null {
             subscribe<string>('morrow:capture-text', listener),
         }
       : {}),
-    async fetchImage(url) {
-      const bytes = await bytesOrNull('fetch_image', { url });
-      if (!bytes) return null;
-      const end = bytes.indexOf(10);
-      const type = new TextDecoder().decode(bytes.subarray(0, end));
-      return { type, data: bytes.slice(end + 1).buffer as ArrayBuffer };
-    },
     saveFile: (name, data) =>
       invoke('save_file', new Uint8Array(data), { headers: { name: encodeURIComponent(name) } }),
     sync: {

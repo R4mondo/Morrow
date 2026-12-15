@@ -248,9 +248,6 @@ export interface DesktopBridge {
   spellCheck?(words: string[]): Promise<{ wrong: string[]; missing: string[] }>;
   spellSuggest?(word: string): Promise<string[]>;
   spellAdd?(word: string): Promise<void>;
-  fetchImage?(url: string): Promise<{ type: string; data: ArrayBuffer } | null>;
-  // the top of a web page, read for the title and description of a bookmark or a link mention
-  fetchPageHead?(url: string): Promise<string>;
   // opening with the computer, perhaps minimized, and the quick capture box from any app
   backgroundSettings?(): Promise<BackgroundSettings>;
   setBackgroundSettings?(settings: BackgroundSettings): Promise<void>;
@@ -258,10 +255,6 @@ export interface DesktopBridge {
   captureSubmit?(text: string): Promise<void>;
   hideCapture?(): Promise<void>;
   onCaptureText?(listener: (text: string) => void): () => void;
-  // lets a website load in a frame of the page, rather than opening in the browser
-  allowFrame?(url: string): Promise<boolean>;
-  // whether a website lets itself be shown in another page's frame, many refuse
-  frameAllowed?(url: string): Promise<boolean>;
   // a file made in the app, saved where the person picks. the webview has no downloads of its own
   saveFile?(
     name: string,

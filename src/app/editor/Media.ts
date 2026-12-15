@@ -12,7 +12,6 @@ import { selectedBlocks } from './BlockSelect';
 import { getSession } from '../workspace';
 import { t } from '../i18n';
 import type { PdfViewHandle } from './PdfView';
-import { getPreferences } from '../platform/preferences';
 
 export const Image = Node.create({
   name: 'image',
@@ -142,10 +141,6 @@ export const Image = Node.create({
           frame.appendChild(handle);
         }
       const src = typeof node.attrs.src === 'string' ? node.attrs.src : null;
-      const video = src && !node.attrs.fileId ? youtubeId(src) : null;
-      if (video) return { dom: youtubeEmbed(dom, video), stopEvent: () => true, ignoreMutation: () => true };
-      const post = src && !node.attrs.fileId ? postId(src) : null;
-      if (post) return { dom: postEmbed(dom, src!, post), stopEvent: () => true, ignoreMutation: () => true };
       const local = src && !node.attrs.fileId ? localMediaUrl(src) : null;
       if (local) {
         dom.classList.remove('is-loading');
@@ -167,7 +162,7 @@ export const Image = Node.create({
         return { dom, ...pictureNotes(dom, frame, node, getPos, editor) };
       }
       if (!node.attrs.fileId && src) {
-        // pictures from the web are only fetched when asked, opening a page never contacts anyone
+        // pictures from the web are never fetched; the box only offers to open the address
         dom.classList.remove('is-loading');
         const remote = /^https:\/\//i.test(src);
         const box = document.createElement('div');
@@ -178,16 +173,15 @@ export const Image = Node.create({
           : t('editor.imageNotFound', { src });
         box.append(label);
         if (remote) {
-          const load = document.createElement('button');
-          load.type = 'button';
-          load.className = 'button small';
-          load.textContent = t('editor.loadImage');
-          load.addEventListener('click', (event) => {
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.className = 'button small';
+          open.textContent = t('editor.web.openInBrowser');
+          open.addEventListener('click', (event) => {
             event.preventDefault();
-            img.src = src;
-            box.remove();
+            openExternal(src);
           });
-          box.append(load);
+          box.append(open);
         }
         dom.prepend(box);
         return { dom, ...pictureNotes(dom, frame, node, getPos, editor) };
@@ -435,143 +429,6 @@ function pdfView(dom: HTMLElement, fileId: string, editable: boolean) {
   };
 }
 
-// a youtube video written as a picture, ![](https://www.youtube.com/watch?v=…), the way obsidian embeds one
-const YOUTUBE =
-  /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i;
-
-export function youtubeId(src: string): string | null {
-  return YOUTUBE.exec(src)?.[1] ?? null;
-}
-
-// like pictures from the web, the video only loads once asked, so opening a page never contacts anyone
-// a youtube video shows as its picture with a play button, and plays in the page when clicked. it is a
-// real link to the video, so a page exported to pdf keeps it clickable
-function youtubeEmbed(dom: HTMLElement, id: string): HTMLElement {
-  dom.className = 'image-block media-block media-youtube';
-  dom.replaceChildren();
-  const card = document.createElement('a');
-  card.className = 'youtube-card';
-  card.href = `https://www.youtube.com/watch?v=${id}`;
-  card.title = t('editor.playVideo');
-  card.setAttribute('aria-label', t('editor.videoFrom', { host: 'YouTube' }));
-  const thumb = document.createElement('img');
-  thumb.src = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-  thumb.alt = '';
-  thumb.draggable = false;
-  thumb.addEventListener('error', () => card.classList.add('no-thumbnail'));
-  const play = document.createElement('span');
-  play.className = 'youtube-play';
-  play.innerHTML =
-    '<svg viewBox="0 0 68 48" width="68" height="48" aria-hidden="true"><path d="M66.5 7.7a8.5 8.5 0 0 0-6-6C55.2.4 34 .4 34 .4s-21.2 0-26.5 1.3a8.5 8.5 0 0 0-6 6C.2 13 .2 24 .2 24s0 11 1.3 16.3a8.5 8.5 0 0 0 6 6c5.3 1.3 26.5 1.3 26.5 1.3s21.2 0 26.5-1.3a8.5 8.5 0 0 0 6-6c1.3-5.3 1.3-16.3 1.3-16.3s0-11-1.3-16.3z" fill="#f00"/><path d="M45 24 27 14v20" fill="#fff"/></svg>';
-  card.append(thumb, play);
-  card.addEventListener('click', (event) => {
-    event.preventDefault();
-    // ctrl or cmd click opens it on youtube instead
-    if (event.ctrlKey || event.metaKey) {
-      openExternal(card.href);
-      return;
-    }
-    const player = document.createElement('iframe');
-    loadFrame(player, `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`);
-    player.title = 'YouTube';
-    player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
-    player.allowFullscreen = true;
-    player.referrerPolicy = 'strict-origin-when-cross-origin';
-    dom.replaceChildren(player);
-  });
-  dom.append(card);
-  return dom;
-}
-
-// a frame of a website loads once the window has been told to let it in. the window stops every page that
-// isn't morrow, and on a mac it is asked about frames too, which left a video or a post a blank box there
-function loadFrame(frame: HTMLIFrameElement, src: string): void {
-  const go = () => {
-    frame.src = src;
-  };
-  if (desktop?.allowFrame) void desktop.allowFrame(src).then(go, go);
-  else go();
-}
-
-// a post on x, or twitter as it was, written as a picture, ![](https://x.com/name/status/…), the way obsidian
-// embeds one
-const POST =
-  /^https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/(?:\w{1,15}|i\/web|i)\/status(?:es)?\/(\d{1,20})/i;
-
-export function postId(src: string): string | null {
-  return POST.exec(src)?.[1] ?? null;
-}
-
-// a post shows as a link to it, and loads from x by itself unless web content waits to be asked for in Settings.
-// x's own embed tells the page how tall the post is, so the frame fits it
-function postEmbed(dom: HTMLElement, src: string, id: string): HTMLElement {
-  dom.className = 'image-block media-block media-post';
-  dom.replaceChildren();
-  const card = document.createElement('a');
-  card.className = 'post-card';
-  card.href = src;
-  card.setAttribute('aria-label', t('editor.postOnX'));
-  const label = document.createElement('span');
-  label.className = 'post-card-label';
-  label.textContent = t('editor.postOnX');
-  const link = document.createElement('span');
-  link.className = 'post-card-link';
-  link.textContent = src.replace(/^https?:\/\//i, '');
-  const load = document.createElement('span');
-  load.className = 'button small';
-  load.textContent = t('editor.showPost');
-  card.append(label, link, load);
-  const show = () => {
-    const dark = document.documentElement.dataset.theme === 'dark';
-    const frame = document.createElement('iframe');
-    frame.className = 'post-frame';
-    loadFrame(
-      frame,
-      `https://platform.twitter.com/embed/Tweet.html?id=${id}&dnt=true&theme=${dark ? 'dark' : 'light'}`,
-    );
-    frame.title = t('editor.postOnX');
-    frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    // the frame is made as tall as the post, as x's own widget does, so it never scrolls inside the page
-    frame.setAttribute('scrolling', 'no');
-    const resize = (message: MessageEvent) => {
-      if (!frame.isConnected) {
-        window.removeEventListener('message', resize);
-        return;
-      }
-      if (message.source !== frame.contentWindow || message.origin !== 'https://platform.twitter.com') return;
-      const data: unknown = typeof message.data === 'string' ? safeJson(message.data) : message.data;
-      const embed = (
-        data as { 'twttr.embed'?: { method?: string; params?: Array<{ height?: number }> } } | null
-      )?.['twttr.embed'];
-      const height = embed?.method === 'twttr.private.resize' ? embed.params?.[0]?.height : undefined;
-      if (typeof height === 'number' && height > 0) frame.style.height = `${Math.ceil(height)}px`;
-    };
-    window.addEventListener('message', resize);
-    dom.replaceChildren(frame);
-  };
-  card.addEventListener('click', (event) => {
-    event.preventDefault();
-    // ctrl or cmd click opens it on x instead
-    if (event.ctrlKey || event.metaKey) {
-      openExternal(src);
-      return;
-    }
-    show();
-  });
-  dom.append(card);
-  // shown straight away unless web content waits to be asked for in Settings
-  if (getPreferences().webContent) show();
-  return dom;
-}
-
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 // a picture, sound or video elsewhere on the computer, shown from where it is: a file:// address, a full path
 // or one relative to the page, like ../Videos/talk.mp4
 function localMediaUrl(src: string): string | null {
@@ -682,19 +539,6 @@ export function pastedImageSrc(element: HTMLElement): string | null {
   return chosen && PASTED_IMAGE.test(chosen) ? chosen : null;
 }
 
-// notion shows pictures through an address of its own, notion.so/image/ with the picture's real address
-// inside it. the real one is tried first, the outer one only answers people signed in to notion
-export function innerImageUrl(src: string): string | null {
-  const found = /^https:\/\/(?:www\.)?notion\.so\/image\/([^?#]+)/i.exec(src);
-  if (!found) return null;
-  try {
-    const inner = decodeURIComponent(found[1]!);
-    return /^https?:\/\//i.test(inner) ? inner : null;
-  } catch {
-    return null;
-  }
-}
-
 // the bytes of a picture pasted by its address, or held in the address itself
 async function pastedImage(src: string): Promise<File | null> {
   try {
@@ -712,22 +556,14 @@ async function pastedImage(src: string): Promise<File | null> {
       const name = decodeURIComponent(src.split(/[\\/]/).pop() ?? '') || 'image.png';
       return new File([bytes.slice().buffer as ArrayBuffer], name, { type: mimeType(name) });
     }
-    const inner = innerImageUrl(src);
-    for (const address of inner ? [inner, src] : [src]) {
-      const fetched = desktop?.fetchImage ? await desktop.fetchImage(address).catch(() => null) : null;
-      if (!fetched) continue;
-      // named after the picture itself, not the address it came through
-      const name = decodeURIComponent(new URL(inner ?? address).pathname.split('/').pop() ?? '') || 'image';
-      return new File([fetched.data], name, { type: fetched.type });
-    }
     return null;
   } catch {
     return null;
   }
 }
 
-// pictures that came in by address are saved into the vault and pointed at there. one that cannot be
-// fetched stays as a link to the web, with its button to load it
+// pictures that came in by address are saved into the vault and pointed at there. a web address is
+// never fetched; it stays as a link, with its button to open it in the browser
 async function adoptPastedImages(editor: Editor, sources: string[]): Promise<void> {
   for (const src of sources) {
     const file = await pastedImage(src);
