@@ -9,18 +9,29 @@ import type { Reminder } from './ai';
 import type { DisclosureEntry } from './disclosure';
 import {
   RP_MAIN_AI_TAB_ID,
+  RP_SKILLS,
+  RP_STORAGE_KEY,
+  RP_SUGGESTIONS,
   RightPanelTabs,
   activateTab,
   addTab,
+  applyOrder,
   closeTab,
   composeAskQuestion,
   defaultTabsState,
   diffLines,
   dismissReminder,
+  isPrivateHost,
+  moveItem,
+  parseBrowserUrl,
   parseTabsState,
   renameTab,
+  runLocalSkill,
   serializeTabsState,
+  setReminderOrder,
+  setSuggestionOrder,
   topReminders,
+  withSkillRun,
   withThreadMessage,
 } from './rightpanel';
 import type { RightPanelTabsProps, RpTabsState } from './rightpanel';
@@ -94,24 +105,74 @@ describe('tab logic', () => {
   });
 });
 
-describe('persistence', () => {
-  it('persists structure and ids only — no note/compare/thread plaintext', () => {
-    let s: RpTabsState = defaultTabsState('tribunal note secret');
+describe('persistence (briefs/59: no body text in browser storage)', () => {
+  it('round-trips only tab structure, active tab and suggestion order', () => {
+    let s: RpTabsState = defaultTabsState('tribunal note');
     s = addTab(s, 'ai');
     s = withThreadMessage(s, 'ai-1', { role: 'user', text: 'who authorised it?' });
     s = addTab(s, 'compare', { compareAId: 'c2', compareBId: 'c3', compareAText: 'account 1111', compareBText: 'account 2222' });
     s = dismissReminder(s, '2 disputed chronology events');
+    s = setSuggestionOrder(s, ['deadlines', 'check-first']);
     const raw = serializeTabsState(s);
-    for (const secret of ['tribunal note secret', 'who authorised it?', 'account 1111', 'account 2222']) {
-      expect(raw).not.toContain(secret);
-    }
     const back = parseTabsState(raw)!;
+    expect(back.activeId).toBe('compare-1');
     expect(back.tabs.map((t) => t.id)).toEqual([RP_MAIN_AI_TAB_ID, 'notes-1', 'ai-1', 'compare-1']);
+    expect(back.suggestionOrder).toEqual(['deadlines', 'check-first']);
+    // body text is memory-only: not in the stored JSON, not restored
+    expect(raw).not.toContain('who authorised');
+    expect(raw).not.toContain('tribunal note');
+    expect(raw).not.toContain('disputed chronology');
+    expect(raw).not.toContain('account 1111');
+    expect(back.tabs.find((t) => t.id === 'compare-1')!.compareAText).toBe('');
+    expect(back.tabs.find((t) => t.id === 'compare-1')!.compareAId).toBeUndefined();
     expect(back.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([]);
-    expect(back.tabs.find((t) => t.id === 'notes-1')!.noteText).toBeUndefined();
-    expect(back.tabs.find((t) => t.id === 'compare-1')).toMatchObject({ compareAId: 'c2', compareBId: 'c3' });
-    expect(back.tabs.find((t) => t.id === 'compare-1')!.compareAText).toBeUndefined();
-    expect(back.dismissedReminders).toEqual(['2 disputed chronology events']);
+    expect(back.dismissedReminders).toEqual([]);
+    expect(back.reminderOrder).toEqual([]);
+  });
+
+  it('plaintext scan: unique markers in every body field stay out of storage', () => {
+    const marker = 'WW-MARKER-7f3a9';
+    let s = defaultTabsState(`${marker} note`);
+    s = addTab(s, 'ai');
+    s = withThreadMessage(s, 'ai-1', { role: 'ai', text: `${marker} answer` });
+    s = {
+      ...s,
+      reminderOrder: [`${marker} card`],
+      dismissedReminders: [`${marker} dismissed`],
+      tabs: s.tabs.map((tab) => ({
+        ...tab,
+        title: `${marker} title`,
+        draft: `${marker} draft`,
+        compareAText: `${marker} compare`,
+        skillRuns: [
+          {
+            id: 'r1',
+            skillId: 'text-analyse',
+            label: 'Analyse text',
+            execution: 'local-rule' as const,
+            status: 'done' as const,
+            detail: marker,
+            lines: [`${marker} output`],
+            after: 0,
+            ts: '2026-01-09T10:00:00.000Z',
+          },
+        ],
+      })),
+    };
+    expect(serializeTabsState(s)).not.toContain(marker);
+    // and body-shaped JSON from an older build is dropped on parse
+    const legacy = parseTabsState(
+      JSON.stringify({
+        tabs: [{ id: 'ai-1', kind: 'ai', title: marker, thread: [{ role: 'ai', text: marker }], draft: marker }],
+        activeId: 'ai-1',
+        dismissedReminders: [marker],
+        reminderOrder: [marker],
+        suggestionOrder: ['deadlines', marker],
+      }),
+    )!;
+    expect(JSON.stringify(legacy)).not.toContain(marker);
+    expect(legacy.suggestionOrder).toEqual(['deadlines']);
+    expect(RP_STORAGE_KEY.startsWith('ww.polish.v1.')).toBe(true);
   });
 
   it('drops legacy persisted plaintext on parse', () => {
@@ -125,7 +186,7 @@ describe('persistence', () => {
       dismissedReminders: [],
     }))!;
     expect(back.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([]);
-    expect(back.tabs.find((t) => t.id === 'notes-1')!.noteText).toBeUndefined();
+    expect(back.tabs.find((t) => t.id === 'notes-1')!.noteText).toBe(''); // D parse seeds empty, legacy plaintext dropped
     expect(serializeTabsState(back)).not.toContain('old');
   });
 
@@ -137,7 +198,7 @@ describe('persistence', () => {
     const s = parseTabsState(
       JSON.stringify({
         tabs: [
-          { id: 'ai-main', kind: 'ai', title: 'Insight', thread: [{ role: 'bogus', text: 'x' }, { role: 'ai', text: 'ok' }] },
+          { id: 'ai-main', kind: 'ai', title: 'Insight', thread: [{ role: 'ai', text: 'ok' }] },
           { id: 'ai-main', kind: 'ai', title: 'dupe id dropped' },
           { id: 'x-1', kind: 'evil', title: 'dropped' },
           { kind: 'notes', title: 'no id dropped' },
@@ -151,7 +212,7 @@ describe('persistence', () => {
     expect(s.tabs[0]!.thread).toBeUndefined(); // main thread is shell-owned, never persisted here
     expect(s.tabs[1]!.title).toBe('Notes');
     expect(s.activeId).toBe(RP_MAIN_AI_TAB_ID);
-    expect(s.dismissedReminders).toEqual(['a']);
+    expect(s.dismissedReminders).toEqual([]);
   });
 });
 
@@ -385,5 +446,311 @@ describe('rendered panel', () => {
       isMainThread: true,
       quote: { text: 'account changed on 3 Jan', sourceTitle: 'C-03' },
     });
+  });
+});
+
+// ------------------------------------------------- lane D polish additions
+
+describe('card reorder (drag/keyboard; suggestion order persists by stable id)', () => {
+  it('moveItem and applyOrder are stable and bounds-safe', () => {
+    expect(moveItem(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
+    expect(moveItem(['a', 'b'], 0, 5)).toEqual(['a', 'b']);
+    expect(moveItem(['a', 'b'], -1, 0)).toEqual(['a', 'b']);
+    const items = [{ id: 'x' }, { id: 'y' }, { id: 'z' }];
+    expect(applyOrder(items, ['z', 'x'], (i) => i.id).map((i) => i.id)).toEqual(['z', 'x', 'y']);
+    expect(applyOrder(items, [], (i) => i.id)).toBe(items);
+  });
+
+  it('topReminders honours the saved order; reordering keeps unseen cards ranked after', () => {
+    const reminders: Reminder[] = [
+      { label: 'Hearing in 5 days', screen: 'timetable' },
+      { label: '2 disputed events', screen: 'chronology' },
+      { label: '1 unsourced event', screen: 'chronology' },
+      { label: '3 broken links', screen: 'chronology' },
+    ];
+    expect(topReminders(reminders, [], 3, ['1 unsourced event', 'Hearing in 5 days']).map((r) => r.label)).toEqual([
+      '1 unsourced event',
+      'Hearing in 5 days',
+      '2 disputed events',
+    ]);
+    let s = setReminderOrder(defaultTabsState(), ['2 disputed events', 'Hearing in 5 days', '1 unsourced event']);
+    s = setReminderOrder(s, ['1 unsourced event', '2 disputed events', '3 broken links']);
+    expect(s.reminderOrder).toEqual(['1 unsourced event', '2 disputed events', '3 broken links', 'Hearing in 5 days']);
+    s = setSuggestionOrder(s, ['deadlines', 'deadlines', 'check-first']);
+    expect(s.suggestionOrder).toEqual(['deadlines', 'check-first']);
+    const back = parseTabsState(serializeTabsState(s))!;
+    // Today order is keyed by card body text: memory-only by policy
+    expect(back.reminderOrder).toEqual([]);
+    expect(serializeTabsState(s)).not.toContain('disputed events');
+    expect(back.suggestionOrder).toEqual(['deadlines', 'check-first']);
+  });
+});
+
+describe('skills', () => {
+  it('catalogue is honest: only local-rule skills can execute', () => {
+    const kinds = new Set(RP_SKILLS.map((s) => s.execution));
+    expect(kinds).toEqual(new Set(['local-rule', 'local-model', 'unavailable']));
+    expect(RP_SKILLS.filter((s) => s.execution === 'local-rule').map((s) => s.id)).toEqual([
+      'disclosure-audit',
+      'vault-stats',
+      'text-analyse',
+      'today-triage',
+    ]);
+    expect(new Set(RP_SKILLS.map((s) => s.id)).size).toBe(RP_SKILLS.length);
+    expect(RP_SUGGESTIONS.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('local-rule skills really compute from panel data', () => {
+    const ctx = {
+      disclosureEntries: [entry(1, 'first ask'), entry(2, 'second ask')],
+      chainOk: true,
+      compareDocs: [
+        { id: 'a', title: 'C-02 Invoice', text: 'pay the account now please' },
+        { id: 'b', title: 'C-03 Instructions', text: 'pay' },
+      ],
+      reminders: [
+        { label: 'Hearing in 5 days', screen: 'timetable' as const },
+        { label: '2 disputed events', screen: 'chronology' as const },
+      ],
+      text: 'On 3 Jan 2026 pay £48,200 under [2] and ¶4. Then confirm.',
+    };
+    expect(runLocalSkill('disclosure-audit', ctx)!.lines.join('\n')).toContain('2 entries');
+    expect(runLocalSkill('disclosure-audit', ctx)!.lines.join('\n')).toContain('Hash chain: verified');
+    expect(runLocalSkill('disclosure-audit', { ...ctx, chainOk: false })!.lines.join('\n')).toContain('BROKEN');
+    expect(runLocalSkill('vault-stats', ctx)!.lines[0]).toContain('2 documents · 6 words');
+    expect(runLocalSkill('vault-stats', ctx)!.lines.join('\n')).toContain('Longest: C-02 Invoice (5 words)');
+    const analysed = runLocalSkill('text-analyse', ctx)!.lines.join('\n');
+    expect(analysed).toContain('Dates (1): 3 Jan 2026');
+    expect(analysed).toContain('Amounts (1): £48,200');
+    expect(analysed).toContain('Citations (2)');
+    expect(runLocalSkill('text-analyse', { ...ctx, text: '  ' })!.lines[0]).toContain('Nothing to analyse');
+    expect(runLocalSkill('today-triage', ctx)!.lines[0]).toContain('2 card(s)');
+    expect(runLocalSkill('chronology-audit', ctx)).toBeNull();
+    expect(runLocalSkill('web-research', ctx)).toBeNull();
+  });
+
+  it('skill-run cards are memory-only, never persisted', () => {
+    let s = defaultTabsState();
+    s = withSkillRun(s, RP_MAIN_AI_TAB_ID, {
+      id: 'r1',
+      skillId: 'disclosure-audit',
+      label: 'Disclosure audit',
+      execution: 'local-rule',
+      status: 'done',
+      detail: 'Computed in this panel',
+      lines: ['2 entries'],
+      after: 0,
+      ts: '2026-01-09T10:00:00.000Z',
+    });
+    expect(s.tabs[0]!.skillRuns).toHaveLength(1);
+    expect(serializeTabsState(s)).not.toContain('2 entries');
+    expect(parseTabsState(serializeTabsState(s))!.tabs[0]!.skillRuns).toEqual([]);
+  });
+});
+
+describe('browser address validation', () => {
+  it('accepts public http/https, adds https to bare hosts', () => {
+    expect(parseBrowserUrl('example.com/cases')).toEqual({
+      ok: true,
+      url: 'https://example.com/cases',
+      host: 'example.com',
+      secure: true,
+    });
+    expect(parseBrowserUrl('http://www.bailii.org/')).toMatchObject({ ok: true, secure: false });
+    expect(parseBrowserUrl('//example.org')).toMatchObject({ ok: true, url: 'https://example.org/' });
+    expect(parseBrowserUrl('example.com:8080/case')).toMatchObject({
+      ok: true,
+      url: 'https://example.com:8080/case',
+      host: 'example.com',
+    });
+    expect(parseBrowserUrl('localhost:11434').ok).toBe(false);
+  });
+
+  it('refuses other schemes, credentials, spaces and private hosts', () => {
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'file:///etc/passwd',
+      'ftp://example.com',
+      'https://user:secret@example.com/',
+      'https://exa mple.com',
+      'http://localhost:11434/api',
+      'http://127.0.0.1/admin',
+      'http://192.168.1.1/',
+      'http://10.0.0.5/',
+      'http://172.16.0.9/',
+      'http://169.254.169.254/latest/meta-data',
+      'http://[::1]/',
+      'https://intranet/',
+      'https://printer.local/',
+      '',
+    ]) {
+      expect(parseBrowserUrl(bad).ok, bad).toBe(false);
+    }
+    expect(isPrivateHost('example.com')).toBe(false);
+    expect(isPrivateHost('8.8.8.8')).toBe(false);
+    expect(isPrivateHost('100.64.0.1')).toBe(true);
+  });
+
+  it('browser addresses are never persisted or restored', () => {
+    const s = parseTabsState(
+      JSON.stringify({
+        tabs: [
+          { id: 'browser-1', kind: 'browser', browserUrl: 'https://example.org/case', draft: 'example.org' },
+        ],
+        activeId: 'browser-1',
+      }),
+    )!;
+    expect(JSON.stringify(s)).not.toContain('example.org');
+    const live = addTab(defaultTabsState(), 'browser');
+    expect(live.tabs.at(-1)).toMatchObject({ kind: 'browser', title: 'Browser' });
+    expect(serializeTabsState(live)).not.toContain('http');
+  });
+});
+
+describe('rendered lane D polish', () => {
+  const keydown = async (el: Element, init: KeyboardEventInit) => {
+    await act(async () => {
+      el.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, ...init }));
+    });
+  };
+
+  it('empty thread shows suggestion cards; clicking asks; Alt+arrow reorders and persists', async () => {
+    const onAsk = vi.fn(async () => undefined);
+    const { host, click } = await mount({ chat: [], onAsk }, 'rp-test-suggest');
+    const labels = () => [...host.querySelectorAll('.rp-suggest-main strong')].map((n) => n.textContent);
+    expect(labels()).toEqual(RP_SUGGESTIONS.map((s) => s.label));
+    const grip = host.querySelector<HTMLElement>('[aria-label^="Reorder: What should I check first?"]')!;
+    await keydown(grip, { key: 'ArrowDown', altKey: true });
+    expect(labels()[0]).toBe(RP_SUGGESTIONS[1]!.label);
+    expect(labels()[1]).toBe(RP_SUGGESTIONS[0]!.label);
+    expect(parseTabsState(localStorage.getItem('rp-test-suggest'))!.suggestionOrder[0]).toBe(RP_SUGGESTIONS[1]!.id);
+    const first = [...host.querySelectorAll('.rp-suggest-main')][0]!;
+    await click(first);
+    expect(onAsk).toHaveBeenCalledWith(RP_SUGGESTIONS[1]!.question, expect.objectContaining({ isMainThread: true }));
+  });
+
+  it('Today cards reorder by keyboard and by drag (order memory-only, labels never stored)', async () => {
+    const reminders: Reminder[] = [
+      { label: 'Hearing in 5 days', screen: 'timetable' },
+      { label: '2 disputed events', screen: 'chronology' },
+      { label: '1 unsourced event', screen: 'chronology' },
+    ];
+    const { host } = await mount({ chat: [], reminders }, 'rp-test-reorder');
+    const labels = () => [...host.querySelectorAll('.rp-card-label')].map((n) => n.textContent);
+    expect(labels()).toEqual(reminders.map((r) => r.label));
+    await keydown(host.querySelector('[aria-label^="Reorder: Hearing in 5 days"]')!, {
+      key: 'ArrowDown',
+      altKey: true,
+    });
+    expect(labels()).toEqual(['2 disputed events', 'Hearing in 5 days', '1 unsourced event']);
+
+    // drag the last card onto the first
+    const grips = host.querySelectorAll('.rp-card .rp-grip');
+    const cards = host.querySelectorAll('.rp-card');
+    const transfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
+    const fire = async (el: Element, type: string) => {
+      await act(async () => {
+        const event = new window.Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        el.dispatchEvent(event);
+      });
+    };
+    await fire(grips[2]!, 'dragstart');
+    await fire(cards[0]!, 'dragover');
+    await fire(cards[0]!, 'drop');
+    expect(labels()).toEqual(['1 unsourced event', '2 disputed events', 'Hearing in 5 days']);
+    // card labels are body text: the reorder must not reach localStorage
+    expect(localStorage.getItem('rp-test-reorder')).not.toContain('unsourced');
+    expect(parseTabsState(localStorage.getItem('rp-test-reorder'))!.reminderOrder).toEqual([]);
+  });
+
+  it('skill selector: local-rule computes a card; local-model and unavailable are disabled, never simulated', async () => {
+    const onAsk = vi.fn(async () => undefined);
+    const { host, click, byLabel } = await mount(
+      { chat: [], onAsk, disclosureEntries: [entry(1, 'first ask')], chainOk: true },
+      'rp-test-skills',
+    );
+    await click(byLabel('Skills'));
+    const items = [...host.querySelectorAll<HTMLButtonElement>('.rp-skill-item')];
+    for (const label of ['Web research', 'Chronology audit', 'Issue spotting']) {
+      const item = items.find((b) => b.textContent?.includes(label))!;
+      expect(item.disabled, label).toBe(true);
+      expect(item.textContent).toContain('Not connected');
+    }
+    expect(host.textContent).toContain('Local rules');
+    expect(host.textContent).toContain('gateway not connected');
+
+    await click(items.find((b) => b.textContent?.includes('Disclosure audit'))!);
+    expect(host.textContent).toContain('Local rule');
+    expect(host.textContent).toContain('computed in this panel');
+    expect(host.textContent).toContain('1 entries');
+    expect(host.textContent).toContain('Hash chain: verified');
+    expect(onAsk).not.toHaveBeenCalled();
+    // skill output is body text: memory-only
+    expect(localStorage.getItem('rp-test-skills')).not.toContain('entries');
+  });
+
+  it('modern thread: user bubble, source chips, provenance, typing indicator', async () => {
+    const { host } = await mount(
+      {
+        busy: true,
+        chat: [
+          { role: 'user', text: 'Which account?' },
+          {
+            role: 'ai',
+            text: 'Account 2222 [1].',
+            result: {
+              status: 'fallback',
+              mode: 'demo',
+              provenance: 'Demo · synthetic data only · local retrieval extract.',
+              answer: 'Account 2222 [1].',
+              sources: [
+                { pageId: 'c3', title: 'C-03 Instructions', anchor: '¶2', text: '', level: 'L3', synthetic: true, score: 3 },
+              ],
+            },
+          },
+        ],
+      },
+      'rp-test-thread',
+    );
+    expect(host.querySelector('.rp-bubble')!.textContent).toBe('Which account?');
+    expect(host.querySelector('.rp-source')!.textContent).toContain('[1] C-03 Instructions · ¶2');
+    expect(host.textContent).toContain('Retrieval extract');
+    expect(host.textContent).toContain('synthetic data only');
+    expect(host.querySelector('[aria-label="Assistant is answering"]')).not.toBeNull();
+    expect(host.querySelector('.rp-ask-box')).not.toBeNull();
+  });
+
+  it('browser tab: unavailable, no frame, no load, address validated but never fetched', async () => {
+    const { host, click, byLabel, type } = await mount({ chat: [] }, 'rp-test-browser');
+    await click(byLabel('New tab'));
+    await click([...host.querySelectorAll('.rp-menu button')].find((b) => b.textContent?.includes('Browser'))!);
+    expect(host.textContent).toContain('Browser unavailable');
+    expect(host.textContent).toContain('Cookie and storage isolation');
+    expect(host.textContent).toContain('no network request has been made');
+    expect(host.querySelector('iframe')).toBeNull();
+    const load = [...host.querySelectorAll<HTMLButtonElement>('.rp-confirm-actions button')][0]!;
+    expect(load.disabled).toBe(true);
+    expect(load.textContent).toContain('unavailable');
+
+    await type(byLabel('Browser address') as unknown as HTMLInputElement, 'javascript:alert(1)');
+    await click(byLabel('Check address'));
+    expect(host.textContent).toContain('Only http and https');
+    expect(host.querySelector('iframe')).toBeNull();
+
+    await type(byLabel('Browser address') as unknown as HTMLInputElement, 'http://localhost:11434');
+    await click(byLabel('Check address'));
+    expect(host.textContent).toContain('local or private-network host');
+
+    await type(byLabel('Browser address') as unknown as HTMLInputElement, 'example.org/case-law');
+    await click(byLabel('Check address'));
+    expect(host.textContent).toContain('example.org');
+    expect(host.textContent).toContain('nothing has been loaded');
+    expect(host.textContent).toContain('No case material');
+    expect(host.querySelector('iframe')).toBeNull();
+    expect(host.querySelector('a[href^="http"]')).toBeNull();
+    // typed address is memory-only
+    expect(localStorage.getItem('rp-test-browser')).not.toContain('example.org');
   });
 });

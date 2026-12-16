@@ -1,81 +1,131 @@
-// Whoop Whoop M1 ① — right rail: resident AI + tab system.
+// Whoop Whoop right rail: resident AI + tab system (M1, polished in
+// WW-POLISH-01 Lane D under briefs/59 — D owns this UI only).
 //
-// M0 locks this implements (briefs/57 §2.5/§7, briefs/58 M0):
-//   - No AI Insight nav screen; the assistant lives in the right rail.
-//   - Default tab is the Insight thread: today's three questions first
-//     (rule-derived from vault data, source labelled on the card), then chat.
-//   - "+" opens more tabs: extra AI threads, Notes, Compare, Disclosure.
-//     Tabs close / switch / rename (double-click). Only tab structure,
-//     document ids and composer drafts persist in localStorage — note
-//     text, compare texts and AI threads are vault/AI content and stay
-//     in memory only, re-read from the vault by id after a reload.
-//   - Selected text arrives as `pendingQuote` (Select & Ask): the rail
-//     switches to an AI tab and shows the quote chip above the composer.
-//   - Icon-first, little text; Obsidian tab bar + Word paper/serif body.
+// M0 locks: no AI Insight nav screen; the assistant lives in the right
+// rail. Default tab is Insight: today's three questions first (rule-derived
+// from vault data, source labelled on the card), then chat. "+" opens extra
+// AI threads, Notes, Compare, Disclosure and Browser tabs; tabs close /
+// switch / rename (double-click). Selected text arrives as `pendingQuote`
+// (Select & Ask) and is passed to onAsk separately as ctx.quote — askAi
+// classifies it by source page before folding it into the question (Lane A;
+// never fold an unclassified quote into the question text here).
+// Icon-first, little text; Obsidian tab bar + Word paper.
 //
-// INTEGRATION (for the orchestrator wiring this into Shell.tsx — this file
-// deliberately imports nothing from Shell.tsx, so there is no cycle; the
-// shapes below are structurally identical to Shell's ChatMessage):
-//
-//   import { RightPanelTabs, RP_MAIN_AI_TAB_ID } from './rightpanel';
-//
-//   <RightPanelTabs
-//     chat={chat}                                  // Shell state, as today
-//     busy={asking}
-//     aiMode={aiMode} onToggleAiMode={toggleMode}  // Demo/Local capsule
-//     reminders={deriveReminders(state, today).slice(0, 3)}
-//     remindersSource="rules"                      // 'model' once M2 lands
-//     onReminder={(screen) => goScreen(screen)}
-//     disclosureEntries={entries} chainOk={chainOk}
-//     onOpenDisclosure={() => goScreen('disclosure')}
-//     notesText={docText(state.docs[notesId])}
-//     onSaveNote={(text) => saveTribunalNotes(text)}   // existing handler
-//     compareDocs={livePages(state).map(p => ({ id: p.id,
-//       title: displayTitle(p), text: docText(state.docs[p.id]) }))}
-//     onOpenDoc={(id) => { const p = state.pages[id]; if (p) openDoc(p); }}
-//     pendingQuote={quote} onQuoteConsumed={() => setQuote(null)}
-//     onClose={() => setRightOpen(false)}
-//     onAsk={async (question, ctx) => {
-//       // pass the quote separately: askAi classifies it by source page
-//       // before folding it into the question (never fold unclassified)
-//       if (ctx.isMainThread) { ask(question, ctx.quote); return; }
-//       const result = await askAi({ state, question, quote: ctx.quote, mode: aiMode, log });
-//       void refreshLog();
-//       return { role: 'ai', text: result.answer, result };
-//     }}
-//   />
+// Lane D boundaries (briefs/59 §1.7/§1.8), Lane A storage rules on top:
+//   - Skills: only registered local-rule skills execute, computed in this
+//     panel from props already here. Local-model skills need Lane A's local
+//     gateway, which is not wired into this panel, so they are shown
+//     disabled as not connected — never simulated. No shell, no script
+//     execution, no scanning personal skill directories, no external calls.
+//   - Browser: real networking is cut in this batch. Cookie/storage
+//     isolation is unproven (an iframe/sandbox is not evidence), so the
+//     capability is `unavailable` and the tab renders a disabled state with
+//     the reason. Whether browsing is ever allowed is Lane A's policy call
+//     (`browserPolicy` prop); this file never loads a remote page.
+//   - Storage: no body text in localStorage/sessionStorage — no threads,
+//     drafts, notes, compare texts, quotes, skill input/output, browsing
+//     addresses or card text. Only tab structure (id/kind), the active tab
+//     and the suggestion order (stable ids) persist, under `ww.polish.v1.*`.
+//     Everything else is memory-only; notes/compare bodies re-read from the
+//     vault props after a reload. The legacy `whoop-rightpanel-v1` plaintext
+//     key is removed on mount (Lane A cleanup), never read back.
+//   - Styling lives in polish-rail.css (independent file, .rp-* scoped).
 //
 // Thread ownership: the main Insight tab (RP_MAIN_AI_TAB_ID) displays the
-// `chat` prop — Shell keeps owning/persisting it, so SuggestionBar asks and
-// the legacy whoop-chat store keep working. Extra AI tabs own their thread
-// inside this component (persisted with the tab structure); for those,
-// onAsk must resolve with the AI message to append. Closing the main tab is
-// allowed; "+" → AI chat recreates it and the shared thread reappears.
-//
-// Styling is self-contained: one scoped <style> block, every class prefixed
-// rp-, colours from brief 57 §8.1 exposed as --rp-* variables on .rp-root
-// so the shell can retheme (e.g. dark) without touching this file.
+// `chat` prop — Shell owns it. Extra AI tabs own their thread inside this
+// component (memory only); for those, onAsk must resolve with the AI
+// message to append. Closing the main tab is allowed; "+" → AI chat
+// recreates it and the shared thread reappears.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent as ReactDragEvent } from 'react';
 import {
   ArrowUp,
+  Blocks,
+  Calculator,
   Check,
   Columns2,
+  Copy,
+  EyeOff,
+  FileSearch,
   FileText,
+  Globe,
+  GripVertical,
+  Lightbulb,
+  ListChecks,
+  Lock,
   Pencil,
   Plus,
   Quote,
+  RotateCw,
+  Scale,
+  ScanText,
   ScrollText,
+  Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   StickyNote,
+  Unplug,
   X,
 } from 'lucide-react';
 import type { AiMode, AskResult, Reminder } from './ai';
+import './polish-rail.css';
 import type { DisclosureEntry } from './disclosure';
 
 // ---------------------------------------------------------------- types
 
-export type RpTabKind = 'ai' | 'notes' | 'compare' | 'disclosure';
+export type RpTabKind = 'ai' | 'notes' | 'compare' | 'disclosure' | 'browser';
+
+/** briefs/59 SkillDescriptor execution kinds */
+export type RpSkillExecution = 'local-rule' | 'local-model' | 'unavailable';
+
+export interface RpSkill {
+  id: string;
+  label: string;
+  hint: string;
+  execution: RpSkillExecution;
+}
+
+/** briefs/59 browser contract — Lane A decides, Lane D only renders it */
+export type RpBrowserCapability = 'isolated' | 'unavailable';
+export interface RpBrowserDecision {
+  allowed: boolean;
+  reason?: 'L3' | 'UNKNOWN_LEVEL' | 'NO_ISOLATION' | 'DISABLED';
+}
+export interface RpBrowserPolicy {
+  capability: RpBrowserCapability;
+  decision: RpBrowserDecision;
+  contextEpoch?: number;
+}
+
+/** until Lane A proves isolation and a host adapter exists: unavailable */
+export const RP_BROWSER_UNAVAILABLE: RpBrowserPolicy = {
+  capability: 'unavailable',
+  decision: { allowed: false, reason: 'NO_ISOLATION' },
+};
+
+/** one skill invocation, rendered as a card inside the thread */
+export interface RpSkillRun {
+  id: string;
+  skillId: string;
+  label: string;
+  execution: 'local-rule';
+  status: 'running' | 'done' | 'error';
+  /** honest provenance line, e.g. where it ran and what left the machine */
+  detail: string;
+  /** local skills: the computed result lines */
+  lines?: string[];
+  /** thread position: rendered after this many messages */
+  after: number;
+  ts: string;
+}
+
+export interface RpSuggestion {
+  id: string;
+  label: string;
+  hint: string;
+  question: string;
+}
 
 /** structurally identical to Shell's ChatMessage */
 export interface RpChatMessage {
@@ -119,27 +169,36 @@ export interface RpTab {
   compareBId?: string;
   compareAText?: string;
   compareBText?: string;
+  /** AI tabs: skill invocation cards, in run order */
+  skillRuns?: RpSkillRun[];
 }
 
 export interface RpTabsState {
   tabs: RpTab[];
   activeId: string;
-  /** reminder labels dismissed from the Today cards */
+  /** dismissed Today cards — memory only: labels are card body text and
+      must never be persisted (briefs/59 §1.8) */
   dismissedReminders: string[];
+  /** user order for Today cards, by label — memory only, same reason;
+      persisting it needs stable card ids from upstream */
+  reminderOrder: string[];
+  /** user order for empty-state suggestion cards, by suggestion id */
+  suggestionOrder: string[];
 }
 
 export const RP_MAIN_AI_TAB_ID = 'ai-main';
-export const RP_STORAGE_KEY = 'whoop-rightpanel-v1';
+export const RP_STORAGE_KEY = 'ww.polish.v1.rail';
 
 const MAX_TABS = 12;
 const MAX_THREAD = 50;
-const MAX_TEXT = 30_000;
-const TAB_KINDS: RpTabKind[] = ['ai', 'notes', 'compare', 'disclosure'];
+const MAX_SKILL_RUNS = 20;
+const TAB_KINDS: RpTabKind[] = ['ai', 'notes', 'compare', 'disclosure', 'browser'];
 const KIND_LABEL: Record<RpTabKind, string> = {
   ai: 'AI',
   notes: 'Notes',
   compare: 'Compare',
   disclosure: 'Disclosure',
+  browser: 'Browser',
 };
 
 // ------------------------------------------------------- pure tab logic
@@ -152,6 +211,8 @@ export function defaultTabsState(notesSeed = ''): RpTabsState {
     ],
     activeId: RP_MAIN_AI_TAB_ID,
     dismissedReminders: [],
+    reminderOrder: [],
+    suggestionOrder: [],
   };
 }
 
@@ -189,9 +250,10 @@ export function addTab(state: RpTabsState, kind: RpTabKind, seed: Partial<RpTab>
     id: nextTabId(state, kind),
     kind,
     title: titleForKind(state, kind),
-    ...(kind === 'ai' ? { thread: [] } : {}),
+    ...(kind === 'ai' ? { thread: [], skillRuns: [] } : {}),
     ...(kind === 'notes' ? { noteText: '', noteSavedText: '' } : {}),
     ...(kind === 'compare' ? { compareAText: '', compareBText: '' } : {}),
+    ...(kind === 'browser' ? { draft: '' } : {}),
     ...seed,
   };
   return { ...state, tabs: [...state.tabs, tab], activeId: tab.id };
@@ -237,10 +299,72 @@ export function dismissReminder(state: RpTabsState, label: string): RpTabsState 
     : { ...state, dismissedReminders: [...state.dismissedReminders, label].slice(-30) };
 }
 
-/** today's questions: at most three, dismissed ones gone, order kept */
-export function topReminders(reminders: Reminder[], dismissed: string[], limit = 3): Reminder[] {
+/** move one entry of a list; out-of-range moves return the list unchanged */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item!);
+  return next;
+}
+
+/** stable-sort items by a saved key order; unknown keys keep their place last */
+export function applyOrder<T>(items: T[], order: string[], key: (item: T) => string): T[] {
+  if (!order.length) return items;
+  const rank = new Map(order.map((k, i) => [k, i]));
+  return items
+    .map((item, i) => ({ item, i, r: rank.get(key(item)) }))
+    .sort((a, b) => (a.r ?? Number.MAX_SAFE_INTEGER) - (b.r ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
+    .map((x) => x.item);
+}
+
+/**
+ * today's questions: at most three, dismissed ones gone, user order first.
+ * Reordering the visible cards only rewrites their relative order; a card
+ * revealed later (after a dismissal) joins after the ones already ranked.
+ */
+export function topReminders(
+  reminders: Reminder[],
+  dismissed: string[],
+  limit = 3,
+  order: string[] = [],
+): Reminder[] {
   const gone = new Set(dismissed);
-  return reminders.filter((r) => !gone.has(r.label)).slice(0, limit);
+  return applyOrder(
+    reminders.filter((r) => !gone.has(r.label)),
+    order,
+    (r) => r.label,
+  ).slice(0, limit);
+}
+
+export function setReminderOrder(state: RpTabsState, visibleLabels: string[]): RpTabsState {
+  const rest = state.reminderOrder.filter((l) => !visibleLabels.includes(l));
+  return { ...state, reminderOrder: [...visibleLabels, ...rest].slice(0, 50) };
+}
+
+export function setSuggestionOrder(state: RpTabsState, ids: string[]): RpTabsState {
+  return { ...state, suggestionOrder: [...new Set(ids)].slice(0, 20) };
+}
+
+/** append/replace a skill-run card on a tab, capped */
+export function withSkillRun(state: RpTabsState, tabId: string, run: RpSkillRun): RpTabsState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) => {
+      if (t.id !== tabId) return t;
+      const runs = [...(t.skillRuns ?? []).filter((r) => r.id !== run.id), run].slice(-MAX_SKILL_RUNS);
+      return { ...t, skillRuns: runs };
+    }),
+  };
+}
+
+export function withoutSkillRun(state: RpTabsState, tabId: string, runId: string): RpTabsState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId ? { ...t, skillRuns: (t.skillRuns ?? []).filter((r) => r.id !== runId) } : t,
+    ),
+  };
 }
 
 /** fold a selected passage into the question sent to the AI layer */
@@ -256,48 +380,320 @@ export function composeAskQuestion(question: string, quote?: RpQuote): string {
     : `Explain this passage${where} and flag anything that needs checking: "${passage}"`;
 }
 
-// ------------------------------------------------------------ persistence
+// ----------------------------------------------------------------- skills
+//
+// Registered local capabilities only (briefs/59 §1.7). Local-rule skills
+// really compute here from data the panel already holds. Local-model skills
+// would need Lane A's local gateway, which is not wired into this panel, so
+// they are listed disabled as not connected — never simulated, and never
+// routed around the gateway through the chat path. No shell, no arbitrary
+// scripts, no scanning personal skill directories, no external services.
 
-const clipText = (v: unknown): string | undefined =>
-  typeof v === 'string' ? v.slice(0, MAX_TEXT) : undefined;
+export const RP_SKILLS: RpSkill[] = [
+  {
+    id: 'disclosure-audit',
+    label: 'Disclosure audit',
+    hint: 'Counts and chain status of the AI-use log',
+    execution: 'local-rule',
+  },
+  {
+    id: 'vault-stats',
+    label: 'Document stats',
+    hint: 'Word counts across the case documents',
+    execution: 'local-rule',
+  },
+  {
+    id: 'text-analyse',
+    label: 'Analyse text',
+    hint: 'Dates, amounts and citations in the composer text',
+    execution: 'local-rule',
+  },
+  {
+    id: 'today-triage',
+    label: 'Today triage',
+    hint: "Today's cards grouped by screen",
+    execution: 'local-rule',
+  },
+  {
+    id: 'chronology-audit',
+    label: 'Chronology audit',
+    hint: 'Disputed, unsourced or out-of-sequence events',
+    execution: 'local-model',
+  },
+  {
+    id: 'issue-spotting',
+    label: 'Issue spotting',
+    hint: 'The questions the tribunal will have to decide',
+    execution: 'local-model',
+  },
+  {
+    id: 'tribunal-questions',
+    label: 'Tribunal questions',
+    hint: 'Draft questions for the next hearing or order',
+    execution: 'local-model',
+  },
+  {
+    id: 'source-check',
+    label: 'Source check',
+    hint: 'Which claims rest on which exhibit',
+    execution: 'local-model',
+  },
+  {
+    id: 'web-research',
+    label: 'Web research',
+    hint: 'Search authorities and commentary online',
+    execution: 'unavailable',
+  },
+  {
+    id: 'exhibit-ocr',
+    label: 'Exhibit OCR',
+    hint: 'Extract text from scanned exhibits',
+    execution: 'unavailable',
+  },
+  {
+    id: 'email-draft',
+    label: 'Email draft',
+    hint: 'Draft to counsel from the vault',
+    execution: 'unavailable',
+  },
+];
+
+export const RP_SUGGESTIONS: RpSuggestion[] = [
+  {
+    id: 'check-first',
+    label: 'What should I check first?',
+    hint: 'Disputed and unsourced items, in order',
+    question: 'What should I check first in this case? List disputed or unsourced chronology events and anything overdue.',
+  },
+  {
+    id: 'disputed-events',
+    label: 'Summarise the disputed events',
+    hint: 'Each side, with sources',
+    question: 'Summarise the disputed chronology events: what happened, who says what, and the source for each.',
+  },
+  {
+    id: 'payment-trail',
+    label: 'Trace the payment instructions',
+    hint: 'Accounts, amounts and who authorised',
+    question: 'Trace the payment instructions in this case: which accounts and amounts, who sent and authorised them, with sources.',
+  },
+  {
+    id: 'deadlines',
+    label: 'What deadlines are coming?',
+    hint: 'Timetable, next milestones first',
+    question: 'What timetable deadlines are coming up in this case, and what is due first?',
+  },
+];
+
+export interface RpLocalSkillContext {
+  disclosureEntries: DisclosureEntry[];
+  chainOk: boolean | null;
+  compareDocs: RpCompareDoc[];
+  reminders: Reminder[];
+  /** composer draft or quoted passage, for text-analyse */
+  text: string;
+}
+
+const countWords = (text: string): number => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
+const tally = (values: string[]): [string, number][] => {
+  const counts = new Map<string, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+
+/**
+ * Local-rule skills: deterministic computation over panel data — no model,
+ * no network, nothing leaves the machine. Null for anything else.
+ */
+export function runLocalSkill(
+  skillId: string,
+  ctx: RpLocalSkillContext,
+): { lines: string[] } | null {
+  switch (skillId) {
+    case 'disclosure-audit': {
+      const entries = ctx.disclosureEntries;
+      if (!entries.length) return { lines: ['No disclosure entries yet — nothing has been logged.'] };
+      const byActor = tally(entries.map((e) => e.actor))
+        .map(([k, n]) => `${k} ${n}`)
+        .join(' · ');
+      const byKind = tally(entries.map((e) => e.kind))
+        .slice(0, 4)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(' · ');
+      const latest = entries[entries.length - 1]!;
+      return {
+        lines: [
+          `${entries.length} entries · ${byActor}`,
+          `By kind: ${byKind}`,
+          `Hash chain: ${ctx.chainOk === null ? 'not checked yet' : ctx.chainOk ? 'verified' : 'BROKEN — investigate before relying on the log'}`,
+          `Latest #${latest.seq} · ${latest.ts.slice(0, 16).replace('T', ' ')} · ${latest.summary.length > 140 ? `${latest.summary.slice(0, 139)}…` : latest.summary}`,
+        ],
+      };
+    }
+    case 'vault-stats': {
+      const docs = ctx.compareDocs;
+      if (!docs.length) return { lines: ['No case documents are loaded in this panel.'] };
+      const sized = docs.map((d) => ({ title: d.title, words: countWords(d.text) })).sort((a, b) => b.words - a.words);
+      const total = sized.reduce((sum, d) => sum + d.words, 0);
+      return {
+        lines: [
+          `${docs.length} documents · ${total.toLocaleString('en-GB')} words · average ${Math.round(total / docs.length).toLocaleString('en-GB')}`,
+          `Longest: ${sized[0]!.title} (${sized[0]!.words.toLocaleString('en-GB')} words)`,
+          `Shortest: ${sized[sized.length - 1]!.title} (${sized[sized.length - 1]!.words.toLocaleString('en-GB')} words)`,
+          `${sized.filter((d) => d.words === 0).length} empty document(s)`,
+        ],
+      };
+    }
+    case 'text-analyse': {
+      const text = ctx.text.trim();
+      if (!text) {
+        return {
+          lines: ['Nothing to analyse yet — type or paste text in the composer (or quote a passage), then run this again.'],
+        };
+      }
+      const dates = text.match(/\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}\b/gi) ?? [];
+      const amounts = text.match(/[£$€]\s?[\d,]+(?:\.\d{2})?/g) ?? [];
+      const citations = text.match(/\[\d+\]|¶\s?\d+/g) ?? [];
+      const sentences = text.split(/[.!?]+(?:\s|$)/).filter((s) => s.trim()).length;
+      return {
+        lines: [
+          `${countWords(text)} words · ${sentences} sentence(s) · ${text.length} characters`,
+          `Dates (${dates.length}): ${dates.slice(0, 6).join(', ') || 'none found'}`,
+          `Amounts (${amounts.length}): ${amounts.slice(0, 6).join(', ') || 'none found'}`,
+          `Citations (${citations.length}): ${citations.slice(0, 8).join(', ') || 'none found'}`,
+        ],
+      };
+    }
+    case 'today-triage': {
+      if (!ctx.reminders.length) return { lines: ['Nothing on Today — no cards need review.'] };
+      const byScreen = tally(ctx.reminders.map((r) => r.screen))
+        .map(([k, n]) => `${k} ${n}`)
+        .join(' · ');
+      return {
+        lines: [
+          `${ctx.reminders.length} card(s) · ${byScreen}`,
+          ...ctx.reminders.map((r, i) => `${i + 1}. ${r.label} (${r.screen})`),
+        ],
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------- browser
+//
+// Real networking is cut in this batch (briefs/59 §1.7): cookie/storage
+// isolation is unproven, an iframe or sandbox attribute is not evidence, so
+// the capability is unavailable and this tab never loads a remote page.
+// Lane A owns the allow/deny policy; Lane D only renders the decision.
+// Address validation stays as UI feedback (http/https only, no embedded
+// credentials, no loopback/private/intranet hosts) so a future host adapter
+// inherits a checked address — but a valid address still does not load.
+
+export type RpBrowserUrlResult =
+  | { ok: true; url: string; host: string; secure: boolean }
+  | { ok: false; error: string };
+
+export function isPrivateHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (/\.(local|internal|intranet|lan|home|corp)$/.test(host)) return true;
+  if (!host.includes('.') && !host.includes(':')) return true; // bare intranet name
+  if (host.includes(':')) {
+    // IPv6 literal: loopback, link-local, unique-local, unspecified
+    return host === '::1' || host === '::' || /^fe[89ab]/.test(host) || /^f[cd]/.test(host);
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 0 || a === 10 || a === 127 || a >= 240) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  }
+  return false;
+}
+
+export function parseBrowserUrl(raw: string): RpBrowserUrlResult {
+  const input = raw.trim();
+  if (!input) return { ok: false, error: 'Enter an address first.' };
+  if (/\s/.test(input)) return { ok: false, error: 'Addresses cannot contain spaces.' };
+  // a scheme has no dot; "example.com:8080" and "localhost:11434" are
+  // host:port, not schemes — the private-host check below judges those
+  const schemeMatch = /^([a-z][a-z0-9+-]*):(\d+(?:[/?#]|$))?/i.exec(input);
+  const scheme = schemeMatch && !schemeMatch[2] ? schemeMatch : null;
+  let candidate = input;
+  if (scheme) {
+    const name = scheme[1]!.toLowerCase();
+    if (name !== 'http' && name !== 'https') {
+      return { ok: false, error: `Only http and https addresses are accepted here — "${name}:" is refused.` };
+    }
+  } else if (input.startsWith('//')) {
+    candidate = `https:${input}`;
+  } else {
+    candidate = `https://${input}`;
+  }
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return { ok: false, error: 'That does not look like a valid address.' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, error: 'Only http and https addresses are accepted here.' };
+  }
+  if (url.username || url.password) {
+    return { ok: false, error: 'Addresses with embedded credentials (user:password@) are refused.' };
+  }
+  if (!url.hostname) return { ok: false, error: 'That address has no hostname.' };
+  if (isPrivateHost(url.hostname)) {
+    return {
+      ok: false,
+      error: `"${url.hostname}" is a local or private-network host — this tab never opens local or private sites.`,
+    };
+  }
+  return { ok: true, url: url.href, host: url.hostname, secure: url.protocol === 'https:' };
+}
+
+// ------------------------------------------------------------ persistence
+//
+// briefs/59 §1.8: no body text in browser plaintext storage. Persisted, under
+// a `ww.polish.v1.*` key, is only tab structure (id/kind), the active tab and
+// the suggestion order (stable card ids). Threads, drafts, notes, compare
+// texts, quotes, skill input/output, browser addresses, custom tab titles,
+// dismissed Today cards and Today order (labels are card body text) are
+// memory-only and die with the session. Anything body-shaped found in stored
+// JSON — including from older builds — is dropped on parse, never restored.
 
 function sanitizeTab(raw: unknown): RpTab | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  if (typeof r.id !== 'string' || !r.id) return null;
+  if (typeof r.id !== 'string' || !/^[a-z][a-z0-9-]{0,40}$/.test(r.id)) return null;
   if (!TAB_KINDS.includes(r.kind as RpTabKind)) return null;
-  const tab: RpTab = {
-    id: r.id,
-    kind: r.kind as RpTabKind,
-    title: typeof r.title === 'string' && r.title.trim() ? r.title.slice(0, 40) : KIND_LABEL[r.kind as RpTabKind],
-  };
-  // content fields (thread, noteText, compare texts) are deliberately
-  // not read back from storage: vault/AI plaintext does not belong in
-  // localStorage. Legacy values are dropped here and overwritten on the
-  // next persist. AI tabs start with an empty in-memory thread.
-  if (tab.kind === 'ai' && tab.id !== RP_MAIN_AI_TAB_ID) tab.thread = [];
-  tab.draft = clipText(r.draft);
-  tab.compareAId = typeof r.compareAId === 'string' ? r.compareAId : undefined;
-  tab.compareBId = typeof r.compareBId === 'string' ? r.compareBId : undefined;
-  return tab;
+  const kind = r.kind as RpTabKind;
+  // titles are not persisted (a renamed title is user text); the caller
+  // re-numbers duplicates from the kind label
+  return { id: r.id, kind, title: r.id === RP_MAIN_AI_TAB_ID ? 'Insight' : KIND_LABEL[kind] };
 }
 
+const sanitizeOrder = (raw: unknown, cap: number): string[] =>
+  Array.isArray(raw)
+    ? [...new Set(raw.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{0,60}$/.test(x)))].slice(0, cap)
+    : [];
+
 export function serializeTabsState(state: RpTabsState): string {
-  // Persist tab metadata, document ids and composer drafts only. Note
-  // text, compare texts and AI threads are vault/AI plaintext: they live
-  // in memory and are re-read from the vault (by id) after a reload, so
-  // they never land in localStorage outside the vault's own storage.
+  // Persist tab structure (id/kind), active tab and suggestion order only.
+  // Drafts, titles, compare ids and all body text stay in memory (D is
+  // stricter than A's metadata-only rule; stricter wins).
   return JSON.stringify({
-    tabs: state.tabs.slice(0, MAX_TABS).map((t) => ({
-      id: t.id,
-      kind: t.kind,
-      title: t.title,
-      draft: t.draft?.slice(0, MAX_TEXT),
-      compareAId: t.compareAId,
-      compareBId: t.compareBId,
-    })),
+    tabs: state.tabs.slice(0, MAX_TABS).map((t) => ({ id: t.id, kind: t.kind })),
     activeId: state.activeId,
-    dismissedReminders: state.dismissedReminders.slice(-30),
+    suggestionOrder: sanitizeOrder(state.suggestionOrder, 20),
   });
 }
 
@@ -313,14 +709,35 @@ export function parseTabsState(raw: string | null): RpTabsState | null {
       .filter((t): t is RpTab => !!t && !seen.has(t.id) && (seen.add(t.id), true))
       .slice(0, MAX_TABS);
     if (tabs.length === 0) return null;
+    // re-number duplicate kind titles (AI, AI 2, …) as addTab would
+    const counts = new Map<string, number>();
+    for (const tab of tabs) {
+      const n = (counts.get(tab.title) ?? 0) + 1;
+      counts.set(tab.title, n);
+      if (n > 1) tab.title = `${tab.title} ${n}`;
+      if (tab.kind === 'ai' && tab.id !== RP_MAIN_AI_TAB_ID) tab.thread = [];
+      if (tab.kind === 'ai') tab.skillRuns = [];
+      if (tab.kind === 'notes') {
+        tab.noteText = '';
+        tab.noteSavedText = '';
+      }
+      if (tab.kind === 'compare') {
+        tab.compareAText = '';
+        tab.compareBText = '';
+      }
+    }
     const activeId =
       typeof parsed.activeId === 'string' && tabs.some((t) => t.id === parsed.activeId)
         ? parsed.activeId
         : tabs[0]!.id;
-    const dismissedReminders = Array.isArray(parsed.dismissedReminders)
-      ? parsed.dismissedReminders.filter((x): x is string => typeof x === 'string').slice(-30)
-      : [];
-    return { tabs, activeId, dismissedReminders };
+    return {
+      tabs,
+      activeId,
+      // memory-only by policy, whatever an older build stored
+      dismissedReminders: [],
+      reminderOrder: [],
+      suggestionOrder: sanitizeOrder(parsed.suggestionOrder, 20),
+    };
   } catch {
     return null;
   }
@@ -427,119 +844,12 @@ export interface RightPanelTabsProps {
   pendingQuote?: RpQuote | null;
   onQuoteConsumed?: () => void;
   onClose?: () => void;
+  /** Lane A's browser policy; defaults to unavailable (no isolation proof) */
+  browserPolicy?: RpBrowserPolicy;
   storageKey?: string;
   className?: string;
 }
 
-// -------------------------------------------------------------------- css
-
-const RP_CSS = `
-.rp-root{--rp-bg:#f5f5f3;--rp-paper:#fff;--rp-ink:#202124;--rp-muted:#65686d;--rp-line:#e5e5e2;
-  --rp-navy:#25466a;--rp-tint:#eaf0f6;--rp-amber:#946112;--rp-amber-bg:#fdf3d7;--rp-red:#8c1d12;
-  --rp-red-bg:#fbe3e0;--rp-green-bg:#e2f2e4;--rp-serif:Georgia,'Source Serif 4','Times New Roman',serif;
-  display:flex;flex-direction:column;height:100%;min-height:0;background:var(--rp-bg);color:var(--rp-ink);
-  font:13px/1.5 Inter,system-ui,-apple-system,sans-serif;box-sizing:border-box}
-.rp-root *{box-sizing:border-box}
-.rp-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
-.rp-root button:disabled{cursor:default;opacity:.45}
-.rp-tabbar{display:flex;align-items:center;gap:2px;padding:6px 6px 0;border-bottom:1px solid var(--rp-line);position:relative}
-.rp-tabs{display:flex;gap:2px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none}
-.rp-tabs::-webkit-scrollbar{display:none}
-.rp-tab{display:flex;align-items:center;gap:5px;padding:5px 7px 6px;border:1px solid transparent;border-bottom:0;
-  border-radius:7px 7px 0 0;color:var(--rp-muted);white-space:nowrap;flex:none;max-width:150px}
-.rp-tab:hover{color:var(--rp-ink)}
-.rp-tab.on{background:var(--rp-paper);border-color:var(--rp-line);color:var(--rp-ink);font-weight:600;
-  box-shadow:0 1px 0 var(--rp-paper)}
-.rp-tab-title{overflow:hidden;text-overflow:ellipsis}
-.rp-tab-x{display:flex;border-radius:4px;padding:1px;color:var(--rp-muted);opacity:0}
-.rp-tab:hover .rp-tab-x,.rp-tab.on .rp-tab-x{opacity:1}
-.rp-tab-x:hover{background:var(--rp-tint);color:var(--rp-ink)}
-.rp-tab-rename{font:inherit;width:90px;border:1px solid var(--rp-navy);border-radius:4px;padding:1px 4px;outline:none}
-.rp-icon-btn{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;
-  color:var(--rp-muted);flex:none}
-.rp-icon-btn:hover{background:var(--rp-tint);color:var(--rp-ink)}
-.rp-icon-btn.on{background:var(--rp-tint);color:var(--rp-navy)}
-.rp-menu-backdrop{position:fixed;inset:0;z-index:40}
-.rp-menu{position:absolute;top:38px;right:34px;z-index:41;background:var(--rp-paper);border:1px solid var(--rp-line);
-  border-radius:10px;box-shadow:0 8px 28px rgba(32,33,36,.14);padding:5px;min-width:196px}
-.rp-menu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:7px 9px;border-radius:7px}
-.rp-menu button:hover:not(:disabled){background:var(--rp-tint)}
-.rp-menu small{display:block;color:var(--rp-muted);font-size:11px}
-.rp-body{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--rp-paper)}
-.rp-scroll{flex:1;overflow-y:auto;padding:14px 14px 8px;min-height:0}
-.rp-muted{color:var(--rp-muted);font-size:12.5px}
-.rp-today-head{display:flex;align-items:baseline;gap:7px;margin:2px 0 8px}
-.rp-today-head h3{font-size:13px;margin:0;font-weight:650}
-.rp-source-tag{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--rp-amber);
-  background:var(--rp-amber-bg);border-radius:999px;padding:1px 7px}
-.rp-source-tag.model{color:var(--rp-navy);background:var(--rp-tint)}
-.rp-card{border:1px solid var(--rp-line);border-left:3px solid var(--rp-amber);border-radius:8px;
-  padding:9px 11px;margin:0 0 8px;display:flex;gap:6px;align-items:flex-start;background:var(--rp-paper)}
-.rp-card-label{flex:1;text-align:left;font-size:13.5px;line-height:1.45}
-.rp-card-label:hover{color:var(--rp-navy)}
-.rp-msg{margin:0 0 14px}
-.rp-msg-user{margin-left:36px;background:var(--rp-tint);border-radius:12px 12px 3px 12px;padding:8px 12px;
-  font-size:13.5px;white-space:pre-wrap;word-break:break-word}
-.rp-msg-ai .rp-answer{font-family:var(--rp-serif);font-size:14.5px;line-height:1.65;margin:0;white-space:pre-wrap;word-break:break-word}
-.rp-sources{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
-.rp-source{font-size:11.5px;color:var(--rp-navy);background:var(--rp-tint);border-radius:999px;padding:2px 8px;
-  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp-source:hover{text-decoration:underline}
-.rp-provenance{color:var(--rp-muted);font-size:11.5px;margin:6px 0 0}
-.rp-provenance.bad{color:var(--rp-red)}
-.rp-composer{border-top:1px solid var(--rp-line);padding:10px 12px;background:var(--rp-paper)}
-.rp-quote{display:flex;gap:7px;align-items:flex-start;background:var(--rp-amber-bg);border-radius:8px;
-  padding:7px 9px;margin-bottom:8px;font-size:12.5px}
-.rp-quote-text{flex:1;font-family:var(--rp-serif);font-style:italic;display:-webkit-box;-webkit-line-clamp:3;
-  -webkit-box-orient:vertical;overflow:hidden}
-.rp-quote-src{color:var(--rp-amber);font-style:normal;font-family:inherit;font-size:11px;display:block}
-.rp-ask-row{display:flex;gap:7px;align-items:flex-end}
-.rp-ask-input{flex:1;font:inherit;font-size:13.5px;border:1px solid var(--rp-line);border-radius:10px;
-  padding:8px 11px;resize:none;outline:none;max-height:120px;background:var(--rp-paper);color:var(--rp-ink)}
-.rp-ask-input:focus{border-color:var(--rp-navy)}
-.rp-send{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;
-  background:var(--rp-navy);color:#fff;flex:none}
-.rp-send:disabled{background:var(--rp-line);color:var(--rp-muted);opacity:1}
-.rp-composer-foot{display:flex;align-items:center;gap:8px;margin-top:7px}
-.rp-mode{font-size:11.5px;border:1px solid var(--rp-line);border-radius:999px;padding:2px 9px;color:var(--rp-muted)}
-.rp-mode:hover{color:var(--rp-navy);border-color:var(--rp-navy)}
-.rp-notes{flex:1;width:100%;border:0;outline:none;resize:none;padding:16px;font-family:var(--rp-serif);
-  font-size:15px;line-height:1.65;background:var(--rp-paper);color:var(--rp-ink);min-height:0}
-.rp-footbar{display:flex;align-items:center;gap:9px;border-top:1px solid var(--rp-line);padding:8px 12px}
-.rp-save{display:flex;align-items:center;gap:5px;background:var(--rp-navy);color:#fff;border-radius:8px;
-  padding:5px 12px;font-size:12.5px;font-weight:600}
-.rp-save:disabled{background:var(--rp-line);color:var(--rp-muted);opacity:1}
-.rp-dirty{width:7px;height:7px;border-radius:50%;background:var(--rp-amber);flex:none}
-.rp-compare-head{display:grid;grid-template-columns:1fr 1fr auto;gap:7px;padding:10px 12px;border-bottom:1px solid var(--rp-line);align-items:center}
-.rp-compare-side{display:flex;gap:4px;align-items:center;min-width:0}
-.rp-select{flex:1;min-width:0;font:inherit;font-size:12.5px;border:1px solid var(--rp-line);border-radius:7px;
-  padding:5px 7px;background:var(--rp-paper);color:var(--rp-ink);outline:none}
-.rp-diff{flex:1;overflow:auto;min-height:0;font-family:var(--rp-serif);font-size:13px;line-height:1.55}
-.rp-diff-row{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #f2f2ef}
-.rp-diff-cell{padding:3px 10px;white-space:pre-wrap;word-break:break-word;min-height:22px}
-.rp-diff-cell:first-child{border-right:1px solid var(--rp-line)}
-.rp-diff-row.del .rp-diff-cell:first-child,.rp-diff-row.change .rp-diff-cell:first-child{background:var(--rp-red-bg)}
-.rp-diff-row.add .rp-diff-cell:last-child,.rp-diff-row.change .rp-diff-cell:last-child{background:var(--rp-green-bg)}
-.rp-compare-edit{display:grid;grid-template-columns:1fr 1fr;flex:1;min-height:0}
-.rp-compare-edit textarea{border:0;outline:none;resize:none;padding:12px;font-family:var(--rp-serif);
-  font-size:13.5px;line-height:1.6;background:var(--rp-paper);color:var(--rp-ink);min-height:0}
-.rp-compare-edit textarea:first-child{border-right:1px solid var(--rp-line)}
-.rp-disc-head{display:flex;align-items:center;gap:7px;padding:11px 14px 4px}
-.rp-disc-head h3{font-size:13px;margin:0;font-weight:650;flex:1}
-.rp-chain{display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--rp-muted)}
-.rp-chain.bad{color:var(--rp-red);font-weight:650}
-.rp-filter{margin:8px 14px 4px;font:inherit;font-size:12.5px;border:1px solid var(--rp-line);border-radius:8px;
-  padding:6px 10px;outline:none;background:var(--rp-paper);color:var(--rp-ink)}
-.rp-filter:focus{border-color:var(--rp-navy)}
-.rp-entry{padding:8px 14px;border-bottom:1px solid #f2f2ef;font-size:12.5px;line-height:1.5}
-.rp-entry-meta{display:flex;gap:7px;align-items:center;color:var(--rp-muted);font-size:11px;margin-bottom:2px}
-.rp-actor{border-radius:999px;padding:0 7px;background:var(--rp-tint);color:var(--rp-navy);font-weight:600}
-.rp-actor.user{background:#eceae4;color:var(--rp-ink)}
-.rp-kind{font-family:ui-monospace,Menlo,monospace}
-.rp-hash{margin-left:auto;font-family:ui-monospace,Menlo,monospace}
-.rp-link{color:var(--rp-navy);font-size:12.5px}
-.rp-link:hover{text-decoration:underline}
-`;
 
 // ---------------------------------------------------------------- component
 
@@ -548,6 +858,7 @@ const KIND_ICON: Record<RpTabKind, typeof Sparkles> = {
   notes: StickyNote,
   compare: Columns2,
   disclosure: ScrollText,
+  browser: Globe,
 };
 
 const MENU: { kind: RpTabKind; label: string; hint: string }[] = [
@@ -555,7 +866,22 @@ const MENU: { kind: RpTabKind; label: string; hint: string }[] = [
   { kind: 'notes', label: 'Notes', hint: 'Private note' },
   { kind: 'compare', label: 'Compare', hint: 'Two texts side by side' },
   { kind: 'disclosure', label: 'Disclosure', hint: 'AI use log' },
+  { kind: 'browser', label: 'Browser', hint: 'Unavailable — isolation unproven' },
 ];
+
+const SKILL_ICON: Record<string, typeof Sparkles> = {
+  'chronology-audit': ListChecks,
+  'issue-spotting': Scale,
+  'tribunal-questions': Lightbulb,
+  'source-check': FileSearch,
+  'disclosure-audit': ShieldCheck,
+  'vault-stats': Calculator,
+  'text-analyse': ScanText,
+  'today-triage': ListChecks,
+  'web-research': Globe,
+  'exhibit-ocr': ScanText,
+  'email-draft': Unplug,
+};
 
 export function RightPanelTabs(props: RightPanelTabsProps) {
   const {
@@ -577,30 +903,33 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     pendingQuote,
     onQuoteConsumed,
     onClose,
+    browserPolicy = RP_BROWSER_UNAVAILABLE,
     storageKey = RP_STORAGE_KEY,
     className,
   } = props;
 
   const [state, setState] = useState<RpTabsState>(() => {
+    let restored: RpTabsState | null;
     try {
-      const restored = parseTabsState(localStorage.getItem(storageKey));
-      if (!restored) return defaultTabsState(notesText);
-      // note text is not persisted; the first Notes tab re-seeds from
-      // the vault text the shell hands in
-      let seeded = false;
-      return {
-        ...restored,
-        tabs: restored.tabs.map((t) => {
-          if (t.kind === 'notes' && !seeded) {
-            seeded = true;
-            return { ...t, noteText: notesText, noteSavedText: notesText };
-          }
-          return t.kind === 'notes' ? { ...t, noteText: '', noteSavedText: '' } : t;
-        }),
-      };
+      // Lane A: drop the legacy plaintext store outright; never read it
+      if (storageKey !== 'whoop-rightpanel-v1') localStorage.removeItem('whoop-rightpanel-v1');
+      restored = parseTabsState(localStorage.getItem(storageKey));
     } catch {
-      return defaultTabsState(notesText);
+      restored = null;
     }
+    const initial = restored ?? defaultTabsState(notesText);
+    if (restored && notesText) {
+      // note body comes from the vault prop, never from browser storage
+      let seeded = false;
+      initial.tabs = initial.tabs.map((tab) => {
+        if (!seeded && tab.kind === 'notes') {
+          seeded = true;
+          return { ...tab, noteText: notesText, noteSavedText: notesText };
+        }
+        return tab;
+      });
+    }
+    return initial;
   });
   useEffect(() => {
     try {
@@ -614,6 +943,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const renameCancelled = useRef(false);
   const [busyTabs, setBusyTabs] = useState<ReadonlySet<string>>(new Set());
+  const skillRunSeq = useRef(0);
   const [quote, setQuote] = useState<RpQuote | null>(null);
   const seenQuote = useRef<RpQuote | null>(null);
 
@@ -659,10 +989,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
-  const submitAsk = async (tab: RpTab, question: string) => {
+  const submitAsk = async (tab: RpTab, question: string): Promise<boolean> => {
     const q = question.trim();
     const ctxQuote = quote ?? undefined;
-    if (!q && !ctxQuote) return; // quote-only ask is valid (composeAskQuestion)
+    if (!q && !ctxQuote) return false; // quote-only ask is valid (composeAskQuestion)
     const isMain = tab.id === RP_MAIN_AI_TAB_ID;
     if (ctxQuote) consumeQuote();
     setState((s) => {
@@ -675,6 +1005,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     try {
       const reply = await onAsk(q, { tabId: tab.id, isMainThread: isMain, quote: ctxQuote });
       if (reply && !isMain) setState((s) => withThreadMessage(s, tab.id, reply));
+      return true;
     } catch (error) {
       if (!isMain) {
         setState((s) =>
@@ -684,6 +1015,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           }),
         );
       }
+      return false;
     } finally {
       setBusyTabs((prev) => {
         const next = new Set(prev);
@@ -693,9 +1025,41 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     }
   };
 
+  /**
+   * Run a skill from the selector. Only local-rule skills execute — computed
+   * here from props, no model and no network. Local-model skills need Lane
+   * A's local gateway (not wired into this panel) and unavailable skills have
+   * no executor; both are disabled in the menu and refused here too, never
+   * simulated and never routed around the gateway through the chat path.
+   */
+  const runSkill = (tab: RpTab, skill: RpSkill) => {
+    if (skill.execution !== 'local-rule') return;
+    const input = (tab.draft ?? '').trim();
+    const threadLength = tab.id === RP_MAIN_AI_TAB_ID ? chat.length : (tab.thread ?? []).length;
+    const result = runLocalSkill(skill.id, {
+      disclosureEntries,
+      chainOk,
+      compareDocs,
+      reminders: topReminders(reminders, state.dismissedReminders, 3, state.reminderOrder),
+      text: input || quote?.text || '',
+    });
+    setState((s) =>
+      withSkillRun(s, tab.id, {
+        id: `${skill.id}-${Date.now()}-${++skillRunSeq.current}`,
+        skillId: skill.id,
+        label: skill.label,
+        execution: 'local-rule',
+        status: result ? 'done' : 'error',
+        detail: 'Local rule · computed in this panel from data already here · no model, no network, nothing sent',
+        lines: result?.lines ?? ['This skill could not run.'],
+        after: threadLength,
+        ts: new Date().toISOString(),
+      }),
+    );
+  };
+
   return (
     <aside className={`rp-root${className ? ` ${className}` : ''}`} aria-label="Assistant panel">
-      <style>{RP_CSS}</style>
       <div className="rp-tabbar">
         <div className="rp-tabs" role="tablist" aria-label="Panel tabs">
           {state.tabs.map((tab) => {
@@ -803,17 +1167,26 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             busy={active.id === RP_MAIN_AI_TAB_ID ? busy || busyTabs.has(active.id) : busyTabs.has(active.id)}
             aiMode={aiMode}
             onToggleAiMode={onToggleAiMode}
-            reminders={topReminders(reminders, state.dismissedReminders)}
+            reminders={topReminders(reminders, state.dismissedReminders, 3, state.reminderOrder)}
             remindersSource={remindersSource}
             showReminders={active.id === RP_MAIN_AI_TAB_ID || (active.thread ?? []).length === 0}
             onReminder={onReminder}
             onDismissReminder={(label) => setState((s) => dismissReminder(s, label))}
+            onReorderReminders={(labels) => setState((s) => setReminderOrder(s, labels))}
+            suggestions={applyOrder(RP_SUGGESTIONS, state.suggestionOrder, (sug) => sug.id)}
+            onReorderSuggestions={(ids) => setState((s) => setSuggestionOrder(s, ids))}
+            skillRuns={active.skillRuns ?? []}
+            onRunSkill={(skill) => runSkill(active, skill)}
+            onDismissSkillRun={(runId) => setState((s) => withoutSkillRun(s, active.id, runId))}
             quote={quote}
             onRemoveQuote={consumeQuote}
             onOpenDoc={onOpenDoc}
             onDraft={(draft) => setState((s) => updateTab(s, active.id, { draft }))}
             onSubmit={(q) => void submitAsk(active, q)}
           />
+        )}
+        {active.kind === 'browser' && (
+          <BrowserTabView key={active.id} tab={active} policy={browserPolicy} />
         )}
         {active.kind === 'notes' && (
           <NotesTabView
@@ -847,6 +1220,89 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
 // ------------------------------------------------------------------ AI tab
 
+/** drag + keyboard reorder handle shared by Today and suggestion cards */
+function ReorderGrip({
+  label,
+  onDragStart,
+  onDragEnd,
+  onMove,
+}: {
+  label: string;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onMove: (delta: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="rp-grip"
+      draggable
+      aria-label={`Reorder: ${label}. Drag, or press Alt plus arrow keys.`}
+      title="Drag to reorder · Alt+↑/↓"
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('text/plain', label);
+        } catch {
+          // some environments refuse setData; the drag still works
+        }
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      onKeyDown={(e) => {
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          onMove(e.key === 'ArrowUp' ? -1 : 1);
+        }
+      }}
+    >
+      <GripVertical size={14} aria-hidden />
+    </button>
+  );
+}
+
+function SkillRunCard({ run, onDismiss }: { run: RpSkillRun; onDismiss: () => void }) {
+  const Icon = SKILL_ICON[run.skillId] ?? Blocks;
+  return (
+    <div className="rp-skill-run" aria-label={`Skill run: ${run.label}`}>
+      <div className="rp-skill-run-head">
+        <span className="rp-skill-icon">
+          <Icon size={14} aria-hidden />
+        </span>
+        <strong>{run.label}</strong>
+        <span className="rp-skill-badge local">Local rule</span>
+        <span className={`rp-ai-status${run.status === 'error' ? ' bad' : ''}`} role="status">
+          {run.status === 'running' ? (
+            <>
+              <RotateCw size={11} aria-hidden className="rp-spin" /> Running
+            </>
+          ) : run.status === 'done' ? (
+            'Done'
+          ) : (
+            'Failed'
+          )}
+        </span>
+        <button
+          className="rp-icon-btn"
+          aria-label={`Dismiss skill card: ${run.label}`}
+          title="Dismiss"
+          onClick={onDismiss}
+        >
+          <X size={13} aria-hidden />
+        </button>
+      </div>
+      <p className="rp-skill-run-detail">{run.detail}</p>
+      {run.lines && run.lines.length > 0 && <div className="rp-skill-run-lines">{run.lines.join('\n')}</div>}
+    </div>
+  );
+}
+
+const SKILL_GROUPS: { execution: RpSkillExecution; heading: string }[] = [
+  { execution: 'local-rule', heading: 'Local rules · computed in this panel' },
+  { execution: 'local-model', heading: 'Local model · gateway not connected' },
+  { execution: 'unavailable', heading: 'Not connected' },
+];
+
 function AiTabView({
   tab,
   messages,
@@ -858,6 +1314,12 @@ function AiTabView({
   showReminders,
   onReminder,
   onDismissReminder,
+  onReorderReminders,
+  suggestions,
+  onReorderSuggestions,
+  skillRuns,
+  onRunSkill,
+  onDismissSkillRun,
   quote,
   onRemoveQuote,
   onOpenDoc,
@@ -874,6 +1336,12 @@ function AiTabView({
   showReminders: boolean;
   onReminder?: (screen: Reminder['screen']) => void;
   onDismissReminder: (label: string) => void;
+  onReorderReminders: (labels: string[]) => void;
+  suggestions: RpSuggestion[];
+  onReorderSuggestions: (ids: string[]) => void;
+  skillRuns: RpSkillRun[];
+  onRunSkill: (skill: RpSkill) => void;
+  onDismissSkillRun: (runId: string) => void;
   quote: RpQuote | null;
   onRemoveQuote: () => void;
   onOpenDoc?: (pageId: string) => void;
@@ -883,19 +1351,86 @@ function AiTabView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const draft = tab.draft ?? '';
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [skillFilter, setSkillFilter] = useState('');
+  const [drag, setDrag] = useState<{ list: 'today' | 'suggest'; id: string; overId: string | null } | null>(null);
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, busy]);
+    if (!el) return;
+    // an empty thread opens on Today at the top; a live thread follows along
+    el.scrollTop = messages.length || busy || skillRuns.length ? el.scrollHeight : 0;
+  }, [messages.length, busy, skillRuns.length]);
 
   useEffect(() => {
     if (quote) inputRef.current?.focus();
   }, [quote]);
 
+  // composer grows with the draft, capped — a modern chat box, not a slit
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(34, Math.min(el.scrollHeight, 140))}px`;
+  }, [draft]);
+
   const submit = () => {
     if ((!draft.trim() && !quote) || busy) return;
     onSubmit(draft);
+  };
+
+  const dropOn = (list: 'today' | 'suggest', targetId: string) => {
+    if (!drag || drag.list !== list || drag.id === targetId) return;
+    if (list === 'today') {
+      const labels = reminders.map((r) => r.label);
+      onReorderReminders(moveItem(labels, labels.indexOf(drag.id), labels.indexOf(targetId)));
+    } else {
+      const ids = suggestions.map((s) => s.id);
+      onReorderSuggestions(moveItem(ids, ids.indexOf(drag.id), ids.indexOf(targetId)));
+    }
+    setDrag(null);
+  };
+
+  const cardDragProps = (list: 'today' | 'suggest', id: string) => ({
+    onDragOver: (e: ReactDragEvent) => {
+      if (drag?.list === list && drag.id !== id) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (drag.overId !== id) setDrag({ ...drag, overId: id });
+      }
+    },
+    onDrop: (e: ReactDragEvent) => {
+      e.preventDefault();
+      dropOn(list, id);
+    },
+  });
+
+  const cardClass = (base: string, list: 'today' | 'suggest', id: string) =>
+    `${base}${drag?.list === list && drag.id === id ? ' dragging' : ''}${
+      drag?.list === list && drag.overId === id && drag.id !== id ? ' drop-before' : ''
+    }`;
+
+  const moveReminder = (index: number, delta: number) =>
+    onReorderReminders(moveItem(reminders.map((r) => r.label), index, index + delta));
+  const moveSuggestion = (index: number, delta: number) =>
+    onReorderSuggestions(moveItem(suggestions.map((s) => s.id), index, index + delta));
+
+  const runsAt = (position: number) => skillRuns.filter((r) => r.after === position);
+  const trailingRuns = skillRuns.filter((r) => r.after >= messages.length);
+  const showSuggestions = messages.length === 0 && skillRuns.length === 0;
+  const filter = skillFilter.trim().toLowerCase();
+  const visibleSkills = RP_SKILLS.filter(
+    (s) => !filter || `${s.label} ${s.hint}`.toLowerCase().includes(filter),
+  );
+
+  const copyAnswer = (text: string, index: number) => {
+    try {
+      void navigator.clipboard?.writeText(text);
+      setCopiedAt(index);
+    } catch {
+      // clipboard unavailable: the answer is still selectable on screen
+    }
   };
 
   return (
@@ -916,8 +1451,14 @@ function AiTabView({
                 {remindersSource === 'rules' ? 'Rules · vault data' : 'Model-generated'}
               </span>
             </div>
-            {reminders.map((r) => (
-              <div key={r.label} className="rp-card">
+            {reminders.map((r, i) => (
+              <div key={r.label} className={cardClass('rp-card', 'today', r.label)} {...cardDragProps('today', r.label)}>
+                <ReorderGrip
+                  label={r.label}
+                  onDragStart={() => setDrag({ list: 'today', id: r.label, overId: null })}
+                  onDragEnd={() => setDrag(null)}
+                  onMove={(delta) => moveReminder(i, delta)}
+                />
                 <button
                   className="rp-card-label"
                   title="Open the related screen"
@@ -946,48 +1487,199 @@ function AiTabView({
             ))}
           </section>
         )}
-        {messages.length === 0 && !showReminders && <p className="rp-muted">Ask about this case.</p>}
-        {messages.length === 0 && showReminders && reminders.length === 0 && (
-          <p className="rp-muted">Nothing needs attention. Ask about this case.</p>
-        )}
-        {messages.map((m, i) =>
-          m.role === 'user' ? (
-            <div key={i} className="rp-msg rp-msg-user">
-              {m.text}
+        {showSuggestions && (
+          <section aria-label="Suggestions">
+            <div className="rp-suggest-head">
+              <Lightbulb size={13} aria-hidden />
+              <h3>Ask the vault</h3>
             </div>
-          ) : (
-            <div key={i} className="rp-msg rp-msg-ai">
-              <p className="rp-answer">{m.text}</p>
-              {m.result && m.result.sources.length > 0 && (
-                <div className="rp-sources">
-                  {m.result.sources.map((s, n) => (
-                    <button
-                      key={`${s.pageId}-${n}`}
-                      className="rp-source"
-                      title={`${s.title} · ${s.anchor} — open source`}
-                      onClick={() => onOpenDoc?.(s.pageId)}
-                    >
-                      [{n + 1}] {s.title}
-                      {s.anchor !== 'properties' && ` · ${s.anchor}`}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {m.result && (
-                <p
-                  className={`rp-provenance${
-                    m.result.status === 'blocked' || m.result.status === 'unavailable' ? ' bad' : ''
-                  }`}
+            {suggestions.map((sug, i) => (
+              <div key={sug.id} className={cardClass('rp-suggest', 'suggest', sug.id)} {...cardDragProps('suggest', sug.id)}>
+                <ReorderGrip
+                  label={sug.label}
+                  onDragStart={() => setDrag({ list: 'suggest', id: sug.id, overId: null })}
+                  onDragEnd={() => setDrag(null)}
+                  onMove={(delta) => moveSuggestion(i, delta)}
+                />
+                <button
+                  className="rp-suggest-main"
+                  title="Ask this"
+                  disabled={busy}
+                  onClick={() => onSubmit(sug.question)}
                 >
-                  {m.result.provenance}
-                </p>
-              )}
-            </div>
-          ),
+                  <strong>{sug.label}</strong>
+                  <small>{sug.hint}</small>
+                </button>
+              </div>
+            ))}
+          </section>
         )}
-        {busy && <p className="rp-muted">Asking…</p>}
+        {messages.length === 0 && !showReminders && !showSuggestions && (
+          <p className="rp-muted">Ask about this case.</p>
+        )}
+        {messages.map((m, i) => (
+          <div key={i}>
+            {runsAt(i).map((run) => (
+              <SkillRunCard key={run.id} run={run} onDismiss={() => onDismissSkillRun(run.id)} />
+            ))}
+            {m.role === 'user' ? (
+              <div className="rp-msg rp-msg-user">
+                <div className="rp-bubble">{m.text}</div>
+              </div>
+            ) : (
+              <div className="rp-msg rp-msg-ai">
+                <div className="rp-ai-head">
+                  <span className="rp-ai-avatar">
+                    <Sparkles size={12} aria-hidden />
+                  </span>
+                  <span className="rp-ai-name">Assistant</span>
+                  {m.result && (
+                    <span
+                      className={`rp-ai-status${
+                        m.result.status === 'blocked' || m.result.status === 'unavailable' ? ' bad' : ''
+                      }`}
+                    >
+                      {m.result.status === 'answered'
+                        ? 'Answered'
+                        : m.result.status === 'fallback'
+                          ? 'Retrieval extract'
+                          : m.result.status === 'no-source'
+                            ? 'No source'
+                            : m.result.status}
+                    </span>
+                  )}
+                </div>
+                <p className="rp-answer">{m.text}</p>
+                {m.result && m.result.sources.length > 0 && (
+                  <div className="rp-sources" aria-label="Sources">
+                    {m.result.sources.map((s, n) => (
+                      <button
+                        key={`${s.pageId}-${n}`}
+                        className="rp-source"
+                        title={`${s.title} · ${s.anchor} — open source`}
+                        onClick={() => onOpenDoc?.(s.pageId)}
+                      >
+                        <FileText size={11} aria-hidden />
+                        [{n + 1}] {s.title}
+                        {s.anchor !== 'properties' && ` · ${s.anchor}`}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {m.result && (
+                  <p
+                    className={`rp-provenance${
+                      m.result.status === 'blocked' || m.result.status === 'unavailable' ? ' bad' : ''
+                    }`}
+                  >
+                    {m.result.status === 'blocked' || m.result.status === 'unavailable' ? (
+                      <ShieldAlert size={12} aria-hidden />
+                    ) : (
+                      <ShieldCheck size={12} aria-hidden />
+                    )}
+                    <span>{m.result.provenance}</span>
+                  </p>
+                )}
+                <div className="rp-msg-actions">
+                  <button
+                    className="rp-icon-btn"
+                    aria-label="Copy answer"
+                    title={copiedAt === i ? 'Copied' : 'Copy answer'}
+                    onClick={() => copyAnswer(m.text, i)}
+                  >
+                    {copiedAt === i ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        {trailingRuns.map((run) => (
+          <SkillRunCard key={run.id} run={run} onDismiss={() => onDismissSkillRun(run.id)} />
+        ))}
+        {busy && (
+          <div className="rp-typing" role="status" aria-label="Assistant is answering">
+            <span className="rp-typing-dots" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </span>
+            Checking sources…
+          </div>
+        )}
       </div>
       <div className="rp-composer">
+        {skillMenuOpen && (
+          <>
+            <div className="rp-menu-backdrop" onClick={() => setSkillMenuOpen(false)} />
+            <div className="rp-skill-menu" role="menu" aria-label="Skills">
+              <div className="rp-skill-search">
+                <Search size={13} aria-hidden />
+                <input
+                  aria-label="Filter skills"
+                  placeholder="Filter skills…"
+                  value={skillFilter}
+                  autoFocus
+                  onChange={(e) => setSkillFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSkillMenuOpen(false);
+                  }}
+                />
+              </div>
+              {SKILL_GROUPS.map(({ execution, heading }) => {
+                const group = visibleSkills.filter((s) => s.execution === execution);
+                if (!group.length) return null;
+                return (
+                  <div key={execution}>
+                    <div className="rp-skill-group">{heading}</div>
+                    {group.map((skill) => {
+                      const Icon = SKILL_ICON[skill.id] ?? Blocks;
+                      const unavailable = skill.execution !== 'local-rule';
+                      return (
+                        <button
+                          key={skill.id}
+                          role="menuitem"
+                          className="rp-skill-item"
+                          disabled={unavailable || busy}
+                          title={
+                            skill.execution === 'local-model'
+                              ? 'Needs the local gateway — not connected in this build'
+                              : unavailable
+                                ? 'Not connected in this build'
+                                : skill.hint
+                          }
+                          onClick={() => {
+                            setSkillMenuOpen(false);
+                            setSkillFilter('');
+                            onRunSkill(skill);
+                          }}
+                        >
+                          <span className="rp-skill-icon">
+                            <Icon size={14} aria-hidden />
+                          </span>
+                          <span className="rp-skill-main">
+                            <strong>{skill.label}</strong>
+                            <small>{skill.hint}</small>
+                          </span>
+                          <span
+                            className={`rp-skill-badge ${skill.execution === 'local-rule' ? 'local' : 'unavailable'}`}
+                          >
+                            {skill.execution === 'local-rule'
+                              ? 'Local rule'
+                              : skill.execution === 'local-model'
+                                ? 'Not connected'
+                                : 'Not connected'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {visibleSkills.length === 0 && <p className="rp-muted" style={{ padding: '6px 8px' }}>No skills match.</p>}
+            </div>
+          </>
+        )}
         {quote && (
           <div className="rp-quote">
             <Quote size={13} aria-hidden />
@@ -1005,7 +1697,7 @@ function AiTabView({
             </button>
           </div>
         )}
-        <div className="rp-ask-row">
+        <div className="rp-ask-box">
           <textarea
             ref={inputRef}
             className="rp-ask-input"
@@ -1027,6 +1719,17 @@ function AiTabView({
         </div>
         <div className="rp-composer-foot">
           <button
+            className={`rp-skills-btn${skillMenuOpen ? ' on' : ''}`}
+            aria-label="Skills"
+            aria-haspopup="menu"
+            aria-expanded={skillMenuOpen}
+            title="Run a local-rule skill, computed in this panel"
+            disabled={busy}
+            onClick={() => setSkillMenuOpen((o) => !o)}
+          >
+            <Blocks size={13} aria-hidden /> Skills
+          </button>
+          <button
             className="rp-mode"
             title={
               aiMode === 'demo'
@@ -1038,8 +1741,141 @@ function AiTabView({
           >
             {aiMode === 'demo' ? 'Demo · synthetic' : 'Local · Ollama'}
           </button>
-          <span className="rp-muted">Answers cite sources · logged to Disclosure</span>
+          <span className="rp-muted">Enter to ask · cited + logged</span>
         </div>
+      </div>
+    </>
+  );
+}
+
+// ------------------------------------------------------------- Browser tab
+//
+// Disabled in this batch (briefs/59 §1.7): cookie/storage isolation is
+// unproven — an iframe or sandbox attribute is not evidence — so the
+// capability is `unavailable`, real networking is cut, and this tab never
+// loads a remote page, in any host. Lane A owns the allow/deny policy and
+// passes it as `policy`; Lane D only renders the decision. Even an
+// `allowed` decision renders unavailable here until a host adapter with
+// proven isolation exists. The address box stays as UI: it validates the
+// address (http/https only, no credentials, no private hosts) and explains
+// why nothing loads. Addresses are memory-only, never persisted, and never
+// built from document content, selections or prompts.
+
+const BROWSER_REASON: Record<NonNullable<RpBrowserDecision['reason']>, string> = {
+  NO_ISOLATION: 'Cookie and storage isolation from this app is not proven yet.',
+  L3: 'This context contains L3 material, so browsing stays off.',
+  UNKNOWN_LEVEL: 'The classification of this context is unknown, so browsing stays off.',
+  DISABLED: 'Browsing is disabled by policy.',
+};
+
+function BrowserTabView({ tab, policy }: { tab: RpTab; policy: RpBrowserPolicy }) {
+  const [address, setAddress] = useState(tab.draft ?? '');
+  const [checked, setChecked] = useState<{ host: string; secure: boolean } | null>(null);
+  const [error, setError] = useState('');
+  const reason = BROWSER_REASON[policy.decision.reason ?? 'NO_ISOLATION'];
+
+  const check = () => {
+    const parsed = parseBrowserUrl(address);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      setChecked(null);
+      return;
+    }
+    setError('');
+    setChecked({ host: parsed.host, secure: parsed.secure });
+  };
+
+  return (
+    <>
+      <div className="rp-browser-bar">
+        <div className="rp-address">
+          <Globe size={12} aria-hidden />
+          <input
+            aria-label="Browser address"
+            placeholder="Type a public web address…"
+            value={address}
+            spellCheck={false}
+            onChange={(e) => setAddress(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') check();
+            }}
+          />
+          <button className="rp-go" aria-label="Check address" onClick={check}>
+            Check
+          </button>
+        </div>
+      </div>
+      {error && (
+        <p className="rp-browser-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="rp-confirm-wrap">
+        <div className="rp-confirm" role="note" aria-label="Browser unavailable">
+          <span className="rp-confirm-icon">
+            <Unplug size={19} aria-hidden />
+          </span>
+          <h3>Browser unavailable</h3>
+          <p className="rp-confirm-host">{checked ? checked.host : 'No page loaded'}</p>
+          <p className="rp-confirm-url">
+            {checked
+              ? 'Address accepted — but nothing has been loaded, and no network request was made.'
+              : 'Nothing is loaded and no network request has been made.'}
+          </p>
+          <ul>
+            <li className="warn">
+              <ShieldAlert size={14} aria-hidden />
+              <span>
+                <strong>Why:</strong> {reason} An embedded frame or sandbox attribute does not prove
+                isolation, so real browsing stays off until it is demonstrated on a controlled test site.
+              </span>
+            </li>
+            <li>
+              <Lock size={14} aria-hidden />
+              <span>
+                <strong>Cookie isolation:</strong> unproven. A page here must not see this app&rsquo;s
+                cookies, storage or sign-in, and the app must not see the page&rsquo;s — that has not been
+                verified in the web or desktop host.
+              </span>
+            </li>
+            <li>
+              <EyeOff size={14} aria-hidden />
+              <span>
+                <strong>No case material:</strong> nothing from the vault — L3 or otherwise — is sent
+                anywhere from this tab, and no address is built from documents, selections or prompts.
+              </span>
+            </li>
+            <li>
+              <FileSearch size={14} aria-hidden />
+              <span>
+                <strong>Not scraped:</strong> page content is never read into the vault, the AI or the
+                case files. Addresses typed here stay in memory only and are not saved.
+              </span>
+            </li>
+            {checked && !checked.secure && (
+              <li className="warn">
+                <ShieldAlert size={14} aria-hidden />
+                <span>
+                  <strong>Not encrypted:</strong> that address is plain http. Prefer the https version
+                  when browsing is enabled.
+                </span>
+              </li>
+            )}
+          </ul>
+          <div className="rp-confirm-actions">
+            <button className="rp-btn" disabled title="Browsing is unavailable until isolation is proven">
+              Load — unavailable
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="rp-browser-hint">
+        <Unplug size={13} aria-hidden />
+        <span>
+          Capability: unavailable · policy decision: {policy.decision.allowed ? 'allowed, host adapter pending' : 'denied'}
+          {policy.decision.reason ? ` (${policy.decision.reason})` : ''} · desktop and web hosts alike until
+          isolation is proven.
+        </span>
       </div>
     </>
   );
