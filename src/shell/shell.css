@@ -19,3 +19,20 @@
 .whoop-badge.disputed{background:#fbe3e0;color:#8c1d12}.whoop-badge.agreed{background:#e2f2e4;color:#14532d}
 .whoop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .whoop-muted{color:#777;font-size:13px}
+.whoop-select,.whoop-date,.whoop-input{font:inherit;font-size:13px;border:1px solid transparent;background:none;border-radius:6px;padding:3px 5px;color:inherit}
+.whoop-select:hover,.whoop-date:hover,.whoop-input:hover{border-color:#ddd}
+.whoop-select:focus,.whoop-date:focus,.whoop-input:focus{border-color:#999;outline:none;background:#fff}
+.whoop-badge .whoop-select{font-size:12px;padding:0 2px}
+.whoop-badge.to-check{background:#fdf3d7;color:#7a5b00}
+.whoop-badge.milestone{background:#e8e4f5;color:#3d2c7a;margin-left:8px}
+.whoop-sources{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.whoop-source{border:1px solid #e2e2de;background:#fafaf8;border-radius:999px;font-size:11px;padding:1px 8px;cursor:pointer;color:#555;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.whoop-source:hover{border-color:#bbb;color:#111}
+.whoop-late td{background:#fdf1ef}
+.whoop-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.whoop-add .whoop-input{flex:1;min-width:180px;border-color:#e2e2de;background:#fff}
+.whoop-add .whoop-date,.whoop-add .whoop-select{border-color:#e2e2de;background:#fff}
+.whoop-add-btn{font:inherit;border:1px solid #ccc;background:#1c1c1e;color:#fff;border-radius:8px;padding:6px 16px;cursor:pointer}
+.whoop-add-btn:disabled{opacity:.35;cursor:default}
+.whoop-hash{font-family:ui-monospace,monospace;font-size:11px;color:#999}
+.whoop-error{color:#8c1d12;font-size:13px}

@@ -173,6 +173,18 @@ class IndexedDbRepository implements WorkspaceRepository {
     await this.db.put('meta', true, 'initialized');
   }
 
+  // small files of morrow's own, kept in the meta store on web
+  async readMeta(name: string): Promise<string | null> {
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return null;
+    const value = await this.db.get('meta', `meta:${name}`);
+    return typeof value === 'string' ? value : null;
+  }
+
+  async writeMeta(name: string, text: string): Promise<void> {
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return;
+    await this.db.put('meta', text, `meta:${name}`);
+  }
+
   async putFiles(files: StoredFile[]): Promise<FileMeta[]> {
     const tx = this.db.transaction('files', 'readwrite');
     await Promise.all([...files.map((file) => tx.store.put({ ...file.meta, data: file.data })), tx.done]);

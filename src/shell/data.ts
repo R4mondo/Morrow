@@ -63,3 +63,32 @@ export function daysUntil(dateStr: string, today = new Date()): number {
   const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   return Math.round((d.getTime() - t.getTime()) / 86_400_000);
 }
+
+/** select options defined on the parent database, for edit controls */
+export function optionsOf(parent: PageMeta | undefined, key: string): { id: string; name: string }[] {
+  return parent?.database?.properties.find((d) => d.id === key)?.options ?? [];
+}
+
+/** [[wikilink]] titles inside a text property, e.g. a chronology source */
+export function sourceLinks(page: PageMeta, key = 'source'): string[] {
+  const v = page.properties[key];
+  if (typeof v !== 'string') return [];
+  return [...v.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map((m) => m[1]!.trim());
+}
+
+const isDone = (r: PageMeta) => r.properties.status === 'done';
+
+/** next open milestone (milestone flag set, not done, due today or later) */
+export function nextMilestone(rows: PageMeta[], today = new Date()): PageMeta | undefined {
+  return rows.find(
+    (r) => r.properties.milestone === true && !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) >= 0,
+  );
+}
+
+export function dueToday(rows: PageMeta[], today = new Date()): PageMeta[] {
+  return rows.filter((r) => !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) === 0);
+}
+
+export function overdue(rows: PageMeta[], today = new Date()): PageMeta[] {
+  return rows.filter((r) => !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) < 0);
+}
