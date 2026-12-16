@@ -129,3 +129,28 @@
 .whoop-ask-side{max-width:none}
 .whoop-notes{flex:1;min-height:220px;font:inherit;font-size:14px;line-height:1.55;border:1px solid #e2e2de;border-radius:10px;padding:10px;resize:vertical}
 .whoop-right-entry{font-size:13px;line-height:1.45;border-bottom:1px solid #f0f0ec;padding:7px 0}
+/* Settings pinned to rail bottom; Files folder tree with inline create */
+.whoop-files{flex:1;min-height:0}
+.whoop-nav-settings{margin-top:auto;border-top:1px solid #eee;border-radius:0;padding-top:12px}
+.whoop-rail.collapsed .whoop-nav-settings{padding:10px 8px}
+.whoop-files-head{display:flex;align-items:center;justify-content:space-between;padding-right:2px}
+.whoop-files-label{border:0;background:none;font:inherit;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#999;cursor:pointer;padding:2px 0}
+.whoop-files-label:hover{color:#111}
+.whoop-files-actions{display:flex;gap:2px}
+.whoop-files-actions button,.whoop-tree-actions button{display:flex;border:0;background:none;padding:4px;border-radius:6px;cursor:pointer;color:#888}
+.whoop-files-actions button:hover,.whoop-tree-actions button:hover{background:#eceae4;color:#111}
+.whoop-tree-row{display:flex;align-items:center;gap:2px;border-radius:8px;padding-right:4px;flex:none}
+.whoop-tree-row:hover{background:#f4f2ec}
+.whoop-tree-row.on{background:#eceae4}
+.whoop-tree-row.selected{background:#e8e4f5}
+.whoop-tree-chevron{display:flex;border:0;background:none;padding:3px;border-radius:5px;cursor:pointer;color:#999;flex:none}
+.whoop-tree-chevron:hover{color:#111}
+.whoop-tree-spacer{width:19px;flex:none}
+.whoop-tree-name{display:flex;align-items:center;gap:6px;flex:1;min-width:0;border:0;background:none;font:inherit;text-align:left;padding:6px 4px;cursor:pointer;color:inherit}
+.whoop-tree-name span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.whoop-tree-row.on .whoop-tree-name{font-weight:600}
+.whoop-tree-actions{display:none;gap:1px;flex:none}
+.whoop-tree-row:hover .whoop-tree-actions{display:flex}
+.whoop-create{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 0;color:#888;flex-wrap:wrap}
+.whoop-create input{flex:1;min-width:0;font:inherit;font-size:13px;border:1px solid #999;border-radius:6px;padding:4px 7px;outline:none;background:#fff}
+.whoop-create-error{flex-basis:100%;font-size:12px;color:#8c1d12;padding-left:20px}

@@ -253,4 +253,96 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await session.close();
     // lazy engine editor/canvas + save debounces: >5s under parallel load
   }, 20_000);
+
+  it('settings pinned below files; folders and files create into the vault', async () => {
+    const vault = new MemoryVault(readVault(VAULT));
+    const opened = await WorkspaceSession.open(new VaultRepository(vault, () => `id${++counter}`), {
+      delayMs: 0,
+    });
+    if (!opened.ok) throw new Error(opened.error);
+    const session = opened.value;
+    setSession(session);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(Shell)));
+    await act(async () => sleep(50));
+    const text = () => host.textContent ?? '';
+    const click = async (el: Element) => {
+      await act(async () => {
+        el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        await sleep(10);
+      });
+    };
+    const byLabel = (label: string) => host.querySelector(`[aria-label="${label}"]`)!;
+    const type = async (el: HTMLInputElement, value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(el, value);
+        el.dispatchEvent(new window.Event('input', { bubbles: true }));
+        await sleep(10);
+      });
+    };
+    const enter = async (el: HTMLInputElement) => {
+      await act(async () => {
+        el.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await sleep(10);
+      });
+    };
+
+    // Settings sits after the files tree in the rail, not in the nav
+    const rail = host.querySelector('.whoop-rail')!;
+    expect(rail.querySelector('.whoop-nav')!.textContent).not.toContain('Settings');
+    const order = [...rail.children].map((c) => c.className);
+    expect(order.indexOf('whoop-files')).toBeLessThan(order.findIndex((c) => c.includes('whoop-nav-settings')));
+    // Evidence renders as a folder with its documents nested inside
+    expect(byLabel('Collapse Evidence')).toBeTruthy();
+    expect(text()).toContain('C-1 Framework Supply Agreement');
+
+    // new subfolder under Evidence via its hover action
+    await click(byLabel('New subfolder in Evidence'));
+    const folderInput = host.querySelector<HTMLInputElement>('input[aria-label="New folder name"]')!;
+    await type(folderInput, 'Submissions');
+    await enter(folderInput);
+    expect(text()).toContain('Submissions');
+    expect(byLabel('Collapse Submissions')).toBeTruthy();
+
+    // duplicate sibling name is rejected inline, nothing created
+    await click(byLabel('New subfolder in Evidence'));
+    const dupInput = host.querySelector<HTMLInputElement>('input[aria-label="New folder name"]')!;
+    await type(dupInput, 'submissions');
+    await enter(dupInput);
+    expect(text()).toContain('already exists here');
+    await act(async () => {
+      dupInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(10);
+    });
+
+    // new file inside the new folder opens as a document
+    await click(byLabel('New file in Submissions'));
+    const fileInput = host.querySelector<HTMLInputElement>('input[aria-label="New file name"]')!;
+    await type(fileInput, 'Skeleton Argument');
+    await enter(fileInput);
+    expect(text()).toContain('Skeleton Argument');
+
+    // both land in the vault at the nested paths, folder mark in frontmatter
+    await act(async () => sleep(200));
+    await session.flush();
+    const paths = [...vault.files.keys()];
+    expect(paths).toContain('Evidence/Submissions.md');
+    expect(paths).toContain('Evidence/Submissions/Skeleton Argument.md');
+    expect(vault.text('Evidence/Submissions.md')).toContain('whoop_folder');
+    const log = vault.text(`.morrow/${DISCLOSURE_FILE}`)!;
+    expect(log).toContain('Created folder');
+    expect(log).toContain('Created file');
+
+    // collapse hides the nested file; settings still opens its screen
+    await click(byLabel('Collapse Evidence'));
+    expect(host.querySelector('.whoop-files')!.textContent).not.toContain('Skeleton Argument');
+    await click(byLabel('Settings'));
+    expect(text()).toContain('Settings');
+
+    await act(async () => root.unmount());
+    await session.close();
+  }, 20_000);
 });

@@ -8,6 +8,11 @@ import {
   PanelLeftOpen,
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  FilePlus2,
+  Folder,
+  FolderPlus,
   Lightbulb,
   PanelRight,
   ScrollText,
@@ -27,7 +32,10 @@ import {
   DEFAULT_DEMO_DATE,
   REAL_TODAY,
   SCREENS,
+  FOLDER_MARK,
   canvasPages,
+  checkNewName,
+  fileTree,
   daysUntil,
   demoToday,
   docText,
@@ -45,7 +53,7 @@ import {
   sourceLinks,
   todayKey,
 } from './data';
-import type { Screen } from './data';
+import type { FileNode, Screen } from './data';
 import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, verifyDisclosure } from './disclosure';
 import type { DisclosureEntry } from './disclosure';
 import { askAi, deriveReminders } from './ai';
@@ -63,6 +71,7 @@ const DEMO_CLOCK_KEY = 'whoop-demo-today';
 const RAIL_WIDTH_KEY = 'whoop-rail-width';
 const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
 const CHAT_KEY = 'whoop-chat';
+const EXPANDED_KEY = 'whoop-files-expanded';
 
 const NAV_ICONS: Record<string, typeof Sparkles> = {
   insight: Sparkles,
@@ -734,6 +743,31 @@ export function Shell({ webDemo }: ShellProps) {
     }
   });
   const [searchOpen, setSearchOpen] = useState(false);
+  // files tree: expanded folders persist; null selection = vault root
+  const [expanded, setExpanded] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(EXPANDED_KEY);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [creating, setCreating] = useState<{ parentId: string | null; folder: boolean } | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [createError, setCreateError] = useState('');
+  const toggleFolder = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next]));
+      } catch {
+        // session-only
+      }
+      return next;
+    });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -795,6 +829,21 @@ export function Shell({ webDemo }: ShellProps) {
         .sort((a, b) => naturalTitle(displayTitle(a), displayTitle(b))),
     [pages, state.pages],
   );
+  const tree = useMemo(() => fileTree(pages), [pages]);
+  // first visit: folders start open so the evidence is visible, then the
+  // user's own expand/collapse choices persist
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(EXPANDED_KEY) !== null) return;
+    } catch {
+      return;
+    }
+    const ids: string[] = [];
+    const walk = (nodes: FileNode[]) => nodes.forEach((n) => { if (n.folder) { ids.push(n.page.id); walk(n.children); } });
+    walk(tree);
+    if (ids.length) setExpanded(new Set(ids));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree.length > 0]);
   const open = openId ? state.pages[openId] : undefined;
 
   const log = useMemo(
@@ -912,6 +961,115 @@ export function Shell({ webDemo }: ShellProps) {
 
   const openDoc = (p: PageMeta) => navigate('doc', p.id);
 
+  // new file/folder lands in the vault through the engine: a folder is a
+  // page (its subpages live in the same-named directory), marked in
+  // frontmatter so an empty folder still renders as one after reload
+  const startCreate = (parentId: string | null, folder: boolean) => {
+    if (parentId && !expanded.has(parentId)) toggleFolder(parentId);
+    setSelectedFolder(parentId);
+    setCreating({ parentId, folder });
+    setCreateName('');
+    setCreateError('');
+  };
+  const confirmCreate = () => {
+    if (!creating) return;
+    const name = createName.trim();
+    const problem = checkNewName(pages, creating.parentId, name);
+    if (problem) {
+      setCreateError(problem);
+      return;
+    }
+    const id = newId();
+    const result = run({ type: 'page.create', id, parentId: creating.parentId, now: Date.now(), title: name });
+    if (!result.ok) {
+      setCreateError(result.error);
+      return;
+    }
+    if (creating.folder) {
+      run({ type: 'page.setFields', id, extra: { [FOLDER_MARK]: true }, now: Date.now() });
+      if (!expanded.has(id)) toggleFolder(id);
+      setSelectedFolder(id);
+    }
+    const where = creating.parentId ? ` in "${displayTitle(state.pages[creating.parentId]!)}"` : ' at vault root';
+    record('edit', `Created ${creating.folder ? 'folder' : 'file'} "${name}"${where}`);
+    setCreating(null);
+    setCreateName('');
+    setCreateError('');
+    if (!creating.folder) navigate('doc', id);
+  };
+  const createRow = (depth: number) => (
+    <div className="whoop-create" style={{ paddingLeft: 10 + depth * 14 }}>
+      {creating?.folder ? <Folder size={14} aria-hidden /> : <FilePlus2 size={14} aria-hidden />}
+      <input
+        autoFocus
+        aria-label={creating?.folder ? 'New folder name' : 'New file name'}
+        placeholder={creating?.folder ? 'Folder name' : 'File name'}
+        value={createName}
+        onChange={(e) => { setCreateName(e.target.value); setCreateError(''); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') confirmCreate();
+          if (e.key === 'Escape') { setCreating(null); setCreateError(''); }
+        }}
+        onBlur={() => { if (!createName.trim()) { setCreating(null); setCreateError(''); } }}
+      />
+      {createError && <div className="whoop-create-error" role="alert">{createError}</div>}
+    </div>
+  );
+  const renderNode = (node: FileNode, depth: number): React.ReactNode => {
+    const page = node.page;
+    const title = displayTitle(page);
+    const isOpen = expanded.has(page.id);
+    return (
+      <div key={page.id} className="whoop-tree-node">
+        <div
+          className={`whoop-tree-row${openId === page.id ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
+          style={{ paddingLeft: 6 + depth * 14 }}
+        >
+          {node.folder ? (
+            <button className="whoop-tree-chevron" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`} onClick={() => toggleFolder(page.id)}>
+              {isOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            </button>
+          ) : (
+            <span className="whoop-tree-spacer" />
+          )}
+          <button
+            className="whoop-tree-name"
+            title={node.folder ? `${title} — click to select, double-click to open its note` : title}
+            onClick={() => {
+              if (node.folder) {
+                setSelectedFolder(page.id);
+                if (!isOpen) toggleFolder(page.id);
+              } else {
+                setSelectedFolder(page.parentId && state.pages[page.parentId]?.kind === 'page' ? page.parentId : null);
+                openDoc(page);
+              }
+            }}
+            onDoubleClick={() => { if (node.folder) openDoc(page); }}
+          >
+            {node.folder && <Folder size={14} aria-hidden />}
+            <span>{title}</span>
+          </button>
+          {node.folder && (
+            <span className="whoop-tree-actions">
+              <button aria-label={`New file in ${title}`} title={`New file in ${title}`} onClick={() => startCreate(page.id, false)}>
+                <FilePlus2 size={13} aria-hidden />
+              </button>
+              <button aria-label={`New subfolder in ${title}`} title={`New subfolder in ${title}`} onClick={() => startCreate(page.id, true)}>
+                <FolderPlus size={13} aria-hidden />
+              </button>
+            </span>
+          )}
+        </div>
+        {node.folder && isOpen && (
+          <div>
+            {creating?.parentId === page.id && createRow(depth + 1)}
+            {node.children.map((child) => renderNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const openByTitle = (title: string) => {
     const target = pageByTitle(state, title);
     if (target) openDoc(target);
@@ -959,6 +1117,39 @@ export function Shell({ webDemo }: ShellProps) {
             );
           })}
         </nav>
+        {!railCollapsed && (
+          <div className="whoop-files-head">
+            <button
+              className="whoop-files-label"
+              title="Vault root — click to clear folder selection"
+              onClick={() => setSelectedFolder(null)}
+            >
+              Files
+            </button>
+            <span className="whoop-files-actions">
+              <button
+                aria-label={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file at vault root'}
+                title={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file'}
+                onClick={() => startCreate(selectedFolder, false)}
+              >
+                <FilePlus2 size={14} aria-hidden />
+              </button>
+              <button
+                aria-label={selectedFolder ? `New folder in ${displayTitle(state.pages[selectedFolder]!)}` : 'New folder at vault root'}
+                title={selectedFolder ? `New folder in ${displayTitle(state.pages[selectedFolder]!)}` : 'New folder'}
+                onClick={() => startCreate(selectedFolder, true)}
+              >
+                <FolderPlus size={14} aria-hidden />
+              </button>
+            </span>
+          </div>
+        )}
+        {!railCollapsed && (
+          <div className="whoop-files">
+            {creating?.parentId === null && createRow(0)}
+            {tree.map((node) => renderNode(node, 0))}
+          </div>
+        )}
         <button
           className={`whoop-nav-settings${screen === 'settings' ? ' on' : ''}`}
           aria-label="Settings"
@@ -968,16 +1159,6 @@ export function Shell({ webDemo }: ShellProps) {
           <Settings size={16} aria-hidden />
           {!railCollapsed && <span>Settings</span>}
         </button>
-        {!railCollapsed && <div className="whoop-files-head">Files</div>}
-        {!railCollapsed && (
-          <div className="whoop-files">
-            {evidence.map((p) => (
-              <button key={p.id} title={displayTitle(p)} className={openId === p.id ? 'on' : ''} onClick={() => openDoc(p)}>
-                {displayTitle(p)}
-              </button>
-            ))}
-          </div>
-        )}
         {!railCollapsed && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
       {searchOpen && (

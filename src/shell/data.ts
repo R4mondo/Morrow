@@ -109,6 +109,66 @@ export function sourceLinks(page: PageMeta, key = 'source'): string[] {
   return [...v.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map((m) => m[1]!.trim());
 }
 
+/**
+ * Files tree: in the vault a folder is a page whose subpages live in a
+ * same-named directory beside it (Evidence.md + Evidence/*.md), so the
+ * tree is just the page parent chain. Database pages and their rows are
+ * screens, not files, and stay out. A folder created empty has no
+ * subpages yet, so it carries a whoop_folder frontmatter mark (extra)
+ * to keep rendering as a folder after a reload.
+ */
+export const FOLDER_MARK = 'whoop_folder';
+
+export interface FileNode {
+  page: PageMeta;
+  children: FileNode[];
+  folder: boolean;
+}
+
+export function fileTree(pages: PageMeta[]): FileNode[] {
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  const files = pages.filter(
+    (p) => p.kind === 'page' && (!p.parentId || byId.get(p.parentId)?.kind !== 'database'),
+  );
+  const ids = new Set(files.map((p) => p.id));
+  const byParent = new Map<string | null, PageMeta[]>();
+  for (const p of files) {
+    const parent = p.parentId && ids.has(p.parentId) ? p.parentId : null;
+    const list = byParent.get(parent);
+    if (list) list.push(p);
+    else byParent.set(parent, [p]);
+  }
+  const build = (parent: string | null): FileNode[] =>
+    (byParent.get(parent) ?? [])
+      .map((page) => {
+        const children = build(page.id);
+        return { page, children, folder: children.length > 0 || page.extra?.[FOLDER_MARK] === true };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.folder) - Number(a.folder) ||
+          naturalTitle(displayTitle(a.page), displayTitle(b.page)),
+      );
+  return build(null);
+}
+
+/** sibling title already used under this parent (case-insensitive) */
+export function nameTaken(pages: PageMeta[], parentId: string | null, name: string): boolean {
+  const wanted = name.trim().toLowerCase();
+  return pages.some(
+    (p) => p.kind === 'page' && (p.parentId ?? null) === parentId && displayTitle(p).toLowerCase() === wanted,
+  );
+}
+
+/** a new file/folder name, or the reason it cannot be used */
+export function checkNewName(pages: PageMeta[], parentId: string | null, raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return 'Name is empty';
+  if (/[/\\:]/.test(name) || name === '.' || name === '..') return 'Name cannot contain / \\ or :';
+  if (nameTaken(pages, parentId, name)) return `“${name}” already exists here`;
+  return null;
+}
+
 const isDone = (r: PageMeta) => r.properties.status === 'done';
 
 /** next open milestone (milestone flag set, not done, due today or later) */
