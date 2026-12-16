@@ -379,9 +379,9 @@ const CV_CSS = `
   color:#65686d;font:inherit;font-size:13px;padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap}
 .cv-new:hover{border-color:#25466a;color:#25466a;background:#eaf0f6}
 .cv-guide{display:grid;place-items:center;padding:36px 20px;text-align:center;color:#65686d}
-.cv-guide.cv-overlay{position:absolute;inset:0;pointer-events:none;z-index:2}
-.cv-guide-card{max-width:430px;background:rgba(255,255,255,.88);border:1px solid #e5e5e2;border-radius:14px;
-  padding:22px 26px;pointer-events:auto}
+.cv-guide.cv-overlay{position:absolute;inset:0;pointer-events:none;z-index:2;padding-bottom:64px}
+.cv-guide-card{width:min(400px,calc(100% - 40px));background:#fff;border:1px solid #e5e5e2;border-radius:14px;
+  padding:22px 24px;pointer-events:auto;box-shadow:0 8px 24px rgba(28,28,30,.08)}
 .cv-guide h2{margin:0 0 6px;font-size:17px;font-weight:650;color:#202124}
 .cv-guide p{margin:0 0 14px;font-size:13px;line-height:1.55}
 .cv-guide-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
@@ -575,12 +575,9 @@ export function CanvasEmptyGuide({
   return (
     <div className={`cv-guide${overlay ? ' cv-overlay' : ''}`}>
       <style>{CV_CSS}</style>
-      <div className="cv-guide-card">
+      <div className="cv-guide-card" style={onAddNote || onAddDocuments || onAskAi ? undefined : { pointerEvents: 'none' }}>
         <h2>Nothing on this canvas yet</h2>
-        <p>
-          Put the first card down — an excerpt, a document, a question — then drag, connect and
-          rearrange until the case makes sense.
-        </p>
+        <p>Double-click the canvas to add a card, or send an excerpt here with “Add to canvas”.</p>
         {(onAddNote || onAddDocuments || onAskAi) && (
           <div className="cv-guide-actions">
             {onAddNote && (
@@ -600,10 +597,7 @@ export function CanvasEmptyGuide({
             )}
           </div>
         )}
-        <p className="cv-guide-hint">
-          Or double-click the blank canvas to write, and send any excerpt here with “Add to
-          canvas”.
-        </p>
+
       </div>
     </div>
   );

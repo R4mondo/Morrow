@@ -7,20 +7,25 @@ import {
   PanelLeftOpen,
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   FilePlus2,
   Folder,
+  FolderOpen,
   FolderPlus,
+  LayoutDashboard,
+  Plus,
   Lightbulb,
   PanelRight,
   ScrollText,
   Search,
   Settings,
   Sparkles,
+  Vault,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
@@ -60,14 +65,34 @@ import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
 import { CanvasTabs, CanvasEmptyGuide, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
+import {
+  DotNav,
+  canvasSummary,
+  chronologySummary,
+  disclosureSummary,
+  filesSummary,
+  timetableSummary,
+} from './dotnav';
+import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applyPlainTextChangeToDoc, applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename } from './fileops';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
 import './shell.css';
+import './polish-layout.css';
+import './polish-nav.css';
+import {
+  effectiveRailCollapsed,
+  gridColumns,
+  layoutMode,
+  leftRailOverlay,
+  rightRailOverlay,
+} from './shellLayout';
+import { applyRevision } from './revisionApply';
+import type { RevisionRequest } from './revisionApply';
 
 // engine components, reused as-is: canvas drag/layout save and the page
 // editor both write back through page.setDoc into the vault files
@@ -81,6 +106,7 @@ const RAIL_WIDTH_KEY = 'whoop-rail-width';
 const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
 const CHAT_KEY = 'whoop-chat';
 const EXPANDED_KEY = 'whoop-files-expanded';
+const SECTIONS_KEY = 'whoop-rail-sections';
 
 const NAV_ICONS: Record<string, typeof Sparkles> = {
   insight: Sparkles,
@@ -139,23 +165,28 @@ function readChat(): ChatMessage[] {
 // not remount the canvas/editor and drop viewport or focus
 function CanvasScreen({
   state,
+  boardId,
+  onBoardChange,
   onSave,
   onOpenPage,
   onCreate,
   onRename,
 }: {
   state: WorkspaceState;
+  boardId: string | null;
+  onBoardChange: (id: string | null) => void;
   onSave: (title: string) => void;
   onOpenPage: (id: string) => void;
   onCreate: (title: string) => string | null;
   onRename: (id: string, title: string) => void;
 }) {
   const boards = canvasPages(state);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const activeId = boardId;
+  const setActiveId = onBoardChange;
   const active = boards.find((b) => b.id === activeId) ?? boards[0];
   const cardCount = (id: string) => canvasFromDoc(state.docs[id]).nodes.length;
   return (
-    <section>
+    <section className="whoop-canvas-screen">
       <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
       <CanvasTabs
         canvases={boards.map((b) => ({ id: b.id, title: displayTitle(b), cardCount: cardCount(b.id) }))}
@@ -168,7 +199,7 @@ function CanvasScreen({
         <div className="whoop-canvas-frame" key={active.id} style={{ position: 'relative' }}>
           <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
             <CanvasView pageId={active.id} doc={state.docs[active.id]} editable
-              onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} minInitialZoom={0.65} />
+              onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} />
           </Suspense>
           {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay />}
         </div>
@@ -261,52 +292,71 @@ function DateCell({
 }
 
 // Word-style tracked changes for the open document. AI attribution
-// suggestions land as revisions (never silent edits); accept writes the
-// plain text back through page.setDoc, every decision is disclosed.
-function DocRevisions({ page, text, onEvent, onAcceptText }: {
+// suggestions land as revisions (never silent edits). Accepting applies
+// the phrase replacement to the *current* vault document through
+// revisionApply (structure preserved, stale targets refused) — never a
+// whole-document rebuild from this component's snapshot (GLM P1-8).
+const REVISION_CANDIDATES: { from: string; to: string }[] = [
+  { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
+  { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
+];
+function DocRevisions({ page, text, onEvent, onApply }: {
   page: PageMeta; text: string;
   onEvent: (summary: string, actor: DisclosureActor) => void;
-  /** resolves false when the write-back was refused (stale/unsafe/log) */
-  onAcceptText: (plain: string, baseText: string) => Promise<boolean>;
+  /** E transaction (S52) behind A's disclosure gate (S11): resolves
+   *  refused when stale/unsafe or the log does not verify */
+  onApply: (request: RevisionRequest) => Promise<{ status: string; reason?: string }>;
 }) {
   const [marked, setMarked] = useState<string | null>(null);
-  const [baseText, setBaseText] = useState<string | null>(null);
-  const [refused, setRefused] = useState('');
+  const [pending, setPending] = useState<{ baseVersion: number; baseText: string; from: string; to: string } | null>(null);
+  const [notice, setNotice] = useState('');
   const current = marked ?? text;
   const suggest = () => {
-    const r = applySuggestion(current, 'Vostrel requested', 'An email purporting to be from Vostrel requested', 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' });
-    if (r.ok) {
-      if (marked === null) setBaseText(text);
+    const candidate = REVISION_CANDIDATES.find((c) => current.includes(c.from));
+    const r = candidate
+      ? applySuggestion(current, candidate.from, candidate.to, 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' })
+      : { ok: false as const, text: current };
+    if (r.ok && candidate) {
       setMarked(r.text);
-      setRefused('');
+      setPending({ baseVersion: page.updatedAt, baseText: revisionPlainText(current), from: candidate.from, to: candidate.to });
+      setNotice('');
       onEvent(`AI revision suggested in "${displayTitle(page)}": attribution wording`, 'ai');
+    } else {
+      setNotice('Nothing to suggest here — the attribution wording was not found.');
     }
+  };
+  const resolve = async (next: string) => {
+    if (!pending) return;
+    const plain = revisionPlainText(next);
+    if (plain === pending.baseText) {
+      // rejected: the vault document already says this; write nothing
+      setMarked(null);
+      setPending(null);
+      return;
+    }
+    const result = await onApply({
+      requestId: `rev-${page.id}-${pending.baseVersion}`,
+      documentId: page.id,
+      baseVersion: pending.baseVersion,
+      actor: 'ai',
+      from: pending.from,
+      to: pending.to,
+    });
+    setMarked(null);
+    setPending(null);
+    setNotice(result.status === 'applied' ? '' : (result.reason ?? 'Revision was not applied.'));
   };
   return (
     <div style={{ marginTop: 16 }}>
       <button className="whoop-capsule" onClick={suggest} title="AI checks attribution wording and proposes a tracked revision">
         AI · Check attribution
       </button>
-      {refused && <p className="whoop-error" role="alert">{refused}</p>}
+      {notice && <p className="whoop-error" role="alert">{notice}</p>}
       <RevisionBar text={current} title="Revisions"
         onChange={(next, event) => {
-          if (marked === null) setBaseText(text);
           setMarked(next);
           onEvent(event.summary, event.actor);
-          if (!next.includes('{--') && !next.includes('{++')) {
-            void onAcceptText(revisionPlainText(next), baseText ?? text).then((ok) => {
-            if (ok) {
-              setMarked(null);
-              setBaseText(null);
-              setRefused('');
-            } else {
-              // refused: keep the document as-is, drop the stale markup
-              setMarked(null);
-              setBaseText(null);
-              setRefused('Revision not written back: the document changed since the revision was made, or the change could not be applied safely. Nothing was overwritten — re-check the text and suggest again.');
-            }
-            });
-          }
+          if (!next.includes('{--') && !next.includes('{++')) void resolve(next);
         }}
         onRevisionEvent={(event) => onEvent(event.summary, event.actor)} />
     </div>
@@ -384,8 +434,8 @@ function SuggestionBar({
   screen,
   state,
   today,
-  entries,
-  chainOk,
+  entries: _entries,
+  chainOk: _chainOk,
   onAsk,
   onDismiss,
 }: {
@@ -417,7 +467,7 @@ function SuggestionBar({
     text = 'Issue–evidence links are drawn from the vault; double-click a card to open it';
     question = 'Which issues on the canvas have the weakest evidence links?';
   } else if (screen === 'disclosure') {
-    text = `${entries} entries · hash chain ${chainOk ? 'verified' : chainOk === null ? 'checking' : 'BROKEN'}`;
+    text = 'What left this machine, and when — ask for a summary';
     question = 'Summarise every AI use recorded in the disclosure log.';
   }
   if (!text) return null;
@@ -489,6 +539,48 @@ export function Shell({ webDemo }: ShellProps) {
     }
   });
   const [searchOpen, setSearchOpen] = useState(false);
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window === 'undefined' ? 1440 : window.innerWidth,
+  );
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const mode = layoutMode(windowWidth);
+  // medium: AI rail resident as an overlay by default; narrow: overlays
+  // start closed so the page owns the screen. Entering a breakpoint
+  // re-applies that default; preferences themselves never change.
+  const [overlayOpen, setOverlayOpen] = useState(() => ({
+    left: false,
+    right: layoutMode(typeof window === 'undefined' ? 1440 : window.innerWidth) === 'medium',
+  }));
+  const prevMode = useRef(mode);
+  useEffect(() => {
+    if (prevMode.current === mode) return;
+    prevMode.current = mode;
+    setOverlayOpen({ left: false, right: mode === 'medium' });
+  }, [mode]);
+  const railOverlay = leftRailOverlay(mode, railCollapsed) && overlayOpen.left;
+  const effCollapsed = effectiveRailCollapsed(mode, railCollapsed) && !railOverlay;
+  const rightOverlay = rightRailOverlay(mode, rightOpen) && overlayOpen.right;
+  const toggleRailFrame = () => {
+    if (mode === 'narrow') {
+      if (overlayOpen.left) setOverlayOpen((o) => ({ ...o, left: false }));
+      else {
+        if (railCollapsed) toggleRail();
+        setOverlayOpen((o) => ({ ...o, left: true }));
+      }
+    } else toggleRail();
+  };
+  const toggleRightFrame = () => {
+    if (mode === 'wide') setRightOpen((o) => !o);
+    else if (overlayOpen.right) setOverlayOpen((o) => ({ ...o, right: false }));
+    else {
+      setRightOpen(true);
+      setOverlayOpen((o) => ({ ...o, right: true }));
+    }
+  };
   // files tree: expanded folders persist; null selection = vault root
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try {
@@ -499,6 +591,29 @@ export function Shell({ webDemo }: ShellProps) {
     }
   });
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [canvasBoardId, setCanvasBoardId] = useState<string | null>(null);
+  const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
+  // sidebar accordion: Case / Files / Canvases, choices persist
+  const [sections, setSections] = useState<{ case: boolean; files: boolean; canvases: boolean }>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') as Partial<
+        Record<'case' | 'files' | 'canvases', boolean>
+      >;
+      return { case: raw.case !== false, files: raw.files !== false, canvases: raw.canvases !== false };
+    } catch {
+      return { case: true, files: true, canvases: true };
+    }
+  });
+  const toggleSection = (key: 'case' | 'files' | 'canvases') =>
+    setSections((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(SECTIONS_KEY, JSON.stringify(next));
+      } catch {
+        // session-only
+      }
+      return next;
+    });
   const [creating, setCreating] = useState<{ parentId: string | null; folder: boolean } | null>(null);
   const [createName, setCreateName] = useState('');
   const [createError, setCreateError] = useState('');
@@ -623,7 +738,7 @@ export function Shell({ webDemo }: ShellProps) {
   // claim an edit that a closed tab silently dropped. Identical lines in
   // quick succession (canvas save fires twice per drag) collapse to one.
   const lastRecord = { key: '', at: 0 };
-  const record = (kind: string, summary: string, actor: DisclosureActor = 'user') => {
+  const recordAs = (actor: DisclosureActor, kind: string, summary: string) => {
     const key = `${actor}:${kind}:${summary}`;
     const now = Date.now();
     if (lastRecord.key === key && now - lastRecord.at < 3000) return;
@@ -669,6 +784,7 @@ export function Shell({ webDemo }: ShellProps) {
       if (ok) fn();
     });
   };
+  const record = (kind: string, summary: string) => recordAs('user', kind, summary);
 
   // pending edits flush when the tab hides/closes or the screen changes,
   // instead of waiting out the save queue's debounce
@@ -797,7 +913,7 @@ export function Shell({ webDemo }: ShellProps) {
     });
   };
   const createRow = (depth: number) => (
-    <div className="whoop-create" style={{ paddingLeft: 10 + depth * 14 }}>
+    <div className="whoop-create" style={{ paddingLeft: depth === 0 ? 10 : 12 }}>
       {creating?.folder ? <Folder size={14} aria-hidden /> : <FilePlus2 size={14} aria-hidden />}
       <input
         autoFocus
@@ -822,7 +938,7 @@ export function Shell({ webDemo }: ShellProps) {
       <div key={page.id} className="whoop-tree-node">
         <div
           className={`whoop-tree-row${openId === page.id ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
-          style={{ paddingLeft: 6 + depth * 14 }}
+          style={{ paddingLeft: depth === 0 ? 6 : 8 }}
           draggable
           onDragStart={(e) => e.dataTransfer.setData('text/plain', page.id)}
           onDragOver={(e) => { if (node.folder) e.preventDefault(); }}
@@ -860,9 +976,13 @@ export function Shell({ webDemo }: ShellProps) {
             }}
             onDoubleClick={() => { if (node.folder) openDoc(page); }}
           >
-            {node.folder && <Folder size={14} aria-hidden />}
+            {node.folder &&
+              (isOpen ? <FolderOpen size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
             <EvidenceBadge title={title} />
             <span>{title}</span>
+            {node.folder && node.children.length > 0 && (
+              <span className="whoop-tree-count">{node.children.length}</span>
+            )}
           </button>
           {node.folder && (
             <span className="whoop-tree-actions">
@@ -876,7 +996,7 @@ export function Shell({ webDemo }: ShellProps) {
           )}
         </div>
         {node.folder && isOpen && (
-          <div>
+          <div className="whoop-tree-children">
             {creating?.parentId === page.id && createRow(depth + 1)}
             {node.children.map((child) => renderNode(child, depth + 1))}
           </div>
@@ -904,68 +1024,272 @@ export function Shell({ webDemo }: ShellProps) {
     });
   };
 
+
+  // sidebar + dot-rail derived data: live counts, never hard-coded
+  const boards = canvasPages(state);
+  const boardCards = boards.reduce((n, b) => n + canvasFromDoc(state.docs[b.id]).nodes.length, 0);
+  const countNodes = (nodes: FileNode[]): { files: number; folders: number } =>
+    nodes.reduce(
+      (acc, n) => {
+        const inner = countNodes(n.children);
+        return {
+          files: acc.files + (n.folder ? 0 : 1) + inner.files,
+          folders: acc.folders + (n.folder ? 1 : 0) + inner.folders,
+        };
+      },
+      { files: 0, folders: 0 },
+    );
+  const treeCounts = countNodes(tree);
+  const createCanvas = (title?: string) => {
+    // A: fail-closed — no vault mutation unless the disclosure log verifies;
+    // selection happens inside the guard, so callers get null synchronously
+    guardedEdit(() => {
+      const id = newId();
+      const name = nextCanvasTitle(boards.map((b) => displayTitle(b)), title);
+      const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title: name, kind: 'canvas', doc: emptyCanvasDoc() } as never);
+      if (r.ok) {
+        record('create', `Canvas: "${name}" created`);
+        setCanvasBoardId(id);
+        goScreen('canvas');
+      }
+    });
+    return null;
+  };
+  const scrollMainTop = () =>
+    requestAnimationFrame(() => document.querySelector('.whoop-main')?.scrollTo({ top: 0, behavior: 'smooth' }));
+  const dotItems: DotItem[] = (() => {
+    const chronoParent = pageByTitle(state, 'Chronology');
+    const chronoRows = rowsOfTitle(state, 'Chronology');
+    const ttRows = rowsOfTitle(state, 'Timetable');
+    const next = nextMilestone(ttRows, today);
+    const items: DotItem[] = [];
+    if (screen === 'doc' && open)
+      items.push({
+        id: 'doc',
+        label: displayTitle(open),
+        summary: 'Open document — back to the top',
+        active: true,
+        onSelect: scrollMainTop,
+      });
+    items.push(
+      {
+        id: 'chronology',
+        label: 'Chronology',
+        summary: chronologySummary(
+          chronoRows.length,
+          chronoRows.filter((r) => propLabel(r, chronoParent, 'status') === 'Disputed').length,
+          chronoRows.filter((r) => propLabel(r, chronoParent, 'status') === 'To check').length,
+        ),
+        active: screen === 'chronology',
+        onSelect: () => { goScreen('chronology'); scrollMainTop(); },
+      },
+      {
+        id: 'canvas',
+        label: 'Canvas',
+        summary: canvasSummary(boards.length, boardCards),
+        active: screen === 'canvas',
+        onSelect: () => { goScreen('canvas'); scrollMainTop(); },
+      },
+      {
+        id: 'timetable',
+        label: 'Timetable',
+        summary: timetableSummary(
+          next ? stripDatePrefix(displayTitle(next)) : null,
+          next ? daysUntil(String(next.properties.due), today) : null,
+          overdue(ttRows, today).length,
+        ),
+        active: screen === 'timetable',
+        onSelect: () => { goScreen('timetable'); scrollMainTop(); },
+      },
+      {
+        id: 'disclosure',
+        label: 'Disclosure',
+        summary: disclosureSummary(entries.length, chainOk),
+        active: screen === 'disclosure',
+        onSelect: () => { goScreen('disclosure'); scrollMainTop(); },
+      },
+      {
+        id: 'files',
+        label: 'Files',
+        summary: `${filesSummary(treeCounts.files, treeCounts.folders)} — show in sidebar`,
+        active: false,
+        onSelect: () => {
+          if (railCollapsed) toggleRail();
+          if (!sections.files) toggleSection('files');
+          requestAnimationFrame(() =>
+            document.querySelector('.whoop-files')?.scrollTo({ top: 0, behavior: 'smooth' }),
+          );
+        },
+      },
+      {
+        id: 'settings',
+        label: 'Settings',
+        summary: 'Appearance, typography, AI & privacy',
+        active: screen === 'settings',
+        onSelect: () => { goScreen('settings'); scrollMainTop(); },
+      },
+    );
+    return items;
+  })();
+  const sectionHead = (key: 'case' | 'files' | 'canvases', label: string, count?: number) => (
+    <button
+      className="whoop-section-head"
+      aria-expanded={sections[key]}
+      aria-label={`${sections[key] ? 'Collapse' : 'Expand'} ${label} section`}
+      onClick={() => toggleSection(key)}
+    >
+      {sections[key] ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+      <span>{label}</span>
+      {count !== undefined && <span className="whoop-section-count">{count}</span>}
+    </button>
+  );
+
   return (
-    <div ref={rootRef} className={`whoop ${rootClass(focus)}`} style={{ gridTemplateColumns: focus ? '1fr' : `${railCollapsed ? 56 : railWidth}px 1fr${rightOpen ? ' 340px' : ''}` }}>
+    <div ref={rootRef} className={`whoop ${rootClass(focus)}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen }) }}>
       {focus && <FocusHint onExit={() => setFocus(false)} />}
-      <aside className={`whoop-rail${railCollapsed ? ' collapsed' : ''}`}>
+      {!focus && (
+      <aside className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top">
-          {!railCollapsed && (
-            <div>
-              <div className="whoop-vault">Aldermere v. Vostrel</div>
-              <div className="whoop-vault-sub">Synthetic demo case · CC BY 4.0</div>
+          {!effCollapsed && (
+            <div className="whoop-vault-wrap">
+              <button
+                className="whoop-vault-btn"
+                aria-haspopup="menu"
+                aria-expanded={vaultMenuOpen}
+                title="Current vault — one vault is one case"
+                onClick={() => setVaultMenuOpen((o) => !o)}
+                onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
+              >
+                <Vault size={16} aria-hidden />
+                <span className="whoop-vault-text">
+                  <span className="whoop-vault">Aldermere v. Vostrel</span>
+                  <span className="whoop-vault-sub">Synthetic demo · CC BY 4.0</span>
+                </span>
+                <ChevronDown size={13} aria-hidden />
+              </button>
+              {vaultMenuOpen && (
+                <>
+                  <div className="whoop-vault-backdrop" onClick={() => setVaultMenuOpen(false)} />
+                  <div className="whoop-vault-menu" role="menu" aria-label="Vault">
+                    <div className="whoop-vault-menu-head">Vault · one case per vault</div>
+                    <div className="whoop-vault-menu-item on" role="menuitem" aria-current="true">
+                      <Check size={14} aria-hidden />
+                      <span>
+                        Aldermere v. Vostrel
+                        <small>Synthetic demo vault · {treeCounts.files} files · {boards.length} canvas{boards.length === 1 ? '' : 'es'}</small>
+                      </span>
+                    </div>
+                    <button className="whoop-vault-menu-item" role="menuitem" disabled
+                      title={webDemo ? 'Not available in the web demo' : 'Vault switching is not wired yet'}>
+                      <span className="whoop-vault-menu-spacer" />
+                      <span>
+                        Open another vault…
+                        <small>{webDemo ? 'Desktop app only — not in this web demo' : 'Not wired yet — this build opens one vault'}</small>
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
-          <button className="whoop-icon-btn" aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRail}>
-            {railCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+          <button className="whoop-icon-btn" aria-label={effCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={effCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRailFrame}>
+            {effCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
           </button>
         </div>
         <button className="whoop-search-btn" aria-label="Search (Cmd+K)" title="Search (Cmd+K)" onClick={() => setSearchOpen(true)}>
           <Search size={15} aria-hidden />
-          {!railCollapsed && <span>Search</span>}
-          {!railCollapsed && <kbd>⌘K</kbd>}
+          {!effCollapsed && <span>Search</span>}
+          {!effCollapsed && <kbd>⌘K</kbd>}
         </button>
+        {!effCollapsed && sectionHead('case', 'Case')}
+        {(effCollapsed || sections.case) && (
         <nav className="whoop-nav">
           {SCREENS.map((s) => {
             const Icon = NAV_ICONS[s.id] ?? Sparkles;
             return (
               <button key={s.id} className={screen === s.id ? 'on' : ''} aria-label={s.label} title={s.label} onClick={() => goScreen(s.id)}>
                 <Icon size={16} aria-hidden />
-                {!railCollapsed && <span>{s.label}</span>}
+                {!effCollapsed && <span>{s.label}</span>}
               </button>
             );
           })}
         </nav>
-        {!railCollapsed && (
-          <div className="whoop-files-head">
-            <button
-              className="whoop-files-label"
-              title="Vault root — click to clear folder selection"
-              onClick={() => setSelectedFolder(null)}
-            >
-              Files
+        )}
+        {effCollapsed && (
+          <>
+            <button className="whoop-icon-btn" aria-label="Files" title="Files"
+              onClick={() => { toggleRailFrame(); if (!sections.files) toggleSection('files'); }}>
+              <Folder size={16} aria-hidden />
             </button>
+            <button className={`whoop-icon-btn${screen === 'canvas' ? ' on' : ''}`} aria-label="Canvases" title="Canvases"
+              onClick={() => goScreen('canvas')}>
+              <LayoutDashboard size={16} aria-hidden />
+            </button>
+          </>
+        )}
+        {!effCollapsed && (
+          <div className="whoop-files-head">
+            {sectionHead('files', 'Files', treeCounts.files)}
+            {selectedFolder && state.pages[selectedFolder] && (
+              <button
+                className="whoop-folder-chip"
+                title="Selected folder — click to clear (new files go to the vault root)"
+                onClick={() => setSelectedFolder(null)}
+              >
+                <FolderOpen size={11} aria-hidden />
+                <span>{displayTitle(state.pages[selectedFolder]!)}</span>
+                <X size={11} aria-hidden />
+              </button>
+            )}
             <span className="whoop-files-actions">
               <button
                 aria-label={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file at vault root'}
                 title={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file'}
-                onClick={() => startCreate(selectedFolder, false)}
+                onClick={() => { if (!sections.files) toggleSection('files'); startCreate(selectedFolder, false); }}
               >
                 <FilePlus2 size={14} aria-hidden />
               </button>
               <button
                 aria-label={selectedFolder ? `New folder in ${displayTitle(state.pages[selectedFolder]!)}` : 'New folder at vault root'}
                 title={selectedFolder ? `New folder in ${displayTitle(state.pages[selectedFolder]!)}` : 'New folder'}
-                onClick={() => startCreate(selectedFolder, true)}
+                onClick={() => { if (!sections.files) toggleSection('files'); startCreate(selectedFolder, true); }}
               >
                 <FolderPlus size={14} aria-hidden />
               </button>
             </span>
           </div>
         )}
-        {!railCollapsed && (
+        {!effCollapsed && sections.files && (
           <div className="whoop-files">
             {creating?.parentId === null && createRow(0)}
             {tree.map((node) => renderNode(node, 0))}
+          </div>
+        )}
+        {!effCollapsed && (
+          <div className="whoop-files-head">
+            {sectionHead('canvases', 'Canvases', boards.length)}
+            <span className="whoop-files-actions">
+              <button aria-label="New canvas" title="New canvas" onClick={() => createCanvas()}>
+                <Plus size={14} aria-hidden />
+              </button>
+            </span>
+          </div>
+        )}
+        {!effCollapsed && sections.canvases && (
+          <div className="whoop-canvases">
+            {boards.length === 0 && <div className="whoop-canvases-empty">No canvas yet</div>}
+            {boards.map((b) => (
+              <button
+                key={b.id}
+                className={`whoop-canvas-row${screen === 'canvas' && (canvasBoardId ?? boards[0]?.id) === b.id ? ' on' : ''}`}
+                title={displayTitle(b)}
+                onClick={() => { setCanvasBoardId(b.id); goScreen('canvas'); }}
+              >
+                <LayoutDashboard size={14} aria-hidden />
+                <span>{displayTitle(b)}</span>
+                <span className="whoop-tree-count">{canvasFromDoc(state.docs[b.id]).nodes.length}</span>
+              </button>
+            ))}
           </div>
         )}
         <button
@@ -975,10 +1299,19 @@ export function Shell({ webDemo }: ShellProps) {
           onClick={() => goScreen('settings')}
         >
           <Settings size={16} aria-hidden />
-          {!railCollapsed && <span>Settings</span>}
+          {!effCollapsed && <span>Settings</span>}
         </button>
-        {!railCollapsed && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
+        {!effCollapsed && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
+      )}
+      {!focus && (railOverlay || rightOverlay) && (
+        <div
+          className="ww-layout-backdrop"
+          aria-hidden
+          onClick={() => setOverlayOpen({ left: false, right: false })}
+        />
+      )}
+      {!focus && <DotNav items={dotItems} />}
       {searchOpen && (
         <SearchOverlay
           pages={evidence.map((p) => ({ id: p.id, title: displayTitle(p), text: docText(state.docs[p.id]) }))}
@@ -1039,7 +1372,7 @@ export function Shell({ webDemo }: ShellProps) {
             className="whoop-icon-btn"
             aria-label="Toggle side panel"
             title="Side panel: AI · Notes · Disclosure"
-            onClick={() => setRightOpen((o) => !o)}
+            onClick={toggleRightFrame}
           >
             <PanelRight size={16} aria-hidden />
           </button>
@@ -1078,14 +1411,9 @@ export function Shell({ webDemo }: ShellProps) {
         {screen === 'canvas' && (
           <CanvasScreen
             state={state}
-            onCreate={(title) => {
-              guardedEdit(() => {
-                const id = newId();
-                const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title, kind: 'canvas', doc: emptyCanvasDoc() } as never);
-                if (r.ok) record('create', `Canvas: "${title}" created`);
-              });
-              return null;
-            }}
+            boardId={canvasBoardId}
+            onBoardChange={setCanvasBoardId}
+            onCreate={(title) => createCanvas(title)}
             onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); })}
             onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
             onOpenPage={(id) => {
@@ -1124,24 +1452,26 @@ export function Shell({ webDemo }: ShellProps) {
             onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
           />
           <DocRevisions page={open} text={docText(state.docs[open.id])}
-            onEvent={(summary, actor) => record('edit', summary, actor)}
-            onAcceptText={async (plain, baseText) => {
-              if (!(await logWritable())) return false;
-              const currentDoc = state.docs[open.id];
-              // stale snapshot: the editor (or anything else) changed the
-              // document since the revision was made — never overwrite it
-              if (!currentDoc || docText(currentDoc) !== baseText) return false;
-              const nextDoc = applyPlainTextChangeToDoc(currentDoc, baseText, plain);
-              if (!nextDoc) return false;
-              const r = run({ type: 'page.setDoc', id: open.id, doc: nextDoc as never, now: Date.now() });
-              if (r.ok) record('edit', `Document: "${displayTitle(open)}" revision accepted into text`);
-              return r.ok;
+            onEvent={(summary, actor) => recordAs(actor, 'edit', summary)}
+            onApply={async (request) => {
+              // A gate first: a broken disclosure log blocks the write-back
+              if (!(await logWritable()))
+                return { status: 'rejected', reason: 'Disclosure log does not verify; revision was not written. Nothing was overwritten.' };
+              const result = applyRevision(state.docs[open.id], open.updatedAt, request, open.id);
+              if (result.status !== 'applied') {
+                recordAs('system', 'edit', `Revision blocked in "${displayTitle(open)}": ${result.reason}`);
+                return result;
+              }
+              const r = run({ type: 'page.setDoc', id: open.id, doc: result.doc as never, now: Date.now() });
+              if (!r.ok) return { status: 'conflict', reason: r.error };
+              record('edit', `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`);
+              return result;
             }} />
           </>
         )}
       </main>
-      {rightOpen && !focus && (
-        <RightPanelTabs
+      {rightOpen && !focus && (mode === 'wide' || overlayOpen.right) && (
+        <RightPanelTabs className="whoop-right"
           chat={chat} busy={asking} aiMode={aiMode} onToggleAiMode={toggleAiMode}
           reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
           remindersSource="rules"
@@ -1436,8 +1766,8 @@ export function Shell({ webDemo }: ShellProps) {
         <h1>Disclosure</h1>
         <div className="whoop-card">
           <p className="whoop-muted">
-            Append-only log · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}
-            {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'}{' '}
+            Append-only · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}
+            {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'} · times are the real clock{' '}
             <button className="whoop-export-btn" onClick={() => void exportLog()}>
               <Download size={14} aria-hidden /> Export Disclosure Log.md
             </button>
@@ -1447,6 +1777,16 @@ export function Shell({ webDemo }: ShellProps) {
             <p className="whoop-muted">No entries yet. Edits and AI actions will appear here and cannot be edited or deleted.</p>
           ) : (
             <table className="whoop-table whoop-disclosure-table">
+              <thead>
+                <tr>
+                  <th className="whoop-disc-seq">#</th>
+                  <th className="whoop-disc-time">Time</th>
+                  <th className="whoop-disc-actor">Actor</th>
+                  <th className="whoop-disc-kind">Action</th>
+                  <th>Details</th>
+                  <th className="whoop-disc-hash">Hash</th>
+                </tr>
+              </thead>
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.seq}>
@@ -1454,7 +1794,7 @@ export function Shell({ webDemo }: ShellProps) {
                     <td>{e.ts.slice(0, 16).replace('T', ' ')}</td>
                     <td title={e.actor}>{actorLabel[e.actor] ?? e.actor}</td>
                     <td title={e.kind}>{kindLabel[e.kind] ?? e.kind}</td>
-                    <td>{e.summary}</td>
+                    <td className="whoop-disc-detail">{e.summary}</td>
                     <td className="whoop-hash" title={e.hash}>
                       {e.hash.slice(0, 8)}
                     </td>

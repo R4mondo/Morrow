@@ -206,7 +206,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     // Disclosure: both actions logged, chain verified, read-only table
     await act(async () => sleep(300)); // disclosure lines land after the vault flush
     await click(button('Disclosure'));
-    expect(text()).toContain('Append-only log');
+    expect(text()).toContain('Append-only ·');
     expect(text()).toContain('hash chain verified');
     expect(text()).toContain('status Disputed -> Agreed');
     expect(text()).toContain('layout updated');

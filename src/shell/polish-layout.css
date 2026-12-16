@@ -1,0 +1,61 @@
+/* Lane E (S50/S51): shell frame, canvas fit, disclosure columns, narrow
+   breakpoints. Loaded after shell.css; B owns shell.css itself. */
+/* Lane E: dot-nav gutter, sidebar accordion + vault, canvas fit, disclosure */
+/* main becomes a column so the canvas screen can fill the leftover height
+   instead of a fixed calc() that pushed its toolbar past the window edge */
+.whoop-main{display:flex;flex-direction:column}
+.whoop-main>*{flex:none}
+.whoop-main>.whoop-canvas-screen{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.whoop-canvas-screen h1{margin:10px 0 8px}
+.whoop-canvas-frame{flex:1 1 auto;height:auto;min-height:320px;margin-top:10px}
+.whoop-canvas-frame .canvas-view{min-height:0}
+/* the shell guide is the one empty state; the engine hint underneath it
+   was the overlapping second message */
+.whoop-canvas-frame .canvas-empty{display:none}
+.whoop-canvas-frame .canvas-toolbar{bottom:14px;z-index:3}
+/* card text fades at the card edge instead of being cut mid-line */
+.whoop-canvas-frame .canvas-text{mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
+.whoop-canvas-frame .canvas-edge-label{font-size:12.5px;stroke-width:8px}
+.whoop-disclosure-table th.whoop-disc-seq{width:36px}
+.whoop-disclosure-table th.whoop-disc-time{width:132px}
+.whoop-disclosure-table th.whoop-disc-actor{width:64px}
+.whoop-disclosure-table th.whoop-disc-kind{width:104px}
+.whoop-disclosure-table th.whoop-disc-hash{width:76px}
+.whoop-disclosure-table td{vertical-align:top;padding-top:8px;padding-bottom:8px}
+.whoop-disc-detail{max-width:78ch;line-height:1.45;overflow-wrap:anywhere}
+.whoop-capsule,.whoop-synthetic,.whoop-save{white-space:nowrap;flex:none}
+.whoop-tree-row{min-width:0}
+.whoop-tree-name{min-width:0;overflow:hidden}
+.whoop-tree-name>span:not(.whoop-tree-count){flex:1 1 auto}
+.whoop-disclosure-table{table-layout:fixed;width:100%}
+.whoop-rail{min-width:0;overflow:hidden}
+.whoop-files,.whoop-tree-node,.whoop-tree-children{min-width:0}
+.whoop-disclosure-table th.whoop-disc-hash{width:92px}
+/* .whoop-files button{flex:none} outranked the tree name's flex:1, so long
+   names sized the row past the rail and were cut without an ellipsis */
+.whoop-files .whoop-tree-name{flex:1 1 auto;min-width:0}
+/* narrow frame (S50): rails overlay, page keeps its measure.
+   Grid columns are computed in shellLayout.ts; these rules only float
+   the panels the grid no longer reserves space for. */
+.ww-layout-backdrop{position:fixed;inset:0;z-index:58;background:rgba(28,28,30,.18)}
+@media (max-width:1199px){
+  .whoop-right{position:fixed;top:0;right:0;bottom:0;width:min(340px,92vw);z-index:60;
+    box-shadow:-12px 0 32px rgba(28,28,30,.16)}
+  .whoop-synthetic{display:none}
+}
+@media (max-width:899px){
+  .whoop-rail.ww-layout-rail-overlay{position:fixed;top:0;left:0;bottom:0;width:min(280px,86vw);
+    z-index:61;box-shadow:12px 0 32px rgba(28,28,30,.16)}
+  .whoop-main{padding:14px 16px}
+  .whoop-top{gap:6px;flex-wrap:nowrap;overflow:hidden}
+  .whoop-reset-btn{display:none}
+  .whoop-tip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .whoop-table{display:block;overflow-x:auto}
+}
+/* fixed overlays/backdrop are grid children; pin the real columns so
+   auto-placement never squeezes the page into an implicit track */
+.whoop-rail{grid-column:1}
+.dn-rail{grid-column:2}
+.whoop-main{grid-column:3}
+.whoop-right{grid-column:4}
+.whoop.ap-focus .whoop-main{grid-column:1}
