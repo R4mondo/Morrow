@@ -1442,7 +1442,9 @@ export function Shell({ webDemo }: ShellProps) {
         {logError && screen !== 'disclosure' && (
           <p className="whoop-error" role="alert">{logError}</p>
         )}
-        {screen === 'chronology' && <Chronology />}
+        {/* called, not mounted: a nested component type remounts on every
+            work-clock tick and would drop the filter/view state inside */}
+        {screen === 'chronology' && Chronology()}
         {screen === 'canvas' && (
           <CanvasScreen
             suggestion={suggestionFor('canvas')}
@@ -1458,8 +1460,8 @@ export function Shell({ webDemo }: ShellProps) {
             }}
           />
         )}
-        {screen === 'timetable' && <Timetable />}
-        {screen === 'disclosure' && <Disclosure />}
+        {screen === 'timetable' && Timetable()}
+        {screen === 'disclosure' && Disclosure()}
         {screen === 'settings' && (
           <SettingsPanel appearance={appearance} onAppearanceChange={setAppearance}
             aiMode={aiMode} onAiModeChange={(m) => { if (m !== aiMode) toggleAiMode(); }}
