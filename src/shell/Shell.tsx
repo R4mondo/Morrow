@@ -3,15 +3,18 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
-import { getSession, run, useWorkspace } from '../app/workspace';
+import { getSession, run, useSaveStatus, useWorkspace } from '../app/workspace';
 import { newId, saveFile } from '../app/platform/files';
 import {
+  DEFAULT_DEMO_DATE,
+  REAL_TODAY,
   SCREENS,
   canvasPages,
   daysUntil,
   demoToday,
   docText,
   dueToday,
+  fmtDate,
   livePages,
   nextMilestone,
   optionsOf,
@@ -55,9 +58,11 @@ export interface ChatMessage {
 
 function readDemoClock(): string {
   try {
-    return localStorage.getItem(DEMO_CLOCK_KEY) ?? '';
+    const stored = localStorage.getItem(DEMO_CLOCK_KEY);
+    if (stored === REAL_TODAY) return '';
+    return stored ?? DEFAULT_DEMO_DATE;
   } catch {
-    return '';
+    return DEFAULT_DEMO_DATE;
   }
 }
 
@@ -171,9 +176,9 @@ function InsightScreen({
     onAsk(q);
   };
   return (
-    <section>
+    <section className="whoop-insight">
       <h1>AI Insight</h1>
-      <div className="whoop-card">
+      <div className="whoop-card whoop-today">
         <h2>Today</h2>
         {reminders.length === 0 ? (
           <p className="whoop-muted">Nothing needs attention.</p>
@@ -205,7 +210,8 @@ function InsightScreen({
                       title={`${s.title} · ${s.anchor}`}
                       onClick={() => onOpenSource(s.pageId)}
                     >
-                      [{n + 1}] {s.title} · {s.anchor}
+                      [{n + 1}] {s.title}
+                      {s.anchor !== 'properties' && ` · ${s.anchor}`}
                     </button>
                   ))}
                 </div>
@@ -255,6 +261,7 @@ export interface ShellProps {
 // they land in the vault files; every edit also appends a disclosure line.
 export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
+  const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('insight');
   const [openId, setOpenId] = useState<string | null>(null);
   const [entries, setEntries] = useState<DisclosureEntry[]>([]);
@@ -270,8 +277,7 @@ export function Shell({ webDemo }: ShellProps) {
   const setClock = (value: string) => {
     setDemoClock(value);
     try {
-      if (value) localStorage.setItem(DEMO_CLOCK_KEY, value);
-      else localStorage.removeItem(DEMO_CLOCK_KEY);
+      localStorage.setItem(DEMO_CLOCK_KEY, value || REAL_TODAY);
     } catch {
       // storage unavailable: the pin still applies for this session
     }
@@ -313,12 +319,43 @@ export function Shell({ webDemo }: ShellProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // one disclosure line per shell action; AI actions (Day 4) use the same path
+  // one disclosure line per shell action; AI actions (Day 4) use the same path.
+  // The vault write lands first (flush), then the line: the log must never
+  // claim an edit that a closed tab silently dropped. Identical lines in
+  // quick succession (canvas save fires twice per drag) collapse to one.
+  const lastRecord = { key: '', at: 0 };
   const record = (kind: string, summary: string) => {
-    void log
-      .append('user', kind, summary)
+    const key = `${kind}:${summary}`;
+    const now = Date.now();
+    if (lastRecord.key === key && now - lastRecord.at < 3000) return;
+    lastRecord.key = key;
+    lastRecord.at = now;
+    void getSession()
+      .flush()
+      .then(() => log.append('user', kind, summary))
       .then(refreshLog)
       .catch((error: unknown) => setLogError(error instanceof Error ? error.message : String(error)));
+  };
+
+  // pending edits flush when the tab hides/closes or the screen changes,
+  // instead of waiting out the save queue's debounce
+  useEffect(() => {
+    const flush = () => void getSession().flush();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, []);
+  const goScreen = (next: Screen) => {
+    void getSession().flush();
+    setScreen(next);
   };
 
   const toggleAiMode = () => {
@@ -394,7 +431,18 @@ export function Shell({ webDemo }: ShellProps) {
       </aside>
       <main className="whoop-main">
         <header className="whoop-top">
-          {demoClock && <span className="whoop-capsule whoop-clock-badge">Demo clock: {demoClock}</span>}
+          {demoClock && (
+            <span className="whoop-capsule whoop-clock-badge" title="Board maths use this pinned date; seed dates are unchanged">
+              Demo date {fmtDate(demoClock)}
+            </span>
+          )}
+          <span className="whoop-save" role="status" aria-label={`Save status ${saveStatus.state}`}>
+            {saveStatus.state === 'saved'
+              ? 'Saved'
+              : saveStatus.state === 'error'
+                ? 'Save failed — retrying'
+                : 'Saving…'}
+          </span>
           <button
             className="whoop-capsule whoop-ai-toggle"
             aria-label={`AI mode ${aiMode === 'demo' ? 'Demo' : 'Local'}, switch to ${aiMode === 'demo' ? 'Local' : 'Demo'}`}
@@ -437,7 +485,7 @@ export function Shell({ webDemo }: ShellProps) {
               const target = state.pages[id];
               if (target) openDoc(target);
             }}
-            onReminder={(s) => setScreen(s)}
+            onReminder={(s) => goScreen(s)}
           />
         )}
         {screen === 'chronology' && <Chronology />}
@@ -605,13 +653,13 @@ export function Shell({ webDemo }: ShellProps) {
             </label>{' '}
             {demoClock ? (
               <>
-                <span className="whoop-muted">demo clock pinned — seed dates unchanged</span>{' '}
+                <span className="whoop-muted">demo date pinned — seed dates unchanged</span>{' '}
                 <button className="whoop-link whoop-clock-reset" onClick={() => setClock('')}>
                   Use real today
                 </button>
               </>
             ) : (
-              <span className="whoop-muted">real today — pin a date to demo the board</span>
+              <span className="whoop-muted">real today</span>
             )}
           </p>
         </div>

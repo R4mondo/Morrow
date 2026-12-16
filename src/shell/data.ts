@@ -53,10 +53,15 @@ export function canvasPages(s: WorkspaceState): PageMeta[] {
 }
 
 /**
- * Demo clock: the timetable seed dates are fixed, so "today" for the board
- * can be pinned for a demonstration. Empty/invalid means the real today —
- * the seed data itself is never rewritten to fake freshness.
+ * Demo clock: the timetable seed dates are fixed (2026 H1), so "today" for
+ * the board defaults to a date inside the seed period — opening the demo
+ * after the seed period would otherwise show every item overdue. The pin
+ * is labelled on screen and one click returns to the real today; the seed
+ * data itself is never rewritten to fake freshness.
  */
+export const DEFAULT_DEMO_DATE = '2026-01-09';
+/** stored value meaning "the user chose the real today" */
+export const REAL_TODAY = 'real';
 export function demoToday(value: string | null | undefined, now = new Date()): Date {
   if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const pinned = new Date(`${value}T00:00:00`);
@@ -64,6 +69,22 @@ export function demoToday(value: string | null | undefined, now = new Date()): D
   }
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** 2025-02-14 -> 14 Feb 2025 (tribunal style, never locale-ambiguous) */
+export function fmtDate(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return value;
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+/** event titles carry their ISO date as a prefix; the date column shows it */
+export const stripDatePrefix = (title: string) => title.replace(/^\d{4}-\d{2}-\d{2}\s+/, '');
+
+/** C-2 before C-10: numeric-aware title order for the Files rail */
+export const naturalTitle = (a: string, b: string) =>
+  a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
 export function todayKey(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');

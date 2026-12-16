@@ -249,10 +249,43 @@ async function callOllama(config: AiConfig, question: string, sources: Passage[]
   return text;
 }
 
-/** extractive answer: quotes the retrieved passages, claims nothing more */
+const cleanExtract = (text: string) => text.replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').replace(/\s+/g, ' ').trim();
+
+/**
+ * One passage as a short quote. Database-row "properties" blocks are raw
+ * frontmatter (date: … · party: … · source: [[…]]); dumping them verbatim
+ * reads as unfinished, so they become a compact fact line instead, and
+ * body passages are clipped to the first sentences.
+ */
+export function extractQuote(p: Passage): string {
+  if (p.anchor === 'properties') {
+    const facts = cleanExtract(p.text)
+      .replace(/^.*? — /, '')
+      .split(' · ')
+      .map((kv) => {
+        const [key, ...rest] = kv.split(': ');
+        const value = rest.join(': ');
+        if (key === 'amount' && /^\d+$/.test(value)) return `£${Number(value).toLocaleString('en-GB')}`;
+        if (key === 'date' || key === 'due') return value;
+        if (key === 'source') return ''; // the source chip already links it
+        return value;
+      })
+      .filter(Boolean);
+    return facts.join(' · ');
+  }
+  const text = cleanExtract(p.text);
+  if (text.length <= 280) return text;
+  const cut = text.slice(0, 280);
+  const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('." '));
+  return `${stop > 120 ? cut.slice(0, stop + 1) : cut.trim()}…`;
+}
+
+/** extractive answer: short quotes from the top passages, claims nothing more */
 function fallbackAnswer(sources: Passage[]): string {
-  // strip wikilink brackets: raw [[...]] reads as unfinished markup
-  return sources.map((p, i) => `[${i + 1}] ${p.text.replace(/\[\[([^\]]+)\]\]/g, '$1')}`).join('\n\n');
+  return sources
+    .slice(0, 3)
+    .map((p, i) => `[${i + 1}] “${extractQuote(p)}”`)
+    .join('\n\n');
 }
 
 const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);

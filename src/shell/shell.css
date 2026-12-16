@@ -64,3 +64,10 @@
 .whoop-ask-btn:disabled{opacity:.35;cursor:default}
 .whoop-reset-btn{cursor:pointer;font:inherit}
 .whoop-reset-btn:hover{border-color:#999}
+/* P1 first impression: insight fills the viewport, ask box pinned to bottom */
+.whoop-insight{display:flex;flex-direction:column;min-height:calc(100vh - 96px)}
+.whoop-today{max-width:760px}
+.whoop-insight .whoop-chat{flex:1}
+.whoop-insight .whoop-ask{position:sticky;bottom:12px;box-shadow:0 4px 18px rgba(0,0,0,.07)}
+.whoop-msg-ai .whoop-source{max-width:none;white-space:normal;text-align:left;line-height:1.35}
+.whoop-save{font-size:12px;color:#8a8a84;min-width:44px;text-align:right}

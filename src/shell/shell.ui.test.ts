@@ -166,13 +166,18 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('R-2 Email Directing Change of Bank Account');
     expect(host.querySelector('.whoop-doc')).toBeTruthy();
 
-    // Timetable: board + add an item
+    // Timetable: board + add an item. The demo date defaults inside the
+    // seed period (labelled on screen), so the board opens alive, not
+    // all-overdue; one click returns to the real today.
     await click(button('Timetable'));
-    // seed dates are in 2026 H1, so the board honestly reports overdue items
-    expect(text()).toMatch(/days|overdue/);
     expect(text()).toContain('Joint chronology exchange');
-
-    // demo clock: pinning today re-derives the board, seed dates untouched
+    expect(text()).toContain('7 days');
+    expect(text()).toContain('0 overdue');
+    expect(text()).toContain('Demo date 9 Jan 2026');
+    await click(button('Use real today'));
+    expect(text()).not.toContain('Demo date');
+    expect(text()).toMatch(/overdue/);
+    // pinning again re-derives the board, seed dates untouched
     const clockInput = host.querySelector<HTMLInputElement>('input[aria-label="Demo clock today"]')!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
@@ -182,10 +187,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       await sleep(10);
     });
     expect(text()).toContain('7 days');
-    expect(text()).toContain('0 overdue');
-    expect(text()).toContain('Demo clock: 2026-01-09');
-    await click(button('Use real today'));
-    expect(text()).not.toContain('Demo clock:');
+    expect(text()).toContain('Demo date 9 Jan 2026');
     const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="New timetable item title"]')!;
     const dueInput = host.querySelector<HTMLInputElement>('input[aria-label="New item due date"]')!;
     const setValue = async (el: HTMLInputElement, value: string) => {
@@ -202,7 +204,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('Costs submissions');
 
     // Disclosure: both actions logged, chain verified, read-only table
-    await act(async () => sleep(50));
+    await act(async () => sleep(300)); // disclosure lines land after the vault flush
     await click(button('Disclosure'));
     expect(text()).toContain('Append-only log');
     expect(text()).toContain('hash chain verified');
