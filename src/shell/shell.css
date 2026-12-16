@@ -1,0 +1,21 @@
+.whoop{display:grid;grid-template-columns:280px 1fr;height:100vh;font-family:Inter,system-ui,sans-serif;color:#1c1c1e;background:#f7f7f5}
+.whoop-rail{border-right:1px solid #e2e2de;padding:16px;display:flex;flex-direction:column;gap:8px;min-height:0;background:#fff}
+.whoop-vault{font-weight:650}.whoop-vault-sub{font-size:12px;color:#777}
+.whoop-nav{display:flex;flex-direction:column;gap:2px;margin:12px 0}
+.whoop-nav button,.whoop-files button{text-align:left;border:0;background:none;padding:7px 10px;border-radius:8px;cursor:pointer;font:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.whoop-nav button.on,.whoop-files button.on{background:#eceae4;font-weight:600}
+.whoop-files-head{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#999}
+.whoop-files{overflow:auto;display:flex;flex-direction:column;gap:1px;font-size:13px}
+.whoop-main{overflow:auto;padding:20px 28px;min-width:0}
+.whoop-top{display:flex;gap:10px;align-items:center;justify-content:flex-end}
+.whoop-capsule{border:1px solid #ccc;border-radius:999px;padding:4px 12px;font-size:13px;background:#fff}
+.whoop-synthetic{font-size:12px;color:#a15c00}
+.whoop-card{background:#fff;border:1px solid #e2e2de;border-radius:12px;padding:16px;margin:12px 0}
+.whoop-card pre,.whoop-doc pre{white-space:pre-wrap;font:inherit;line-height:1.55}
+.whoop-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e2de;border-radius:12px;overflow:hidden}
+.whoop-table td{padding:9px 12px;border-bottom:1px solid #eee;font-size:14px}
+.whoop-link{border:0;background:none;font:inherit;cursor:pointer;text-align:left;padding:0}
+.whoop-badge{border-radius:999px;padding:2px 9px;font-size:12px;background:#eee}
+.whoop-badge.disputed{background:#fbe3e0;color:#8c1d12}.whoop-badge.agreed{background:#e2f2e4;color:#14532d}
+.whoop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.whoop-muted{color:#777;font-size:13px}

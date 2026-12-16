@@ -20,6 +20,7 @@ import { startFormulaAlerts } from './app/formulaAlerts';
 import { WorkspaceSession } from './storage/session';
 import { VaultRepository } from './storage/vaultRepository';
 import { App } from './app/App';
+import { Shell } from './shell/Shell';
 import { Logo } from './app/components/primitives';
 import { VaultChooser } from './app/components/VaultChooser';
 import { QuickCaptureWindow } from './app/components/QuickCaptureWindow';
@@ -117,7 +118,7 @@ function Boot() {
     };
   }, []);
 
-  if (state.kind === 'ready') return <App />;
+  if (state.kind === 'ready') return import.meta.env.VITE_WHOOP_SHELL === '1' ? <Shell /> : <App />;
   if (state.kind === 'choose') return <VaultChooser legacy={state.legacy} />;
   return (
     <div className="boot">
