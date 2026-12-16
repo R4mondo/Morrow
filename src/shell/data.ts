@@ -3,7 +3,6 @@ import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 
 export type Screen = 'insight' | 'chronology' | 'canvas' | 'timetable' | 'disclosure' | 'doc' | 'settings';
 export const SCREENS: { id: Screen; label: string }[] = [
-  { id: 'insight', label: 'AI Insight' },
   { id: 'chronology', label: 'Chronology' },
   { id: 'canvas', label: 'Canvas' },
   { id: 'timetable', label: 'Timetable' },

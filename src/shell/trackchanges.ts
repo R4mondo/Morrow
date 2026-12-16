@@ -1,0 +1,589 @@
+// Word-style track changes for the Whoop Whoop shell — pure logic layer.
+//
+// A revision lives inside the document text itself as lightweight markup
+// (CriticMarkup-inspired), so it survives in the vault .md / DocNode text
+// without a sidecar file and can be diffed, searched and exported as-is:
+//
+//   {--[id=r1;author=AI%20(Demo);ts=2026-12-16T15%3A49%3A00.000Z;src=ai]Vostrel--}
+//   {++[id=r1;author=AI%20(Demo);ts=...;src=ai]An email purporting to be from Vostrel++}
+//
+// - `{--deleted--}` is a deletion, `{++inserted++}` an insertion. The
+//   bracketed metadata is optional; hand-written `{--foo--}` parses too
+//   (it gets a positional synthetic id, author unknown).
+// - A deletion immediately followed by an insertion carrying the SAME id
+//   is one "replace" revision — one Accept/Reject decision, the way an
+//   arbitrator treats an AI wording suggestion. Adjacent revisions with
+//   different ids stay separate decisions.
+// - Metadata values are encodeURIComponent'd; keys: id, author, ts
+//   (ISO 8601), src ('ai' | 'user'), note (the AI's rationale, shown in
+//   the revision bar).
+// - Escapes: `\{`, `\}` and `\\` are literal characters. The serializer
+//   only escapes where the literal text would otherwise be misparsed
+//   (`{--`, `{++`, `--}`, `++}`, a backslash before one of those), so
+//   ordinary prose stays readable in the raw file. The price of the
+//   syntax: in a document that contains revisions, a hand-typed `\{`
+//   reads back as `{`. A document with NO revisions is never rewritten —
+//   plainText/acceptAll return it byte-for-byte.
+// - Nesting is not supported: inside a revision, only its own closing
+//   delimiter ends it; any inner markup is literal text of that revision.
+//   Generated revisions escape their content, so they always round-trip.
+// - An unclosed opener (`{--abc` with no `--}`) and an empty revision
+//   (`{----}`) are plain literal text, never a revision — a malformed
+//   marker must not swallow the rest of a draft award.
+//
+// Every mutation returns a RevisionEvent shaped for the disclosure log:
+// `log.append(event.actor, event.kind, event.summary)`. Accepting or
+// rejecting is the tribunal's decision and is logged as the user; an AI
+// suggestion landing is logged as the AI. Nothing here writes anywhere —
+// callers own persistence (DocScreen state / vault) and the log append.
+
+export type RevisionKind = 'insert' | 'delete' | 'replace';
+export type RevisionSource = 'ai' | 'user';
+/** Word's display modes: All Markup / No Markup (final) / Original. */
+export type RevisionDisplayMode = 'markup' | 'final' | 'original';
+
+export interface Revision {
+  id: string;
+  /** True when the markup carried no id and this one is positional
+   *  (`rev-1`, `rev-2`, …) — stable only within this text snapshot. */
+  idSynthetic: boolean;
+  kind: RevisionKind;
+  /** Text removed by this revision (delete/replace). */
+  deleted?: string;
+  /** Text added by this revision (insert/replace). */
+  inserted?: string;
+  author?: string;
+  /** ISO 8601 timestamp of when the revision was made. */
+  ts?: string;
+  source?: RevisionSource;
+  /** Rationale, e.g. why the AI proposes this wording. */
+  note?: string;
+  /** Offsets of the whole revision markup in the marked text. */
+  start: number;
+  end: number;
+}
+
+export type Segment =
+  | { type: 'plain'; text: string; start: number; end: number }
+  | {
+      type: 'del' | 'ins';
+      text: string;
+      revisionId: string;
+      author?: string;
+      ts?: string;
+      source?: RevisionSource;
+      note?: string;
+      start: number;
+      end: number;
+    };
+
+export interface RevisionEvent {
+  /** e.g. 'revision.suggested', 'revision.accepted', 'revision.tracking-off' */
+  kind: string;
+  actor: RevisionSource;
+  /** Human-readable line for the disclosure log. */
+  summary: string;
+  revisionIds: string[];
+  author?: string;
+  ts: string;
+}
+
+// ---------------------------------------------------------------- escapes
+
+const ESCAPABLE = new Set(['{', '}', '\\']);
+
+/** Escape only what the parser would otherwise misread. */
+export function escapeRevisionText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const next = text[i + 1] ?? '';
+    const prev2 = text.slice(Math.max(0, i - 2), i);
+    if (ch === '\\' && ESCAPABLE.has(next)) out += '\\\\';
+    else if (ch === '{' && (next === '-' || next === '+') && text[i + 2] === next) out += '\\{';
+    else if (ch === '}' && (prev2 === '--' || prev2 === '++')) out += '\\}';
+    else out += ch;
+  }
+  return out;
+}
+
+export function unescapeRevisionText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '\\' && ESCAPABLE.has(text[i + 1] ?? '')) {
+      out += text[i + 1];
+      i++;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- parsing
+
+interface Meta {
+  id?: string;
+  author?: string;
+  ts?: string;
+  source?: RevisionSource;
+  note?: string;
+}
+
+function parseMeta(raw: string): Meta {
+  const meta: Meta = {};
+  for (const pair of raw.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const key = pair.slice(0, eq);
+    let value: string;
+    try {
+      value = decodeURIComponent(pair.slice(eq + 1));
+    } catch {
+      value = pair.slice(eq + 1);
+    }
+    if (key === 'id') meta.id = value;
+    else if (key === 'author') meta.author = value;
+    else if (key === 'ts') meta.ts = value;
+    else if (key === 'note') meta.note = value;
+    else if (key === 'src' && (value === 'ai' || value === 'user')) meta.source = value;
+  }
+  return meta;
+}
+
+function serializeMeta(meta: Meta): string {
+  const pairs: string[] = [];
+  if (meta.id) pairs.push(`id=${encodeURIComponent(meta.id)}`);
+  if (meta.author) pairs.push(`author=${encodeURIComponent(meta.author)}`);
+  if (meta.ts) pairs.push(`ts=${encodeURIComponent(meta.ts)}`);
+  if (meta.source) pairs.push(`src=${meta.source}`);
+  if (meta.note) pairs.push(`note=${encodeURIComponent(meta.note)}`);
+  return pairs.length ? `[${pairs.join(';')}]` : '';
+}
+
+function markup(kind: 'del' | 'ins', content: string, meta: Meta): string {
+  const open = kind === 'del' ? '{--' : '{++';
+  const close = kind === 'del' ? '--}' : '++}';
+  return `${open}${serializeMeta(meta)}${escapeRevisionText(content)}${close}`;
+}
+
+/**
+ * Split marked text into plain / deleted / inserted segments for
+ * rendering. Segment text is unescaped (display-ready); start/end are
+ * offsets into the marked text. Adjacent plain runs are merged.
+ */
+export function parseSegments(text: string): Segment[] {
+  const segments: Segment[] = [];
+  let plain = '';
+  let plainStart = 0;
+  const flushPlain = (end: number) => {
+    if (plain) segments.push({ type: 'plain', text: plain, start: plainStart, end });
+    plain = '';
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '\\' && ESCAPABLE.has(text[i + 1] ?? '')) {
+      if (!plain) plainStart = i;
+      plain += text[i + 1];
+      i += 2;
+      continue;
+    }
+    const isDel = text.startsWith('{--', i);
+    const isIns = !isDel && text.startsWith('{++', i);
+    if (isDel || isIns) {
+      const close = isDel ? '--}' : '++}';
+      let contentStart = i + 3;
+      let meta: Meta = {};
+      if (text[contentStart] === '[') {
+        const bracket = text.indexOf(']', contentStart);
+        const firstClose = text.indexOf(close, contentStart);
+        if (bracket !== -1 && (firstClose === -1 || bracket < firstClose)) {
+          meta = parseMeta(text.slice(contentStart + 1, bracket));
+          contentStart = bracket + 1;
+        }
+      }
+      // scan for the closing delimiter, honouring escapes; an inner
+      // opener is literal content (no nesting)
+      let k = contentStart;
+      let closeAt = -1;
+      while (k < text.length) {
+        if (text[k] === '\\' && ESCAPABLE.has(text[k + 1] ?? '')) {
+          k += 2;
+          continue;
+        }
+        if (text.startsWith(close, k)) {
+          closeAt = k;
+          break;
+        }
+        k++;
+      }
+      const rawContent = closeAt === -1 ? '' : text.slice(contentStart, closeAt);
+      if (closeAt !== -1 && rawContent !== '') {
+        flushPlain(i);
+        segments.push({
+          type: isDel ? 'del' : 'ins',
+          text: unescapeRevisionText(rawContent),
+          revisionId: meta.id ?? '',
+          author: meta.author,
+          ts: meta.ts,
+          source: meta.source,
+          note: meta.note,
+          start: i,
+          end: closeAt + 3,
+        });
+        i = closeAt + 3;
+        continue;
+      }
+      // unclosed or empty: literal text, keep scanning after the brace
+      if (!plain) plainStart = i;
+      plain += ch;
+      i++;
+      continue;
+    }
+    if (!plain) plainStart = i;
+    plain += ch;
+    i++;
+  }
+  flushPlain(text.length);
+  return segments;
+}
+
+/**
+ * The pending revisions in document order. An adjacent deletion +
+ * insertion pair sharing an id collapses into one 'replace' revision.
+ */
+export function parseRevisions(text: string): Revision[] {
+  const segments = parseSegments(text);
+  const revisions: Revision[] = [];
+  for (let s = 0; s < segments.length; s++) {
+    const seg = segments[s]!;
+    if (seg.type === 'plain') continue;
+    const next = segments[s + 1];
+    const paired =
+      next !== undefined &&
+      next.type !== 'plain' &&
+      next.type !== seg.type &&
+      seg.revisionId !== '' &&
+      next.revisionId === seg.revisionId &&
+      next.start === seg.end;
+    const del = seg.type === 'del' ? seg : paired && next.type === 'del' ? next : undefined;
+    const ins = seg.type === 'ins' ? seg : paired && next.type === 'ins' ? next : undefined;
+    const end = paired ? next.end : seg.end;
+    revisions.push({
+      id: seg.revisionId || `rev-${revisions.length + 1}`,
+      idSynthetic: seg.revisionId === '',
+      kind: del && ins ? 'replace' : del ? 'delete' : 'insert',
+      deleted: del?.text,
+      inserted: ins?.text,
+      author: seg.author,
+      ts: seg.ts,
+      source: seg.source,
+      note: seg.note,
+      start: seg.start,
+      end,
+    });
+    if (paired) s++;
+  }
+  return revisions;
+}
+
+export function hasRevisions(text: string): boolean {
+  return parseSegments(text).some((s) => s.type !== 'plain');
+}
+
+/**
+ * The document as clean text: 'final' keeps insertions and drops
+ * deletions (Word's No Markup), 'original' the reverse. Text without
+ * revisions is returned byte-for-byte, escapes and all.
+ */
+export function plainText(text: string, mode: 'final' | 'original' = 'final'): string {
+  const segments = parseSegments(text);
+  if (!segments.some((s) => s.type !== 'plain')) return text;
+  return segments
+    .map((s) => {
+      if (s.type === 'plain') return s.text;
+      if (s.type === 'ins') return mode === 'final' ? s.text : '';
+      return mode === 'original' ? s.text : '';
+    })
+    .join('');
+}
+
+// ---------------------------------------------------------------- events
+
+const snippet = (s: string | undefined, max = 60): string => {
+  if (!s) return '';
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+function describe(rev: Revision): string {
+  if (rev.kind === 'replace') return `"${snippet(rev.deleted)}" -> "${snippet(rev.inserted)}"`;
+  if (rev.kind === 'delete') return `delete "${snippet(rev.deleted)}"`;
+  return `insert "${snippet(rev.inserted)}"`;
+}
+
+function makeEvent(
+  kind: string,
+  actor: RevisionSource,
+  summary: string,
+  revisionIds: string[],
+  author?: string,
+): RevisionEvent {
+  return { kind, actor, summary, revisionIds, author, ts: new Date().toISOString() };
+}
+
+// ---------------------------------------------------------------- applying
+
+export interface ApplySuggestionOptions {
+  /** Stable id for the revision; generated when omitted. With
+   *  occurrence:'all', later revisions get `-2`, `-3`, … suffixes. */
+  id?: string;
+  ts?: string;
+  /** Rationale shown in the revision bar (e.g. the AI's reason). */
+  note?: string;
+  source?: RevisionSource;
+  /** 1-based occurrence to revise when `find` matches several times,
+   *  or 'all'. Omitted + several matches = ambiguous error: in a draft
+   *  award, silently revising the first "Vostrel" is not acceptable. */
+  occurrence?: number | 'all';
+  /** Insertion offset (marked-text coordinates) when `find` is ''. */
+  at?: number;
+  /** The track-changes switch. False = edit lands directly with no
+   *  markup (still returned as a disclosure event — turning tracking
+   *  off must not make edits invisible to the log). Default true. */
+  tracking?: boolean;
+}
+
+export type ApplySuggestionResult =
+  | { ok: true; text: string; revisions: Revision[]; event: RevisionEvent }
+  | {
+      ok: false;
+      error:
+        | 'not-found'
+        | 'ambiguous'
+        | 'occurrence-out-of-range'
+        | 'overlap'
+        | 'no-op'
+        | 'empty'
+        | 'anchor-required'
+        | 'duplicate-id';
+      /** Match count, for 'ambiguous'. */
+      count?: number;
+    };
+
+let idCounter = 0;
+function generateId(existing: Set<string>): string {
+  let id: string;
+  do {
+    id = `r${Date.now().toString(36)}${(++idCounter).toString(36)}`;
+  } while (existing.has(id));
+  return id;
+}
+
+function findOccurrences(text: string, find: string): number[] {
+  const starts: number[] = [];
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(find, from);
+    if (at === -1) return starts;
+    starts.push(at);
+    from = at + 1; // step by one so overlapping matches count as ambiguous
+  }
+}
+
+/**
+ * Land a suggestion as a tracked revision: `find` becomes a deletion,
+ * `replace` an insertion, sharing one revision id. Pure insertion:
+ * find='' with opts.at. Pure deletion: replace=''.
+ */
+export function applySuggestion(
+  text: string,
+  find: string,
+  replace: string,
+  author: string,
+  opts: ApplySuggestionOptions = {},
+): ApplySuggestionResult {
+  const source: RevisionSource = opts.source ?? 'user';
+  const tracking = opts.tracking ?? true;
+  if (find === '' && replace === '') return { ok: false, error: 'empty' };
+  if (find !== '' && find === replace) return { ok: false, error: 'no-op' };
+
+  const existing = parseRevisions(text);
+  const existingIds = new Set(existing.map((r) => r.id));
+
+  // resolve target ranges [start, end) in the marked text
+  let ranges: { start: number; end: number }[];
+  if (find === '') {
+    if (opts.at === undefined) return { ok: false, error: 'anchor-required' };
+    if (opts.at < 0 || opts.at > text.length) return { ok: false, error: 'occurrence-out-of-range' };
+    ranges = [{ start: opts.at, end: opts.at }];
+  } else {
+    const starts = findOccurrences(text, find);
+    if (starts.length === 0) return { ok: false, error: 'not-found' };
+    if (opts.occurrence === 'all') {
+      // drop overlaps (keep the first of each overlapping run)
+      ranges = [];
+      let coveredUntil = -1;
+      for (const start of starts) {
+        if (start >= coveredUntil) {
+          ranges.push({ start, end: start + find.length });
+          coveredUntil = start + find.length;
+        }
+      }
+    } else if (opts.occurrence !== undefined) {
+      const start = starts[opts.occurrence - 1];
+      if (start === undefined) return { ok: false, error: 'occurrence-out-of-range', count: starts.length };
+      ranges = [{ start, end: start + find.length }];
+    } else if (starts.length > 1) {
+      return { ok: false, error: 'ambiguous', count: starts.length };
+    } else {
+      ranges = [{ start: starts[0]!, end: starts[0]! + find.length }];
+    }
+  }
+
+  // never revise across / inside an existing revision's markup
+  for (const range of ranges) {
+    for (const rev of existing) {
+      const intersects =
+        range.start === range.end
+          ? range.start > rev.start && range.start < rev.end
+          : range.start < rev.end && rev.start < range.end;
+      if (intersects) return { ok: false, error: 'overlap' };
+    }
+  }
+
+  if (!tracking) {
+    let out = text;
+    for (const range of [...ranges].reverse()) {
+      out = out.slice(0, range.start) + escapeRevisionText(replace) + out.slice(range.end);
+    }
+    const event = makeEvent(
+      'revision.untracked-edit',
+      source,
+      `Untracked edit by ${author} (track changes off): "${snippet(find)}" -> "${snippet(replace)}"`,
+      [],
+      author,
+    );
+    return { ok: true, text: out, revisions: [], event };
+  }
+
+  const baseId = opts.id ?? generateId(existingIds);
+  const ids = ranges.map((_, i) => (i === 0 ? baseId : `${baseId}-${i + 1}`));
+  if (ids.some((id) => existingIds.has(id))) return { ok: false, error: 'duplicate-id' };
+
+  const ts = opts.ts ?? new Date().toISOString();
+  let out = text;
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    const range = ranges[i]!;
+    const meta: Meta = { id: ids[i], author, ts, source, note: opts.note };
+    const replacement =
+      (find !== '' ? markup('del', find, meta) : '') +
+      (replace !== '' ? markup('ins', replace, meta) : '');
+    out = out.slice(0, range.start) + replacement + out.slice(range.end);
+  }
+  const revisions = parseRevisions(out).filter((r) => ids.includes(r.id));
+  const event = makeEvent(
+    source === 'ai' ? 'revision.suggested' : 'revision.created',
+    source,
+    `${source === 'ai' ? 'AI suggestion' : 'Revision'} by ${author}: "${snippet(find)}" -> "${snippet(replace)}"` +
+      (revisions.length > 1 ? ` (${revisions.length} places)` : '') +
+      (opts.note ? ` — ${snippet(opts.note, 120)}` : ''),
+    ids,
+    author,
+  );
+  return { ok: true, text: out, revisions, event };
+}
+
+// ------------------------------------------------------- accept / reject
+
+export interface ResolveResult {
+  text: string;
+  /** The revision that was resolved, or null when the id is unknown /
+   *  there was nothing to resolve (text returned unchanged). */
+  revision: Revision | null;
+  event: RevisionEvent | null;
+}
+
+function resolveOne(
+  text: string,
+  id: string,
+  decision: 'accept' | 'reject',
+  actor: RevisionSource,
+): ResolveResult {
+  const rev = parseRevisions(text).find((r) => r.id === id);
+  if (!rev) return { text, revision: null, event: null };
+  const kept = decision === 'accept' ? (rev.inserted ?? '') : (rev.deleted ?? '');
+  let out = text.slice(0, rev.start) + escapeRevisionText(kept) + text.slice(rev.end);
+  // last revision resolved: hand back clean text, escapes resolved
+  if (!hasRevisions(out)) out = unescapeRevisionText(out);
+  const event = makeEvent(
+    decision === 'accept' ? 'revision.accepted' : 'revision.rejected',
+    actor,
+    `${decision === 'accept' ? 'Accepted' : 'Rejected'} revision ${rev.id}` +
+      `${rev.author ? ` by ${rev.author}` : ''}: ${describe(rev)}`,
+    [rev.id],
+    rev.author,
+  );
+  return { text: out, revision: rev, event };
+}
+
+export function acceptRevision(text: string, id: string, actor: RevisionSource = 'user'): ResolveResult {
+  return resolveOne(text, id, 'accept', actor);
+}
+
+export function rejectRevision(text: string, id: string, actor: RevisionSource = 'user'): ResolveResult {
+  return resolveOne(text, id, 'reject', actor);
+}
+
+export interface ResolveAllResult {
+  text: string;
+  revisions: Revision[];
+  event: RevisionEvent | null;
+}
+
+function resolveAll(text: string, decision: 'accept' | 'reject', actor: RevisionSource): ResolveAllResult {
+  const revisions = parseRevisions(text);
+  if (revisions.length === 0) return { text, revisions, event: null };
+  const out = plainText(text, decision === 'accept' ? 'final' : 'original');
+  const event = makeEvent(
+    decision === 'accept' ? 'revision.accepted-all' : 'revision.rejected-all',
+    actor,
+    `${decision === 'accept' ? 'Accepted' : 'Rejected'} all ${revisions.length} revision${revisions.length === 1 ? '' : 's'}: ` +
+      revisions.map((r) => `${r.id} (${describe(r)})`).join('; '),
+    revisions.map((r) => r.id),
+  );
+  return { text: out, revisions, event };
+}
+
+export function acceptAllRevisions(text: string, actor: RevisionSource = 'user'): ResolveAllResult {
+  return resolveAll(text, 'accept', actor);
+}
+
+export function rejectAllRevisions(text: string, actor: RevisionSource = 'user'): ResolveAllResult {
+  return resolveAll(text, 'reject', actor);
+}
+
+// ------------------------------------------------------------ author hues
+
+/** Word colours each author's revisions differently. Deterministic per
+ *  author name so the same co-arbitrator is the same colour everywhere. */
+export const AUTHOR_PALETTE: readonly { fg: string; bg: string }[] = [
+  { fg: '#b42318', bg: '#fef3f2' }, // red
+  { fg: '#175cd3', bg: '#eff4ff' }, // blue
+  { fg: '#027a48', bg: '#ecfdf3' }, // green
+  { fg: '#b54708', bg: '#fffaeb' }, // amber
+  { fg: '#6941c6', bg: '#f4f3ff' }, // violet
+  { fg: '#0e7490', bg: '#ecfeff' }, // teal
+  { fg: '#c11574', bg: '#fdf2fa' }, // magenta
+  { fg: '#363f72', bg: '#eef2f6' }, // navy
+];
+
+export function colorForAuthor(author: string | undefined): { fg: string; bg: string } {
+  const name = author ?? '';
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return AUTHOR_PALETTE[hash % AUTHOR_PALETTE.length]!;
+}

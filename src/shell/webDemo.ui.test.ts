@@ -38,7 +38,7 @@ describe('web demo shell sweep', () => {
     };
 
     // first screen, no login: AI Insight over the seeded case, demo chrome on
-    expect(text()).toContain('AI Insight');
+    expect(text()).toContain('Today · 3 to review');
     expect(text()).toContain('Aldermere v. Vostrel');
     expect(text()).toContain('AI · Demo');
     expect(text()).toContain('Synthetic data only');
@@ -112,7 +112,7 @@ describe('web demo shell sweep', () => {
       ),
     );
     expect(host.textContent).toContain('Browser storage unavailable');
-    expect(host.textContent).toContain('AI Insight');
+    expect(host.textContent).toContain('Today · 3 to review');
 
     await act(async () => root.unmount());
     await demo.session.close();

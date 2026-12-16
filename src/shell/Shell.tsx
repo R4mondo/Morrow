@@ -1,5 +1,4 @@
 import {
-  ArrowUp,
   CalendarClock,
   Download,
   ListOrdered,
@@ -19,7 +18,6 @@ import {
   Search,
   Settings,
   Sparkles,
-  StickyNote,
   X,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
@@ -56,8 +54,18 @@ import {
 import type { FileNode, Screen } from './data';
 import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, verifyDisclosure } from './disclosure';
 import type { DisclosureEntry } from './disclosure';
-import { askAi, deriveReminders } from './ai';
-import type { AiMode, AskResult, Reminder } from './ai';
+import { askAi } from './ai';
+import type { AiMode, AskResult } from './ai';
+import { RightPanelTabs, composeAskQuestion } from './rightpanel';
+import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
+import { CanvasTabs, CanvasEmptyGuide, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
+import { canvasFromDoc } from '../core/canvas';
+import { RevisionBar } from './RevisionBar';
+import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
+import { fileMenuItems, canDrop, checkRename } from './fileops';
+import { readSession, writeSession, decideRestore } from './session';
+import { deriveThreeQuestions } from './threeQuestions';
 import './shell.css';
 
 // engine components, reused as-is: canvas drag/layout save and the page
@@ -131,34 +139,38 @@ function CanvasScreen({
   state,
   onSave,
   onOpenPage,
+  onCreate,
+  onRename,
 }: {
   state: WorkspaceState;
   onSave: (title: string) => void;
   onOpenPage: (id: string) => void;
+  onCreate: (title: string) => string | null;
+  onRename: (id: string, title: string) => void;
 }) {
   const boards = canvasPages(state);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const active = boards.find((b) => b.id === activeId) ?? boards[0];
+  const cardCount = (id: string) => canvasFromDoc(state.docs[id]).nodes.length;
   return (
     <section>
-      {boards.map((b) => (
-        <div key={b.id}>
-          <h1>
-            Canvas <span className="whoop-muted whoop-board-name">{displayTitle(b)}</span>
-          </h1>
-          <div className="whoop-canvas-frame">
-            <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
-              <CanvasView
-                pageId={b.id}
-                doc={state.docs[b.id]}
-                editable
-                onSave={() => onSave(displayTitle(b))}
-                onOpenPage={onOpenPage}
-                minInitialZoom={0.65}
-              />
-            </Suspense>
-          </div>
+      <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
+      <CanvasTabs
+        canvases={boards.map((b) => ({ id: b.id, title: displayTitle(b), cardCount: cardCount(b.id) }))}
+        activeId={active?.id ?? null}
+        onSelect={setActiveId}
+        onCreate={(title) => { const id = onCreate(nextCanvasTitle(boards.map((b) => displayTitle(b)), title)); if (id) setActiveId(id); }}
+        onRename={onRename}
+      />
+      {active ? (
+        <div className="whoop-canvas-frame" key={active.id} style={{ position: 'relative' }}>
+          <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
+            <CanvasView pageId={active.id} doc={state.docs[active.id]} editable
+              onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} minInitialZoom={0.65} />
+          </Suspense>
+          {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay />}
         </div>
-      ))}
-      {boards.length === 0 && <p className="whoop-muted">No canvas in this vault.</p>}
+      ) : <p className="whoop-muted">No canvas yet — use + to create one.</p>}
     </section>
   );
 }
@@ -246,6 +258,39 @@ function DateCell({
   );
 }
 
+// Word-style tracked changes for the open document. AI attribution
+// suggestions land as revisions (never silent edits); accept writes the
+// plain text back through page.setDoc, every decision is disclosed.
+function DocRevisions({ page, text, onEvent, onAcceptText }: {
+  page: PageMeta; text: string;
+  onEvent: (summary: string) => void;
+  onAcceptText: (plain: string) => void;
+}) {
+  const [marked, setMarked] = useState<string | null>(null);
+  const current = marked ?? text;
+  const suggest = () => {
+    const r = applySuggestion(current, 'Vostrel requested', 'An email purporting to be from Vostrel requested', 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' });
+    if (r.ok) {
+      setMarked(r.text);
+      onEvent(`AI revision suggested in "${displayTitle(page)}": attribution wording`);
+    }
+  };
+  return (
+    <div style={{ marginTop: 16 }}>
+      <button className="whoop-capsule" onClick={suggest} title="AI checks attribution wording and proposes a tracked revision">
+        AI · Check attribution
+      </button>
+      <RevisionBar text={current} title="Revisions"
+        onChange={(next, event) => {
+          setMarked(next);
+          onEvent(event.summary);
+          if (!next.includes('{--') && !next.includes('{++')) onAcceptText(revisionPlainText(next));
+        }}
+        onRevisionEvent={(event) => onEvent(event.summary)} />
+    </div>
+  );
+}
+
 // Cmd+K: search titles and body text across the vault, Enter opens
 function SearchOverlay({
   pages,
@@ -313,103 +358,6 @@ function SearchOverlay({
 // AI Insight, first screen: Today reminders derived from the vault, then
 // ask-the-vault chat. Every answer shows its sources and where it came
 // from (cloud demo / local Ollama / labelled retrieval fallback / blocked).
-function InsightScreen({
-  reminders,
-  messages,
-  busy,
-  mode,
-  onAsk,
-  onOpenSource,
-  onReminder,
-}: {
-  reminders: Reminder[];
-  messages: ChatMessage[];
-  busy: boolean;
-  mode: AiMode;
-  onAsk: (question: string) => void;
-  onOpenSource: (pageId: string) => void;
-  onReminder: (screen: Reminder['screen']) => void;
-}) {
-  const [draft, setDraft] = useState('');
-  const submit = () => {
-    const q = draft.trim();
-    if (!q || busy) return;
-    setDraft('');
-    onAsk(q);
-  };
-  return (
-    <section className="whoop-insight">
-      <h1>AI Insight</h1>
-      <div className="whoop-card whoop-today">
-        <h2>Today</h2>
-        {reminders.length === 0 ? (
-          <p className="whoop-muted">Nothing needs attention.</p>
-        ) : (
-          reminders.map((r) => (
-            <p key={r.label} className="whoop-reminder">
-              <button className="whoop-link" onClick={() => onReminder(r.screen)}>
-                {r.label}
-              </button>
-            </p>
-          ))
-        )}
-      </div>
-      <div className="whoop-chat">
-        {messages.map((m, i) =>
-          m.role === 'user' ? (
-            <div key={i} className="whoop-msg whoop-msg-user">
-              {m.text}
-            </div>
-          ) : (
-            <div key={i} className="whoop-msg whoop-msg-ai">
-              <p className="whoop-answer">{m.text}</p>
-              {m.result && m.result.sources.length > 0 && (
-                <div className="whoop-sources">
-                  {m.result.sources.map((s, n) => (
-                    <button
-                      key={`${s.pageId}-${n}`}
-                      className="whoop-source"
-                      title={`${s.title} · ${s.anchor}`}
-                      onClick={() => onOpenSource(s.pageId)}
-                    >
-                      [{n + 1}] {s.title}
-                      {s.anchor !== 'properties' && ` · ${s.anchor}`}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {m.result && (
-                <p className={m.result.status === 'blocked' || m.result.status === 'unavailable' ? 'whoop-error' : 'whoop-muted'}>
-                  {m.result.provenance}
-                </p>
-              )}
-            </div>
-          ),
-        )}
-        {busy && <p className="whoop-muted">Asking…</p>}
-      </div>
-      <div className="whoop-ask">
-        <Sparkles size={16} aria-hidden />
-        <input
-          className="whoop-input"
-          placeholder={mode === 'demo' ? 'Ask the vault (Demo · synthetic data only)' : 'Ask the vault (Local · Ollama)'}
-          aria-label="Ask the vault"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit();
-          }}
-        />
-        <button className="whoop-ask-btn" aria-label="Ask" onClick={submit} disabled={!draft.trim() || busy}>
-          <ArrowUp size={16} aria-hidden />
-        </button>
-      </div>
-    </section>
-  );
-}
-
-// per-screen AI suggestion, computed from the vault (not canned), closable;
-// the Ask button runs the real ask path and lands on AI Insight
 function SuggestionBar({
   screen,
   state,
@@ -470,230 +418,6 @@ function SuggestionBar({
 // connection levels L0 (public) to L3 (case material, never leaves the
 // machine). Static, honest list: nothing here is connected yet except the
 // AI capsule backends; no fake connect buttons.
-const CONNECTIONS: { name: string; level: string; status: string }[] = [
-  { name: 'Local model (Ollama)', level: 'L3', status: 'Via AI · Local capsule' },
-  { name: 'Case vault files', level: 'L3', status: 'This vault, on this machine' },
-  { name: 'Cloud AI (Demo)', level: 'L2', status: 'Synthetic data only, disclosed' },
-  { name: 'Gmail', level: 'L2', status: 'Not connected' },
-  { name: 'Google Drive', level: 'L1', status: 'Not connected' },
-  { name: 'Calendar', level: 'L1', status: 'Not connected' },
-  { name: 'Legal research', level: 'L0', status: 'Not connected' },
-];
-
-function SettingsScreen({
-  mode,
-  onToggleMode,
-  demoClock,
-  onClock,
-}: {
-  mode: AiMode;
-  onToggleMode: () => void;
-  demoClock: string;
-  onClock: (value: string) => void;
-}) {
-  return (
-    <section>
-      <h1>Settings</h1>
-      <div className="whoop-card whoop-settings">
-        <h2>AI</h2>
-        <p>
-          <button className="whoop-capsule whoop-ai-toggle" onClick={onToggleMode}>
-            AI · {mode === 'demo' ? 'Demo' : 'Local'}
-          </button>{' '}
-          <span className="whoop-muted">
-            {mode === 'demo'
-              ? 'Demo answers from synthetic data only; L3 material is blocked before any cloud call.'
-              : 'Local answers via Ollama on this machine; nothing leaves it.'}
-          </span>
-        </p>
-        <h2>Demo date</h2>
-        <p className="whoop-clock">
-          <label>
-            Today{' '}
-            <input
-              className="whoop-date"
-              type="date"
-              aria-label="Demo clock today"
-              value={demoClock}
-              onChange={(e) => onClock(e.target.value)}
-            />
-          </label>{' '}
-          {demoClock ? (
-            <button className="whoop-link whoop-clock-reset" onClick={() => onClock('')}>
-              Use real today
-            </button>
-          ) : (
-            <span className="whoop-muted">real today</span>
-          )}
-        </p>
-        <h2>Connections</h2>
-        <table className="whoop-table">
-          <tbody>
-            {CONNECTIONS.map((c) => (
-              <tr key={c.name}>
-                <td>{c.name}</td>
-                <td>
-                  <span className={`whoop-badge level-${c.level.toLowerCase()}`}>{c.level}</span>
-                </td>
-                <td className="whoop-muted">{c.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="whoop-muted">L3 case material never leaves this machine. L2 needs disclosure. L0–L1 are public or low-sensitivity.</p>
-      </div>
-    </section>
-  );
-}
-
-type RightTab = 'ai' | 'notes' | 'disclosure';
-
-function RightPanel({
-  tab,
-  onTab,
-  onClose,
-  chat,
-  busy,
-  mode,
-  onAsk,
-  onOpenSource,
-  notesPage,
-  notesText,
-  onSaveNotes,
-  entries,
-  chainOk,
-  onOpenDisclosure,
-}: {
-  tab: RightTab;
-  onTab: (t: RightTab) => void;
-  onClose: () => void;
-  chat: ChatMessage[];
-  busy: boolean;
-  mode: AiMode;
-  onAsk: (q: string) => void;
-  onOpenSource: (id: string) => void;
-  notesPage: PageMeta | undefined;
-  notesText: string;
-  onSaveNotes: (text: string) => void;
-  entries: DisclosureEntry[];
-  chainOk: boolean | null;
-  onOpenDisclosure: () => void;
-}) {
-  const [draft, setDraft] = useState('');
-  const [notes, setNotes] = useState<string | null>(null);
-  const tabs: { id: RightTab; label: string; Icon: typeof Sparkles }[] = [
-    { id: 'ai', label: 'AI Insight', Icon: Sparkles },
-    { id: 'notes', label: 'Notes', Icon: StickyNote },
-    { id: 'disclosure', label: 'Disclosure', Icon: ScrollText },
-  ];
-  return (
-    <aside className="whoop-right">
-      <div className="whoop-right-tabs">
-        {tabs.map(({ id, label, Icon }) => (
-          <button key={id} className={tab === id ? 'on' : ''} aria-label={label} title={label} onClick={() => onTab(id)}>
-            <Icon size={15} aria-hidden />
-            <span>{label}</span>
-          </button>
-        ))}
-        <button className="whoop-icon-btn" aria-label="Close side panel" title="Close" onClick={onClose}>
-          <X size={15} aria-hidden />
-        </button>
-      </div>
-      {tab === 'ai' && (
-        <div className="whoop-right-body">
-          <div className="whoop-chat whoop-chat-side">
-            {chat.length === 0 && <p className="whoop-muted">Ask the vault here, or on AI Insight.</p>}
-            {chat.slice(-6).map((m, i) =>
-              m.role === 'user' ? (
-                <div key={i} className="whoop-msg whoop-msg-user">
-                  {m.text}
-                </div>
-              ) : (
-                <div key={i} className="whoop-msg whoop-msg-ai">
-                  <p className="whoop-answer">{m.text}</p>
-                  {m.result && m.result.sources.length > 0 && (
-                    <div className="whoop-sources">
-                      {m.result.sources.slice(0, 3).map((src, n) => (
-                        <button key={`${src.pageId}-${n}`} className="whoop-source" onClick={() => onOpenSource(src.pageId)}>
-                          [{n + 1}] {src.title}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ),
-            )}
-            {busy && <p className="whoop-muted">Asking…</p>}
-          </div>
-          <div className="whoop-ask whoop-ask-side">
-            <input
-              className="whoop-input"
-              aria-label="Ask the vault from side panel"
-              placeholder={mode === 'demo' ? 'Ask (Demo)' : 'Ask (Local)'}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim() && !busy) {
-                  onAsk(draft.trim());
-                  setDraft('');
-                }
-              }}
-            />
-            <button
-              className="whoop-ask-btn"
-              aria-label="Ask from side panel"
-              disabled={!draft.trim() || busy}
-              onClick={() => {
-                onAsk(draft.trim());
-                setDraft('');
-              }}
-            >
-              <ArrowUp size={15} aria-hidden />
-            </button>
-          </div>
-        </div>
-      )}
-      {tab === 'notes' && (
-        <div className="whoop-right-body">
-          <p className="whoop-muted">{notesPage ? 'Tribunal Notes, saved in this vault.' : 'Creates Tribunal Notes in this vault.'}</p>
-          <textarea
-            className="whoop-notes"
-            aria-label="Tribunal notes"
-            value={notes ?? notesText}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Notes for the tribunal…"
-          />
-          <button
-            className="whoop-add-btn"
-            disabled={notes === null || notes === notesText}
-            onClick={() => {
-              if (notes !== null) onSaveNotes(notes);
-              setNotes(null);
-            }}
-          >
-            Save to vault
-          </button>
-        </div>
-      )}
-      {tab === 'disclosure' && (
-        <div className="whoop-right-body">
-          <p className="whoop-muted">
-            {entries.length} entries · hash chain {chainOk ? 'verified' : chainOk === null ? 'checking' : 'BROKEN'}
-          </p>
-          {entries.slice(-8).reverse().map((e) => (
-            <div key={e.seq} className="whoop-right-entry">
-              <span className="whoop-muted">{e.ts.slice(5, 16).replace('T', ' ')}</span> {e.summary}
-            </div>
-          ))}
-          <button className="whoop-link" onClick={onOpenDisclosure}>
-            Open full log
-          </button>
-        </div>
-      )}
-    </aside>
-  );
-}
-
 export interface ShellProps {
   /**
    * Web try-it demo only: Reset reseeds the synthetic case. Absent on
@@ -710,7 +434,7 @@ export interface ShellProps {
 export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
   const saveStatus = useSaveStatus();
-  const [screen, setScreen] = useState<Screen>('insight');
+  const [screen, setScreen] = useState<Screen>('chronology');
   const [openId, setOpenId] = useState<string | null>(null);
   const [entries, setEntries] = useState<DisclosureEntry[]>([]);
   const [chainOk, setChainOk] = useState<boolean | null>(null);
@@ -726,10 +450,15 @@ export function Shell({ webDemo }: ShellProps) {
       // storage unavailable: chat lasts for the session
     }
   }, [chat]);
-  const [rightTab, setRightTab] = useState<'ai' | 'notes' | 'disclosure' | null>(null);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [quote, setQuote] = useState<{ text: string; sourceTitle?: string } | null>(null);
+  const [fileMenu, setFileMenu] = useState<{ x: number; y: number; page: PageMeta; folder: boolean } | null>(null);
+  const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
+  const [focus, setFocus] = useFocusMode();
+  const restoredRef = { current: false };
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState<{ screen: Screen; openId: string | null }[]>([
-    { screen: 'insight', openId: null },
+    { screen: 'chronology', openId: null },
   ]);
   const [historyAt, setHistoryAt] = useState(0);
   const [asking, setAsking] = useState(false);
@@ -904,7 +633,21 @@ export function Shell({ webDemo }: ShellProps) {
       window.removeEventListener('beforeunload', flush);
     };
   }, []);
+  // M1 first screen: reopen where the arbitrator left off (session.ts);
+  // AI lives in the right rail, there is no Insight landing screen.
+  useEffect(() => {
+    if (restoredRef.current || pages.length === 0) return;
+    restoredRef.current = true;
+    const d = decideRestore(readSession(), pages);
+    setScreen(d.screen as Screen);
+    setOpenId(d.openId);
+    setHistory([{ screen: d.screen as Screen, openId: d.openId }]);
+    setHistoryAt(0);
+    if (d.scrollTop > 0) requestAnimationFrame(() => document.querySelector('.whoop-main')?.scrollTo(0, d.scrollTop));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pages.length]);
   const navigate = (next: Screen, docId: string | null) => {
+    writeSession({ screen: next === 'insight' ? 'chronology' : next, lastDocId: docId ?? openId, scrollTop: document.querySelector('.whoop-main')?.scrollTop ?? 0 });
     void getSession().flush();
     setScreen(next);
     setOpenId(docId);
@@ -942,7 +685,7 @@ export function Shell({ webDemo }: ShellProps) {
 
   // one question = two disclosure lines (intent + result), written by askAi
   const ask = (question: string, jumpToInsight = false) => {
-    if (jumpToInsight) navigate('insight', openId);
+    if (jumpToInsight) setRightOpen(true);
     setChat((prev) => [...prev, { role: 'user', text: question }]);
     setAsking(true);
     void askAi({ state, question, mode: aiMode, log })
@@ -1024,6 +767,19 @@ export function Shell({ webDemo }: ShellProps) {
         <div
           className={`whoop-tree-row${openId === page.id ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
           style={{ paddingLeft: 6 + depth * 14 }}
+          draggable
+          onDragStart={(e) => e.dataTransfer.setData('text/plain', page.id)}
+          onDragOver={(e) => { if (node.folder) e.preventDefault(); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const dragId = e.dataTransfer.getData('text/plain');
+            if (!dragId || !node.folder) return;
+            const check = canDrop(pages, dragId, page.id);
+            if (!check.ok) { setCreateError(check.reason); return; }
+            const r = run({ type: 'page.move', id: dragId, parentId: page.id });
+            if (r.ok) record('edit', `File moved into "${title}"`);
+          }}
+          onContextMenu={(e) => { e.preventDefault(); setFileMenu({ x: e.clientX, y: e.clientY, page, folder: node.folder }); }}
         >
           {node.folder ? (
             <button className="whoop-tree-chevron" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`} onClick={() => toggleFolder(page.id)}>
@@ -1047,6 +803,7 @@ export function Shell({ webDemo }: ShellProps) {
             onDoubleClick={() => { if (node.folder) openDoc(page); }}
           >
             {node.folder && <Folder size={14} aria-hidden />}
+            <EvidenceBadge title={title} />
             <span>{title}</span>
           </button>
           {node.folder && (
@@ -1088,7 +845,8 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   return (
-    <div className="whoop" style={{ gridTemplateColumns: `${railCollapsed ? 56 : railWidth}px 1fr${rightTab ? ' 320px' : ''}` }}>
+    <div ref={rootRef} className={`whoop ${rootClass(focus)}`} style={{ gridTemplateColumns: focus ? '1fr' : `${railCollapsed ? 56 : railWidth}px 1fr${rightOpen ? ' 340px' : ''}` }}>
+      {focus && <FocusHint onExit={() => setFocus(false)} />}
       <aside className={`whoop-rail${railCollapsed ? ' collapsed' : ''}`}>
         <div className="whoop-rail-top">
           {!railCollapsed && (
@@ -1201,6 +959,8 @@ export function Shell({ webDemo }: ShellProps) {
                 ? 'Save failed — retrying'
                 : 'Saving…'}
           </span>
+          <AaPopover typography={appearance.typography} onChange={updateTypography} />
+          <FocusToggle focus={focus} onChange={setFocus} />
           <button
             className="whoop-capsule whoop-ai-toggle"
             aria-label={`AI mode ${aiMode === 'demo' ? 'Demo' : 'Local'}, switch to ${aiMode === 'demo' ? 'Local' : 'Demo'}`}
@@ -1219,7 +979,7 @@ export function Shell({ webDemo }: ShellProps) {
             className="whoop-icon-btn"
             aria-label="Toggle side panel"
             title="Side panel: AI · Notes · Disclosure"
-            onClick={() => setRightTab((t) => (t ? null : 'ai'))}
+            onClick={() => setRightOpen((o) => !o)}
           >
             <PanelRight size={16} aria-hidden />
           </button>
@@ -1240,7 +1000,7 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           )}
         </header>
-        {screen !== 'insight' && screen !== 'doc' && screen !== 'settings' && !dismissedTips.has(screen) && (
+        {screen !== 'doc' && screen !== 'settings' && !dismissedTips.has(screen) && (
           <SuggestionBar
             screen={screen}
             state={state}
@@ -1251,24 +1011,17 @@ export function Shell({ webDemo }: ShellProps) {
             onDismiss={() => setDismissedTips((d) => new Set(d).add(screen))}
           />
         )}
-        {screen === 'insight' && (
-          <InsightScreen
-            reminders={deriveReminders(state, today)}
-            messages={chat}
-            busy={asking}
-            mode={aiMode}
-            onAsk={ask}
-            onOpenSource={(id) => {
-              const target = state.pages[id];
-              if (target) openDoc(target);
-            }}
-            onReminder={(s) => goScreen(s)}
-          />
-        )}
         {screen === 'chronology' && <Chronology />}
         {screen === 'canvas' && (
           <CanvasScreen
             state={state}
+            onCreate={(title) => {
+              const id = newId();
+              const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title, kind: 'canvas', doc: emptyCanvasDoc() } as never);
+              if (r.ok) record('create', `Canvas: "${title}" created`);
+              return r.ok ? id : null;
+            }}
+            onRename={(id, title) => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); }}
             onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
             onOpenPage={(id) => {
               const target = state.pages[id];
@@ -1279,14 +1032,17 @@ export function Shell({ webDemo }: ShellProps) {
         {screen === 'timetable' && <Timetable />}
         {screen === 'disclosure' && <Disclosure />}
         {screen === 'settings' && (
-          <SettingsScreen
-            mode={aiMode}
-            onToggleMode={toggleAiMode}
-            demoClock={demoClock}
-            onClock={setClock}
-          />
+          <SettingsPanel appearance={appearance} onAppearanceChange={setAppearance}
+            aiMode={aiMode} onAiModeChange={(m) => { if (m !== aiMode) toggleAiMode(); }}
+            demoClock={demoClock} onDemoClockChange={setClock}
+            focus={focus} onFocusChange={setFocus}
+            railCollapsed={railCollapsed} onRailCollapsedChange={(c) => { if (c !== railCollapsed) toggleRail(); }}
+            rightPanelOpen={rightOpen} onRightPanelOpenChange={setRightOpen}
+            disclosure={{ entries: entries.length, chainOk, onOpen: () => goScreen('disclosure') }}
+            vaultLabel="Aldermere v. Vostrel" synthetic />
         )}
         {screen === 'doc' && open && (
+          <>
           <DocScreen
             key={open.id}
             page={open}
@@ -1302,41 +1058,68 @@ export function Shell({ webDemo }: ShellProps) {
             }}
             onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
           />
+          <DocRevisions page={open} text={docText(state.docs[open.id])}
+            onEvent={(summary) => record('edit', summary)}
+            onAcceptText={(plain) => {
+              const doc = { type: 'doc', content: plain.split(/\n\n+/).filter(Boolean).map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })) };
+              const r = run({ type: 'page.setDoc', id: open.id, doc: doc as never, now: Date.now() });
+              if (r.ok) record('edit', `Document: "${displayTitle(open)}" revision accepted into text`);
+            }} />
+          </>
         )}
       </main>
-      {rightTab && (
-        <RightPanel
-          tab={rightTab}
-          onTab={setRightTab}
-          onClose={() => setRightTab(null)}
-          chat={chat}
-          busy={asking}
-          mode={aiMode}
-          onAsk={(q) => ask(q)}
-          onOpenSource={(id) => {
-            const target = state.pages[id];
-            if (target) openDoc(target);
-          }}
-          notesPage={pageByTitle(state, 'Tribunal Notes')}
+      {rightOpen && !focus && (
+        <RightPanelTabs
+          chat={chat} busy={asking} aiMode={aiMode} onToggleAiMode={toggleAiMode}
+          reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
+          remindersSource="rules"
+          onReminder={(scr) => goScreen(scr)}
+          disclosureEntries={entries} chainOk={chainOk}
+          onOpenDisclosure={() => goScreen('disclosure')}
           notesText={docText(state.docs[pageByTitle(state, 'Tribunal Notes')?.id ?? ''])}
-          onSaveNotes={(text) => {
+          onSaveNote={(text) => {
             const existing = pageByTitle(state, 'Tribunal Notes');
             const id = existing?.id ?? newId();
             if (!existing) run({ type: 'page.create', id, parentId: null, now: Date.now(), title: 'Tribunal Notes' });
-            const doc = {
-              type: 'doc',
-              content: text
-                .split(/\n{2,}/)
-                .filter(Boolean)
-                .map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })),
-            };
+            const doc = { type: 'doc', content: text.split(/\n\n+/).filter(Boolean).map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })) };
             const result = run({ type: 'page.setDoc', id, doc: doc as never, now: Date.now() });
             if (result.ok) record('edit', 'Tribunal Notes updated from side panel');
           }}
-          entries={entries}
-          chainOk={chainOk}
-          onOpenDisclosure={() => goScreen('disclosure')}
+          compareDocs={evidence.map((pg) => ({ id: pg.id, title: displayTitle(pg), text: docText(state.docs[pg.id]) }))}
+          onOpenDoc={(id) => { const t = state.pages[id]; if (t) openDoc(t); }}
+          pendingQuote={quote} onQuoteConsumed={() => setQuote(null)}
+          onClose={() => setRightOpen(false)}
+          onAsk={async (question, ctx) => {
+            const q = composeAskQuestion(question, ctx.quote);
+            if (ctx.isMainThread) { ask(q); return; }
+            const result = await askAi({ state, question: q, mode: aiMode, log });
+            void refreshLog();
+            return { role: 'ai' as const, text: result.answer, result };
+          }}
         />
+      )}
+      {fileMenu && (
+        <FileContextMenu x={fileMenu.x} y={fileMenu.y} title={displayTitle(fileMenu.page)}
+          items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder })}
+          onClose={() => setFileMenu(null)}
+          onAction={(action) => {
+            const page = fileMenu.page;
+            if (action === 'open') openDoc(page);
+            else if (action === 'new-file') startCreate(page.id, false);
+            else if (action === 'new-folder') startCreate(page.id, true);
+            else if (action === 'rename') {
+              const next = window.prompt('Rename', displayTitle(page));
+              if (next && next.trim()) {
+                const err = checkRename(pages, page.id, next.trim());
+                if (err) setCreateError(err);
+                else { const r = run({ type: 'page.rename', id: page.id, title: next.trim(), now: Date.now() }); if (r.ok) record('edit', `Renamed to "${next.trim()}"`); }
+              }
+            } else if (action === 'duplicate') { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', `Duplicated "${displayTitle(page)}"`); }
+            else if (action === 'toggle-favorite') run({ type: 'page.setFavorite', id: page.id, favorite: !page.favorite });
+            else if (action === 'move-to-root') { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', `Moved "${displayTitle(page)}" to vault root`); }
+            else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', `Trashed "${displayTitle(page)}"`); } }
+            else if (action === 'copy-citation') void navigator.clipboard?.writeText(displayTitle(page));
+          }} />
       )}
     </div>
   );

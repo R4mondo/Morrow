@@ -58,17 +58,17 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     };
 
     // AI Insight first, derived from the vault
-    expect(text()).toContain('AI Insight');
-    expect(text()).toContain('disputed chronology events');
+    expect(text()).toContain('Today · 3 to review');
+    expect(text()).toContain('marked disputed');
     expect(text()).toContain('AI · Demo');
     expect(text()).toContain('Synthetic data only');
 
     // ask the vault: sourced answer, honestly labelled retrieval fallback
     // (no cloud endpoint is configured in this environment)
-    const askInput = host.querySelector<HTMLInputElement>('input[aria-label="Ask the vault"]')!;
-    const type = async (el: HTMLInputElement, value: string) => {
+    const askInput = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the vault"]')!;
+    const type = async (el: HTMLTextAreaElement, value: string) => {
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!;
         setter.call(el, value);
         el.dispatchEvent(new window.Event('input', { bubbles: true }));
         await sleep(10);
@@ -80,7 +80,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       await act(async () => sleep(20));
     }
     expect(text()).toContain('not a model answer');
-    const chip = [...host.querySelectorAll<HTMLButtonElement>('.whoop-msg-ai .whoop-source')].find((b) =>
+    const chip = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('R-2'),
     )!;
     expect(chip).toBeTruthy();
@@ -88,13 +88,13 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     // source chip opens the document inside the shell; chat survives the trip
     await click(chip);
     expect(text()).toContain('R-2 Email Directing Change of Bank Account');
-    await click(button('AI Insight'));
+    await click(button('Chronology'));
     expect(text()).toContain('not a model answer');
 
     // capsule switches to Local; with no Ollama running the failure is honest
     await click(button('AI · Demo'));
     expect(text()).toContain('AI · Local');
-    const askInput2 = host.querySelector<HTMLInputElement>('input[aria-label="Ask the vault"]')!;
+    const askInput2 = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the vault"]')!;
     await type(askInput2, 'Which email directed payment of INV-1041 to a new bank account?');
     await click(host.querySelector('button[aria-label="Ask"]')!);
     for (let i = 0; i < 100 && !text().includes('Ollama unreachable'); i++) {
