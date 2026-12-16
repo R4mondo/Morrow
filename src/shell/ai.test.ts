@@ -352,11 +352,11 @@ describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 4 ask round-trip', () 
     if (!opened.ok) throw new Error(opened.error);
     const session = opened.value;
     const state = session.getState();
-    // the on-disk demo vault carries no per-page synthetic flags (the
-    // bundled web seed adds them), so it is not synthetic as a whole and
-    // its unmarked pages are L3 — the no-endpoint fallback below is a
-    // local extract, so nothing leaves the machine either way
-    expect(vaultIsSynthetic(state)).toBe(false);
+    // the on-disk demo vault now carries per-page synthetic + L2 flags
+    // (synced 2026-12-17, same marking the web seed injects), so the
+    // desktop demo can use the cloud path page by page; the no-endpoint
+    // fallback below is still a local extract
+    expect(vaultIsSynthetic(state)).toBe(true);
 
     const log = new DisclosureLog({
       read: () => session.readMeta(DISCLOSURE_FILE),

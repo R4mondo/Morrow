@@ -259,7 +259,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
       downloads.push(this.download);
     };
-    await click(button('Export')); // B: short label, full name in title
+    await click(host.querySelector('button[title="Export Disclosure Log.md"]')!); // B: short label, full name in title
     await act(async () => sleep(50));
     window.HTMLAnchorElement.prototype.click = anchorClick;
     urlApi.createObjectURL = originalCreate;
@@ -355,6 +355,9 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const fileInput = host.querySelector<HTMLInputElement>('input[aria-label="New file name"]')!;
     await type(fileInput, 'Skeleton Argument');
     await enter(fileInput);
+    for (let i = 0; i < 50 && !text().includes('Skeleton Argument'); i++) {
+      await act(async () => sleep(20)); // disclosure-guarded create (Lane A)
+    }
     expect(text()).toContain('Skeleton Argument');
 
     // both land in the vault at the nested paths, folder mark in frontmatter
