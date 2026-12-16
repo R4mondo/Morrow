@@ -245,6 +245,8 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     expect(effectiveLevel(page('b', 'B', { synthetic: true }))).toBe('L2');
     expect(effectiveLevel(page('c', 'C', { synthetic: true, classification: 'L1' }))).toBe('L1');
     expect(effectiveLevel(page('d', 'D'))).toBe('L3');
+    // unparseable explicit classification fails closed, synthetic or not
+    expect(effectiveLevel(page('e', 'E', { synthetic: true, classification: 'L4' }))).toBe('L3');
   });
 
   it('a quote from an L3 page blocks demo even when retrieval misses that page', async () => {
@@ -284,6 +286,14 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     const state = realState();
     expect(questionLevel(state, 'Is it true that the settlement reserve figure is GBP 410,000 and must not leave chambers?')).toBe('L3');
     expect(questionLevel(state, 'When is the hearing?')).toBe('L1');
+    // short verbatim run and CJK verbatim both classify L3 (GLM residual)
+    expect(questionLevel(state, 'settlement reserve figure is GBP')).toBe('L3');
+    const zh: WorkspaceState = {
+      pages: { secret: page('secret', 'Settlement Note') },
+      docs: { secret: doc('和解储备金数额为四十一万英镑不得外传') },
+    };
+    expect(questionLevel(zh, '请解释和解储备金数额为四十一万英镑这句话')).toBe('L3');
+    expect(questionLevel(zh, '听证会什么时候开')).toBe('L1');
     const log = memoryLog();
     const result = await askAi({
       state,

@@ -523,6 +523,10 @@ export interface ShellProps {
 // they land in the vault files; every edit also appends a disclosure line.
 export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
+  // latest state for async callbacks (revision write-back re-reads the
+  // document after the disclosure gate, never a pre-await snapshot)
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const workTime = useCaseWorkTime();
   const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('chronology');
@@ -1489,7 +1493,8 @@ export function Shell({ webDemo }: ShellProps) {
               // A gate first: a broken disclosure log blocks the write-back
               if (!(await logWritable()))
                 return { status: 'rejected', reason: 'Disclosure log does not verify; revision was not written. Nothing was overwritten.' };
-              const result = applyRevision(state.docs[open.id], open.updatedAt, request, open.id);
+              const latest = stateRef.current;
+              const result = applyRevision(latest.docs[open.id], latest.pages[open.id]?.updatedAt ?? open.updatedAt, request, open.id);
               if (result.status !== 'applied') {
                 recordAs('system', 'edit', `Revision blocked in "${displayTitle(open)}": ${result.reason}`);
                 return result;

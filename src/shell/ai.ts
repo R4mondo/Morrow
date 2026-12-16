@@ -82,6 +82,9 @@ export function explicitLevel(page: PageMeta): DataLevel | null {
     .trim()
     .toUpperCase();
   if (raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3') return raw;
+  // an explicit classification we cannot parse fails closed, even on a
+  // synthetic page (GLM re-review residual): never downgrade to L2
+  if (raw) return 'L3';
   const tag = page.tags.map((t) => t.trim().toLowerCase()).find((t) => /^l[0-3]$/.test(t));
   if (tag) return tag.toUpperCase() as DataLevel;
   return null;
@@ -265,7 +268,8 @@ const normaliseWords = (text: string): string[] =>
 
 /**
  * Classification of the user's own question text. A question that
- * verbatim-quotes a run of eight or more words from an L3 page is L3
+ * verbatim-quotes five or more consecutive words (or eight CJK
+ * characters) from an L3 page is L3
  * material however it was typed; anything else is L1 (the retrieved
  * passages and any quote carry their own, usually higher, levels).
  * This catches pasted case text, not paraphrase — the disclosure line
@@ -273,14 +277,25 @@ const normaliseWords = (text: string): string[] =>
  */
 export function questionLevel(state: WorkspaceState, question: string): DataLevel {
   const words = normaliseWords(question);
-  const SHINGLE = 8;
-  if (words.length < SHINGLE) return 'L1';
+  const SHINGLE = 5;
   const shingles = new Set<string>();
   for (let i = 0; i + SHINGLE <= words.length; i++) shingles.add(words.slice(i, i + SHINGLE).join(' '));
+  // CJK text has no word boundaries: match verbatim 8-character windows
+  const cjk = (text: string) => (text.match(/[\u3400-\u9fff]/g) ?? []).join('');
+  const qCjk = cjk(question);
+  const cjkWindows = new Set<string>();
+  for (let i = 0; i + 8 <= qCjk.length; i++) cjkWindows.add(qCjk.slice(i, i + 8));
+  if (shingles.size === 0 && cjkWindows.size === 0) return 'L1';
   for (const page of livePages(state)) {
     if (effectiveLevel(page) !== 'L3') continue;
-    const hay = normaliseWords(docText(state.docs[page.id])).join(' ');
+    const body = docText(state.docs[page.id]);
+    const props = Object.values(page.properties).filter((v) => typeof v === 'string').join(' ');
+    const hay = normaliseWords(`${body} ${props}`).join(' ');
     for (const shingle of shingles) if (hay.includes(shingle)) return 'L3';
+    if (cjkWindows.size) {
+      const hayCjk = cjk(`${body} ${props}`);
+      for (const w of cjkWindows) if (hayCjk.includes(w)) return 'L3';
+    }
   }
   return 'L1';
 }
