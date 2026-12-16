@@ -16,6 +16,8 @@ import {
   FolderPlus,
   LayoutDashboard,
   Plus,
+  FolderTree,
+  SaveAll,
   Lightbulb,
   PanelRight,
   ScrollText,
@@ -75,11 +77,13 @@ import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
 import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
-import { fileMenuItems, canDrop, checkRename } from './fileops';
+import { fileMenuItems, canDrop, checkRename, stripEvidenceRef } from './fileops';
+import { AiModeSwitch, SaveStatusIcon } from './controls';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
 import { ChronologyView, TimetableView, useCaseWorkTime } from './ChronoTimetable';
 import './shell.css';
+import './polish-tokens.css';
 import './polish-layout.css';
 import './polish-nav.css';
 import {
@@ -100,7 +104,8 @@ const CanvasView = lazy(() =>
 const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
 
 const DEMO_CLOCK_KEY = 'whoop-demo-today';
-const RAIL_WIDTH_KEY = 'whoop-rail-width';
+const RAIL_WIDTH_KEY = 'whoop-rail-width-v2';
+const RIGHT_WIDTH_KEY = 'whoop-right-width';
 const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
 const CHAT_KEY = 'whoop-chat';
 const EXPANDED_KEY = 'whoop-files-expanded';
@@ -114,14 +119,26 @@ const NAV_ICONS: Record<string, typeof Sparkles> = {
   disclosure: ScrollText,
 };
 
+// default 376: the longest evidence name fits whole at 12.5px with its
+// badge; narrower drags ellipsize with a tooltip instead of clipping
 function readRailWidth(): number {
   try {
     const v = Number(localStorage.getItem(RAIL_WIDTH_KEY));
-    return v >= 200 && v <= 420 ? v : 280;
+    return v >= 240 && v <= 440 ? v : 376;
   } catch {
-    return 280;
+    return 376;
   }
 }
+function readRightWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(RIGHT_WIDTH_KEY));
+    return v >= 280 && v <= 480 ? v : 340;
+  } catch {
+    return 340;
+  }
+}
+// breakpoints live in shellLayout.ts (Lane E frame); B visual classes
+// is-narrow/is-compact derive from that mode, not a second source
 const AI_MODE_KEY = 'whoop-ai-mode';
 
 function readAiMode(): AiMode {
@@ -465,7 +482,7 @@ function SuggestionBar({
       : 'No upcoming milestone';
     question = 'What must the tribunal prepare before the next timetable milestone?';
   } else if (screen === 'canvas') {
-    text = 'Issue–evidence links are drawn from the vault; double-click a card to open it';
+    text = 'Links from the vault · double-click a card to open';
     question = 'Which issues on the canvas have the weakest evidence links?';
   } else if (screen === 'disclosure') {
     text = 'What left this machine, and when — ask for a summary';
@@ -475,7 +492,7 @@ function SuggestionBar({
   return (
     <div className="whoop-tip" role="note">
       <Lightbulb size={15} aria-hidden />
-      <span>
+      <span className="whoop-tip-text" title={text}>
         <strong>AI suggestion</strong> · {text}
       </span>
       <button className="whoop-link whoop-tip-ask" onClick={() => onAsk(question)}>
@@ -583,6 +600,8 @@ export function Shell({ webDemo }: ShellProps) {
       setOverlayOpen((o) => ({ ...o, right: true }));
     }
   };
+  const [rightWidth, setRightWidth] = useState(readRightWidth);
+  const [dragging, setDragging] = useState(false);
   // files tree: expanded folders persist; null selection = vault root
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try {
@@ -642,6 +661,7 @@ export function Shell({ webDemo }: ShellProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   const toggleRail = () => {
+    // preference only; narrow overlay behaviour is toggleRailFrame (E)
     setRailCollapsed((c) => {
       try {
         localStorage.setItem(RAIL_COLLAPSED_KEY, c ? '0' : '1');
@@ -651,20 +671,26 @@ export function Shell({ webDemo }: ShellProps) {
       return !c;
     });
   };
-  const dragRail = (e: React.PointerEvent) => {
+  const dragEdge = (
+    e: React.PointerEvent,
+    startW: number,
+    sign: 1 | -1,
+    min: number,
+    max: number,
+    apply: (w: number) => void,
+    key: string,
+  ) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = railWidth;
-    const move = (ev: PointerEvent) => {
-      const w = Math.min(420, Math.max(200, startW + ev.clientX - startX));
-      setRailWidth(w);
-    };
+    const widthAt = (x: number) => Math.min(max, Math.max(min, startW + sign * (x - startX)));
+    setDragging(true);
+    const move = (ev: PointerEvent) => apply(widthAt(ev.clientX));
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      const w = Math.min(420, Math.max(200, startW + ev.clientX - startX));
+      setDragging(false);
       try {
-        localStorage.setItem(RAIL_WIDTH_KEY, String(w));
+        localStorage.setItem(key, String(widthAt(ev.clientX)));
       } catch {
         // session-only
       }
@@ -672,6 +698,10 @@ export function Shell({ webDemo }: ShellProps) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+  const dragRail = (e: React.PointerEvent) =>
+    dragEdge(e, railWidth, 1, 240, 440, setRailWidth, RAIL_WIDTH_KEY);
+  const dragRight = (e: React.PointerEvent) =>
+    dragEdge(e, rightWidth, -1, 280, 480, setRightWidth, RIGHT_WIDTH_KEY);
   const today = useMemo(() => demoToday(demoClock), [demoClock]);
   const setClock = (value: string) => {
     setDemoClock(value);
@@ -856,7 +886,10 @@ export function Shell({ webDemo }: ShellProps) {
 
   // one question = two disclosure lines (intent + result), written by askAi
   const ask = (question: string, jumpToInsight = false, quote?: RpQuote) => {
-    if (jumpToInsight) setRightOpen(true);
+    if (jumpToInsight) {
+      setRightOpen(true);
+      if (mode !== 'wide') setOverlayOpen((o) => ({ ...o, right: true }));
+    }
     setChat((prev) => [...prev, { role: 'user', text: question || (quote ? `“${quote.text.trim()}”` : '') }]);
     setAsking(true);
     void askAi({ state, question, mode: aiMode, log, quote })
@@ -940,7 +973,7 @@ export function Shell({ webDemo }: ShellProps) {
       <div key={page.id} className="whoop-tree-node">
         <div
           className={`whoop-tree-row${openId === page.id ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
-          style={{ paddingLeft: depth === 0 ? 6 : 8 }}
+          style={{ paddingLeft: 4 + depth * 12 }}
           draggable
           onDragStart={(e) => e.dataTransfer.setData('text/plain', page.id)}
           onDragOver={(e) => { if (node.folder) e.preventDefault(); }}
@@ -981,7 +1014,7 @@ export function Shell({ webDemo }: ShellProps) {
             {node.folder &&
               (isOpen ? <FolderOpen size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
             <EvidenceBadge title={title} />
-            <span>{title}</span>
+            <span>{stripEvidenceRef(title)}</span>
             {node.folder && node.children.length > 0 && (
               <span className="whoop-tree-count">{node.children.length}</span>
             )}
@@ -1160,11 +1193,11 @@ export function Shell({ webDemo }: ShellProps) {
     ) : null;
 
   return (
-    <div ref={rootRef} className={`whoop ${rootClass(focus)}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen }) }}>
+    <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen, rightWidth }) }}>
       {focus && <FocusHint onExit={() => setFocus(false)} />}
       {!focus && (
       <aside className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
-        <div className="whoop-rail-top">
+        <div className="whoop-rail-top" data-tauri-drag-region>
           {!effCollapsed && (
             <div className="whoop-vault-wrap">
               <button
@@ -1234,7 +1267,7 @@ export function Shell({ webDemo }: ShellProps) {
           <>
             <button className="whoop-icon-btn" aria-label="Files" title="Files"
               onClick={() => { toggleRailFrame(); if (!sections.files) toggleSection('files'); }}>
-              <Folder size={16} aria-hidden />
+              <FolderTree size={16} aria-hidden />
             </button>
             <button className={`whoop-icon-btn${screen === 'canvas' ? ' on' : ''}`} aria-label="Canvases" title="Canvases"
               onClick={() => goScreen('canvas')}>
@@ -1316,7 +1349,7 @@ export function Shell({ webDemo }: ShellProps) {
           <Settings size={16} aria-hidden />
           {!effCollapsed && <span>Settings</span>}
         </button>
-        {!effCollapsed && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
+        {!effCollapsed && !railOverlay && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
       )}
       {!focus && (railOverlay || rightOverlay) && (
@@ -1339,7 +1372,7 @@ export function Shell({ webDemo }: ShellProps) {
         />
       )}
       <main className="whoop-main">
-        <header className="whoop-top">
+        <header className="whoop-top" data-tauri-drag-region>
           <span className="whoop-history">
             <button className="whoop-icon-btn" aria-label="Back" title="Back" disabled={historyAt === 0} onClick={() => stepHistory(-1)}>
               <ArrowLeft size={16} aria-hidden />
@@ -1355,29 +1388,23 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           </span>
           <span className="whoop-top-spacer" />
-          {demoClock && (
-            <span className="whoop-capsule whoop-clock-badge" title="Board maths use this pinned date; seed dates are unchanged">
-              Demo date {fmtDate(demoClock)}
-            </span>
-          )}
-          <span className="whoop-save" role="status" aria-label={`Save status ${saveStatus.state}`}>
-            {saveStatus.state === 'saved'
-              ? 'Saved'
-              : saveStatus.state === 'error'
-                ? 'Save failed — retrying'
-                : 'Saving…'}
-          </span>
+          <SaveStatusIcon state={saveStatus.state} />
+          <button
+            className="whoop-icon-btn"
+            aria-label="Save as"
+            title={open ? `Save “${displayTitle(open)}” as Markdown` : 'Save as — open a document first'}
+            disabled={!open}
+            onClick={() => {
+              if (!open) return;
+              saveFile(`${displayTitle(open)}.md`, docText(state.docs[open.id]), 'text/markdown');
+              record('export', `Saved as “${displayTitle(open)}.md”`);
+            }}
+          >
+            <SaveAll size={16} aria-hidden />
+          </button>
           <AaPopover typography={appearance.typography} onChange={updateTypography} />
           <FocusToggle focus={focus} onChange={setFocus} />
-          <button
-            className="whoop-capsule whoop-ai-toggle"
-            aria-label={`AI mode ${aiMode === 'demo' ? 'Demo' : 'Local'}, switch to ${aiMode === 'demo' ? 'Local' : 'Demo'}`}
-            title={aiMode === 'demo' ? 'Cloud demo, synthetic data only. Click for Local (Ollama).' : 'Local Ollama, nothing leaves this machine. Click for Demo.'}
-            onClick={toggleAiMode}
-          >
-            AI · {aiMode === 'demo' ? 'Demo' : 'Local'}
-          </button>
-          <span className="whoop-synthetic">Synthetic data only</span>
+          <AiModeSwitch mode={aiMode} onToggle={toggleAiMode} />
           {webDemo && !webDemo.persistent && (
             <span className="whoop-capsule whoop-clock-badge" role="status">
               Browser storage unavailable — edits last until this tab closes
@@ -1476,7 +1503,11 @@ export function Shell({ webDemo }: ShellProps) {
         )}
       </main>
       {rightOpen && !focus && (mode === 'wide' || overlayOpen.right) && (
-        <RightPanelTabs className="whoop-right"
+        <div className="whoop-right-wrap whoop-right">
+          {mode === 'wide' && (
+            <div className="whoop-right-drag" role="separator" aria-label="Resize side panel" onPointerDown={dragRight} />
+          )}
+          <RightPanelTabs
           chat={chat} busy={asking} aiMode={aiMode} onToggleAiMode={toggleAiMode}
           reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
           remindersSource="rules"
@@ -1495,14 +1526,18 @@ export function Shell({ webDemo }: ShellProps) {
           compareDocs={evidence.map((pg) => ({ id: pg.id, title: displayTitle(pg), text: docText(state.docs[pg.id]) }))}
           onOpenDoc={(id) => { const t = state.pages[id]; if (t) openDoc(t); }}
           pendingQuote={quote} onQuoteConsumed={() => setQuote(null)}
-          onClose={() => setRightOpen(false)}
+          onClose={() => {
+            if (mode === 'wide') setRightOpen(false);
+            else setOverlayOpen((o) => ({ ...o, right: false }));
+          }}
           onAsk={async (question, ctx) => {
             if (ctx.isMainThread) { ask(question, false, ctx.quote); return; }
             const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote });
             void refreshLog();
             return { role: 'ai' as const, text: result.answer, result };
           }}
-        />
+          />
+        </div>
       )}
       {fileMenu && (
         <FileContextMenu x={fileMenu.x} y={fileMenu.y} title={displayTitle(fileMenu.page)}
@@ -1649,14 +1684,15 @@ export function Shell({ webDemo }: ShellProps) {
           <p className="whoop-muted">
             Append-only · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}
             {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'} · times are the real clock{' '}
-            <button className="whoop-export-btn" onClick={() => void exportLog()}>
-              <Download size={14} aria-hidden /> Export Disclosure Log.md
+            <button className="whoop-export-btn" onClick={() => void exportLog()} title="Export Disclosure Log.md">
+              <Download size={14} aria-hidden /> Export
             </button>
           </p>
           {logError && <p className="whoop-error">{logError}</p>}
           {entries.length === 0 ? (
-            <p className="whoop-muted">No entries yet. Edits and AI actions will appear here and cannot be edited or deleted.</p>
+            <p className="whoop-muted">No entries yet.</p>
           ) : (
+            <div className="whoop-table-wrap">
             <table className="whoop-table whoop-disclosure-table">
               <thead>
                 <tr>
@@ -1683,6 +1719,7 @@ export function Shell({ webDemo }: ShellProps) {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       </section>

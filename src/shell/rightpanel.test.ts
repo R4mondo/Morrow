@@ -327,7 +327,8 @@ describe('rendered panel', () => {
     expect(host.textContent).toContain('Today · 2 to review');
     expect(host.textContent).toContain('Rules · vault data');
     expect(host.textContent).toContain('Main thread answer.');
-    expect(host.textContent).toContain('Demo · synthetic');
+    expect(host.textContent).toContain('Synthetic · logged');
+    expect(host.querySelector('button[role="switch"][aria-label^="AI mode Demo"]')).toBeTruthy();
     const card = [...host.querySelectorAll('.rp-card-label')].find((b) => b.textContent?.includes('Hearing'))!;
     await click(card);
     expect(onReminder).toHaveBeenCalledWith('timetable');
@@ -421,7 +422,7 @@ describe('rendered panel', () => {
       ),
     );
     expect(host.textContent).toContain('pay to the updated account');
-    expect(host.textContent).toContain('Local · Ollama');
+    expect(host.textContent).toContain('On this machine · logged');
     await type(byLabel('Ask the vault') as unknown as HTMLTextAreaElement, 'who sent this?');
     await click(byLabel('Ask'));
     expect(onAsk).toHaveBeenCalledWith('who sent this?', {

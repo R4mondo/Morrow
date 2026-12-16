@@ -90,12 +90,13 @@ import type {
   TypographySettings,
 } from './appearance';
 import { readAiConfig } from './ai';
+import { AiModeSwitch } from './controls';
 import type { AiConfig, AiMode, DataLevel } from './ai';
 
 // --- scoped styles (ap- prefix, injected once) ------------------------------
 
 const AP_CSS = `
-.ap-root{--ap-bg:#f7f7f5;--ap-surface:#fff;--ap-ink:#1c1c1e;--ap-muted:#777;--ap-line:#e2e2de;--ap-hover:#eceae4;--ap-accent:#25466a;--ap-accent-soft:#eaf0f6}
+.ap-root{--ap-bg:#f5f5f3;--ap-surface:#fff;--ap-ink:#202124;--ap-muted:#65686d;--ap-line:#e5e5e2;--ap-hover:#eceae4;--ap-accent:#25466a;--ap-accent-soft:#eaf0f6}
 .ap-root.ap-theme-dark{--ap-bg:#17181a;--ap-surface:#202124;--ap-ink:#eceae4;--ap-muted:#9a9a94;--ap-line:#33353a;--ap-hover:#2b2d31;--ap-accent:#9dbfdd;--ap-accent-soft:#26364a}
 @media (prefers-color-scheme:dark){.ap-root.ap-theme-system{--ap-bg:#17181a;--ap-surface:#202124;--ap-ink:#eceae4;--ap-muted:#9a9a94;--ap-line:#33353a;--ap-hover:#2b2d31;--ap-accent:#9dbfdd;--ap-accent-soft:#26364a}}
 .whoop.ap-root{background:var(--ap-bg);color:var(--ap-ink);font-size:var(--whoop-ui-font-size,13px)}
@@ -115,10 +116,10 @@ const AP_CSS = `
 .whoop.ap-root.ap-focus .whoop-rail,.whoop.ap-root.ap-focus .whoop-right{display:none}
 .whoop.ap-root.ap-focus .whoop-main{padding:24px clamp(20px,6vw,96px)}
 .ap-aa-wrap{position:relative;display:inline-flex}
-.ap-capsule{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--ap-line,#ccc);border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;background:var(--ap-surface,#fff);color:var(--ap-ink,#1c1c1e);cursor:pointer}
+.ap-capsule{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--ap-line,#e5e5e2);border-radius:999px;padding:5px 13px;font:inherit;font-size:12.5px;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);cursor:pointer;white-space:nowrap}
 .ap-capsule:hover{border-color:var(--ap-muted,#999)}
 .ap-capsule .ap-aa-glyph{font-family:Georgia,'Times New Roman',serif;font-weight:650}
-.ap-pop{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:320px;max-width:92vw;background:var(--ap-surface,#fff);color:var(--ap-ink,#1c1c1e);border:1px solid var(--ap-line,#e2e2de);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.18);padding:14px;display:flex;flex-direction:column;gap:12px}
+.ap-pop{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:330px;max-width:92vw;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;box-shadow:0 12px 36px rgba(32,33,36,.16),0 2px 8px rgba(32,33,36,.08);padding:16px;display:flex;flex-direction:column;gap:13px}
 .ap-pop-head{display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px}
 .ap-pop-head .ap-spacer{flex:1}
 .ap-icon-btn{display:flex;border:0;background:none;padding:5px;border-radius:7px;cursor:pointer;color:var(--ap-muted,#666)}
@@ -134,14 +135,15 @@ const AP_CSS = `
 .ap-seg button.on{background:var(--ap-surface,#fff);color:var(--ap-ink,#111);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .ap-seg button:disabled{opacity:.45;cursor:default}
 .ap-seg .ap-serif-sample{font-family:Georgia,'Times New Roman',serif}
-.ap-slider{display:grid;grid-template-columns:18px 1fr 52px;align-items:center;gap:9px;font-size:12.5px;color:var(--ap-muted,#666)}
+.ap-slider{display:grid;grid-template-columns:16px 106px 1fr 48px;align-items:center;gap:9px;font-size:12.5px;color:var(--ap-muted,#65686d)}
+.ap-slider-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ap-ink,#202124)}
 .ap-slider output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ap-ink,#111);font-size:12.5px}
 .ap-slider input[type=range]{width:100%;accent-color:var(--ap-accent,#25466a);cursor:pointer}
 .ap-preview{border-top:1px solid var(--ap-line,#eee);padding-top:10px;margin:0}
 .ap-muted{color:var(--ap-muted,#777);font-size:12.5px;line-height:1.5}
 .ap-focus-hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:55;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--ap-line,#e2e2de);background:var(--ap-surface,#fff);color:var(--ap-muted,#666);border-radius:999px;padding:6px 8px 6px 14px;font:inherit;font-size:12.5px;box-shadow:0 8px 28px rgba(0,0,0,.14);cursor:pointer}
 .ap-focus-hint kbd,.ap-kbd{font:11px ui-monospace,monospace;border:1px solid var(--ap-line,#ddd);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--ap-ink,#333)}
-.ap-panel{display:grid;grid-template-columns:190px 1fr;gap:0;background:var(--ap-surface,#fff);border:1px solid var(--ap-line,#e2e2de);border-radius:14px;overflow:hidden;max-width:980px}
+.ap-panel{display:grid;grid-template-columns:190px 1fr;gap:0;background:var(--ap-surface,#fff);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;overflow:hidden;max-width:980px;box-shadow:0 1px 2px rgba(32,33,36,.05)}
 @media (max-width:820px){.ap-panel{grid-template-columns:56px 1fr}.ap-nav button span,.ap-search{display:none}}
 .ap-nav{border-right:1px solid var(--ap-line,#eee);padding:12px 8px;display:flex;flex-direction:column;gap:2px;background:var(--ap-bg,#f7f7f5)}
 .ap-nav button{display:flex;align-items:center;gap:9px;text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit;font-size:13.5px;color:var(--ap-ink,#1c1c1e)}
@@ -156,10 +158,10 @@ const AP_CSS = `
 .ap-row-main{flex:1;min-width:0}
 .ap-row-label{font-size:14px;display:flex;align-items:center;gap:7px}
 .ap-row-hint{font-size:12.5px;color:var(--ap-muted,#777);line-height:1.45;margin-top:2px}
-.ap-switch{position:relative;width:42px;height:24px;flex:none;border:0;border-radius:999px;background:#c9c9c4;cursor:pointer;padding:0;transition:background .15s}
-.ap-switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s}
-.ap-switch.on{background:var(--ap-accent,#25466a)}
-.ap-switch.on::after{left:21px}
+.ap-switch{position:relative;width:42px;height:25px;flex:none;border:0;border-radius:999px;background:#d8d8d3;cursor:pointer;padding:0;transition:background .18s}
+.ap-switch::after{content:'';position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.28);transition:left .18s cubic-bezier(.32,.72,.24,1)}
+.ap-switch.on{background:#34c759}
+.ap-switch.on::after{left:19px}
 .ap-switch:disabled{opacity:.45;cursor:default}
 .ap-badge{border-radius:999px;padding:2px 9px;font-size:11.5px;background:var(--ap-hover,#eee);color:var(--ap-muted,#555);white-space:nowrap}
 .ap-badge.ap-l3{background:#fbe3e0;color:#8c1d12}.ap-badge.ap-l2{background:#fdf3d7;color:#7a5b00}
@@ -356,6 +358,7 @@ function SliderRow({
   return (
     <label className="ap-slider" title={label}>
       {icon}
+      <span className="ap-slider-name">{label}</span>
       <input
         type="range"
         aria-label={label}
@@ -395,7 +398,7 @@ function TypographyControls({
             title={`${p.label} — ${p.hint} (${p.settings.fontSize}px / ${p.settings.lineHeight})`}
             onClick={() => onChange(applyPreset(t, p.id))}
           >
-            <span className="ap-preset-a" style={{ fontSize: Math.min(22, p.settings.fontSize) }}>
+            <span className="ap-preset-a" style={{ fontSize: { compact: 12, chambers: 15, 'large-print': 19, hearing: 17 }[p.id] ?? 15 }}>
               A
             </span>
             <span>{p.label}</span>
@@ -546,7 +549,6 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
           >
             18. An email purporting to be from Vostrel requested a change of bank details.
           </p>
-          <p className="ap-muted">Display only — document content and export format are unchanged.</p>
         </div>
       )}
     </span>
@@ -579,7 +581,7 @@ export function FocusHint({ onExit }: { onExit: () => void }) {
   }, []);
   return (
     <button className="ap-focus-hint" onClick={onExit} aria-label="Leave focus workspace">
-      <Focus size={14} aria-hidden /> Focus workspace <kbd>Esc</kbd> to exit
+      <Focus size={14} aria-hidden /> Focus <kbd>Esc</kbd>
     </button>
   );
 }
@@ -710,8 +712,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {active === 'appearance' && (
           <section aria-label="Appearance settings">
             <h2><Palette size={17} aria-hidden /> Appearance</h2>
-            <p className="ap-muted">Applies immediately and is remembered on this machine.</p>
-            <Row label={<><Sun size={15} aria-hidden /> Theme</>} hint="System follows your operating system.">
+            <Row label={<><Sun size={15} aria-hidden /> Theme</>} hint="System = your OS setting">
               <Segmented<ThemeChoice>
                 ariaLabel="Theme"
                 value={a.theme}
@@ -723,7 +724,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 ]}
               />
             </Row>
-            <Row label="Density" hint="Row height in tables and lists.">
+            <Row label="Density">
               <Segmented<DensityChoice>
                 ariaLabel="Density"
                 value={a.density}
@@ -735,7 +736,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 ]}
               />
             </Row>
-            <Row label="Reduce motion" hint="Turns off transitions and animation in the workspace.">
+            <Row label="Reduce motion">
               <Switch ariaLabel="Reduce motion" on={a.reduceMotion} onChange={(reduceMotion) => setA({ reduceMotion })} />
             </Row>
             <h3>Typography</h3>
@@ -760,16 +761,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {active === 'workspace' && (
           <section aria-label="Workspace settings">
             <h2><LayoutPanelLeft size={17} aria-hidden /> Workspace</h2>
-            <p className="ap-muted">Give the case the whole desk, or bring the rails back.</p>
             <Row
               label={<><Focus size={15} aria-hidden /> Focus workspace</>}
-              hint="Hides both rails; document keeps its reading width. ⌘⇧F toggles, Esc exits and restores the rails as they were."
+              hint="⌘⇧F · Esc exits"
             >
               <Switch ariaLabel="Focus workspace" on={props.focus} onChange={props.onFocusChange} />
             </Row>
             <Row
               label={<><PanelLeft size={15} aria-hidden /> Files rail</>}
-              hint={props.onRailCollapsedChange ? 'Case navigation and file tree on the left.' : 'Controlled from the rail itself in this build.'}
+              hint={props.onRailCollapsedChange ? undefined : 'From the rail itself'}
             >
               <Switch
                 ariaLabel="Files rail expanded"
@@ -779,7 +779,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             </Row>
             <Row
               label={<><PanelRight size={15} aria-hidden /> Side panel</>}
-              hint={props.onRightPanelOpenChange ? 'AI Insight, Notes and Disclosure on the right.' : 'Controlled from the top bar in this build.'}
+              hint={props.onRightPanelOpenChange ? 'AI · Notes · Disclosure' : 'From the top bar'}
             >
               <Switch
                 ariaLabel="Side panel open"
@@ -790,7 +790,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <h3>Demo date</h3>
             <Row
               label={<><CalendarClock size={15} aria-hidden /> Today</>}
-              hint="Pins the date used for deadline maths only; case data is unchanged."
+              hint="Deadline maths only"
             >
               <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
                 <input
@@ -827,24 +827,13 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {active === 'ai' && (
           <section aria-label="AI settings">
             <h2><Sparkles size={17} aria-hidden /> AI</h2>
-            <p className="ap-muted">Where answers are produced. Every call is written to the disclosure log.</p>
             <Row
               label="Answer mode"
-              hint={
-                props.aiMode === 'demo'
-                  ? 'Demo: synthetic data only; L3 material is blocked before any cloud call.'
-                  : 'Local: Ollama on this machine; nothing leaves it.'
-              }
+              hint={props.aiMode === 'demo' ? 'Synthetic only · L3 blocked' : 'Nothing leaves this machine'}
             >
-              <Segmented<AiMode>
-                ariaLabel="AI mode"
-                value={props.aiMode}
-                onChange={setAiMode}
-                disabled={!props.onAiModeChange && !props.onToggleAiMode}
-                options={[
-                  { id: 'demo', label: <><Cloud size={13} aria-hidden /> Demo</>, title: 'Cloud demo, synthetic data only' },
-                  { id: 'local', label: <><HardDrive size={13} aria-hidden /> Local</>, title: 'Ollama on this machine' },
-                ]}
+              <AiModeSwitch
+                mode={props.aiMode}
+                onToggle={() => setAiMode(props.aiMode === 'demo' ? 'local' : 'demo')}
               />
             </Row>
             <h3>Endpoints</h3>
@@ -855,7 +844,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                   <td className="ap-muted">
                     {aiConfig.cloudEndpoint
                       ? `${aiConfig.cloudEndpoint} · ${aiConfig.cloudModel}`
-                      : 'Not connected — Demo answers are labelled local retrieval extracts, not model answers.'}
+                      : 'Not connected — labelled local extracts'}
                   </td>
                   <td>
                     {aiConfig.cloudEndpoint ? (
@@ -872,20 +861,12 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 </tr>
               </tbody>
             </table>
-            <p className="ap-muted">
-              Endpoint and model are set by build configuration in this version; there is no key
-              entry here, and no key is stored in the vault.
-            </p>
           </section>
         )}
 
         {active === 'connections' && (
           <section aria-label="Connection settings">
             <h2><PlugZap size={17} aria-hidden /> Connections</h2>
-            <p className="ap-muted">
-              What may touch case material, by sensitivity level. Anything not connected says so —
-              there are no placeholder connect buttons.
-            </p>
             <table className="ap-table">
               <tbody>
                 {connections.map((c) => (
@@ -912,16 +893,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {active === 'privacy' && (
           <section aria-label="Privacy settings">
             <h2><ShieldCheck size={17} aria-hidden /> Privacy</h2>
-            <p className="ap-muted">Classification decides where material may be processed. These are policy, not preferences.</p>
-            <Row label={<><Lock size={15} aria-hidden /> L3 stays on this machine</>} hint="Strictly confidential material is blocked before any cloud call and only processed locally.">
+            <Row label={<><Lock size={15} aria-hidden /> L3 stays on this machine</>} hint="Blocked before any cloud call">
               <span className="ap-badge ap-l3">Always on</span>
               <Switch ariaLabel="L3 stays on this machine (always on)" on disabled />
             </Row>
-            <Row label="L2 is disclosed" hint="Confidential material sent to a cloud demo is synthetic-only here and recorded in the disclosure log.">
+            <Row label="L2 is disclosed" hint="Synthetic only · logged">
               <span className="ap-badge ap-l2">Always on</span>
               <Switch ariaLabel="L2 disclosure (always on)" on disabled />
             </Row>
-            <Row label="L0–L1" hint="Public or low-sensitivity material may use configured services; calls are still logged.">
+            <Row label="L0–L1" hint="Configured services · logged">
               <span className="ap-badge ap-l1">Logged</span>
             </Row>
             <h3>Disclosure log</h3>
@@ -932,7 +912,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                   ? `${props.disclosure.entries} entries · chain ${
                       props.disclosure.chainOk ? 'verified' : props.disclosure.chainOk === null ? 'checking…' : 'BROKEN'
                     }`
-                  : 'Every AI call and edit is appended to a hash-chained log in the vault.'
+                  : 'In the vault'
               }
             >
               {props.disclosure?.onOpen ? (
@@ -952,8 +932,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
               label="Case vault"
               hint={`${props.vaultLabel ?? 'Aldermere v. Vostrel'}${props.synthetic === false ? '' : ' · synthetic demo case (CC BY 4.0), no real client data'}`}
             />
-            <Row label="Engine" hint="Built on the Morrow vault/editor engine (Apache-2.0). Case files stay as plain Markdown in the vault." />
-            <Row label="Appearance" hint="Reset theme, density and typography to defaults on this machine.">
+            <Row label="Engine" hint="Morrow engine (Apache-2.0) · plain Markdown" />
+            <Row label="Appearance">
               <button className="ap-btn" onClick={() => props.onAppearanceChange(clampAppearance(DEFAULT_APPEARANCE))}>
                 <RotateCcw size={14} aria-hidden /> Reset appearance
               </button>

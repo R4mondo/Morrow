@@ -60,8 +60,13 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     // AI Insight first, derived from the vault
     expect(text()).toContain('Today · 3 to review');
     expect(text()).toContain('marked disputed');
-    expect(text()).toContain('AI · Demo');
-    expect(text()).toContain('Synthetic data only');
+    const aiSwitch = () =>
+      host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label^="AI mode"]')!;
+    expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Demo');
+    expect(aiSwitch().getAttribute('aria-checked')).toBe('false');
+    expect(text()).toContain('Synthetic demo · CC BY 4.0');
+    expect(text()).not.toContain('Demo date');
+    expect(host.querySelector('[aria-label^="Save status"]')).toBeTruthy();
 
     // ask the vault: sourced answer, honestly labelled retrieval fallback
     // (no cloud endpoint is configured in this environment)
@@ -91,9 +96,10 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await click(button('Chronology'));
     expect(text()).toContain('not a model answer');
 
-    // capsule switches to Local; with no Ollama running the failure is honest
-    await click(button('AI · Demo'));
-    expect(text()).toContain('AI · Local');
+    // switch flips to Local; with no Ollama running the failure is honest
+    await click(aiSwitch());
+    expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Local');
+    expect(aiSwitch().getAttribute('aria-checked')).toBe('true');
     const askInput2 = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the vault"]')!;
     await type(askInput2, 'Which email directed payment of INV-1041 to a new bank account?');
     await click(host.querySelector('button[aria-label="Ask"]')!);
@@ -101,8 +107,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       await act(async () => sleep(50));
     }
     expect(text()).toContain('Ollama unreachable');
-    await click(button('AI · Local'));
-    expect(text()).toContain('AI · Demo');
+    await click(aiSwitch());
+    expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Demo');
 
     // Chronology: 19 rows, edit one status
     await click(button('Chronology'));
@@ -120,7 +126,12 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       status.dispatchEvent(new window.Event('change', { bubbles: true }));
       await sleep(10);
     });
-    const row = Object.values(session.getState().pages).find((p) => p.title.includes('Impersonation'))!;
+    // editProp is disclosure-guarded (async verify) since Lane A: poll
+    let row = Object.values(session.getState().pages).find((p) => p.title.includes('Impersonation'))!;
+    for (let i = 0; i < 50 && row.properties.status !== 'agreed'; i++) {
+      await act(async () => sleep(20));
+      row = Object.values(session.getState().pages).find((p) => p.title.includes('Impersonation'))!;
+    }
     expect(row.properties.status).toBe('agreed');
 
     // source jump opens the evidence document in the editable engine editor
@@ -177,17 +188,22 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('Joint chronology exchange');
     expect(text()).toContain('7 days');
     expect(text()).toContain('0 overdue');
-    expect(text()).toContain('Demo date 9 Jan 2026');
     // Gantt is the default board: milestone bars + today line, list one toggle away
     expect(host.querySelectorAll('.ct-bar')).toHaveLength(5);
     expect(host.querySelector('.ct-today-line')).toBeTruthy();
     await click(button('List'));
     expect(text()).toContain('Pleadings');
     await click(button('Gantt'));
-    await click(button('Use real today'));
     expect(text()).not.toContain('Demo date');
+    // the pin itself lives in Settings > Workspace, not the top bar
+    await click(button('Settings'));
+    await click(button('Workspace'));
+    await click(button('Use real today'));
+    await click(button('Timetable'));
     expect(text()).toMatch(/overdue/);
     // pinning again re-derives the board, seed dates untouched
+    await click(button('Settings'));
+    await click(button('Workspace'));
     const clockInput = host.querySelector<HTMLInputElement>('input[aria-label="Demo clock today"]')!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
@@ -196,8 +212,9 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       clockInput.dispatchEvent(new window.Event('change', { bubbles: true }));
       await sleep(10);
     });
+    await click(button('Timetable'));
     expect(text()).toContain('7 days');
-    expect(text()).toContain('Demo date 9 Jan 2026');
+    expect(text()).toContain('Demo today · 2026-01-09'); // C board clock label; top bar carries no demo date
     const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="New timetable item title"]')!;
     const dueInput = host.querySelector<HTMLInputElement>('input[aria-label="New item due date"]')!;
     const setValue = async (el: HTMLInputElement, value: string) => {
@@ -211,12 +228,16 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await setValue(titleInput, 'Costs submissions');
     await setValue(dueInput, '2026-06-12');
     await click(button('Add'));
+    for (let i = 0; i < 50 && !text().includes('Costs submissions'); i++) {
+      await act(async () => sleep(20));
+    }
     expect(text()).toContain('Costs submissions');
 
     // Disclosure: both actions logged, chain verified, read-only table
     await act(async () => sleep(300)); // disclosure lines land after the vault flush
     await click(button('Disclosure'));
     expect(text()).toContain('Append-only ·');
+    expect(text()).toContain('entries · hash chain');
     expect(text()).toContain('hash chain verified');
     expect(text()).toContain('status Disputed -> Agreed');
     expect(text()).toContain('layout updated');
@@ -238,7 +259,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
       downloads.push(this.download);
     };
-    await click(button('Export Disclosure Log.md'));
+    await click(button('Export')); // B: short label, full name in title
     await act(async () => sleep(50));
     window.HTMLAnchorElement.prototype.click = anchorClick;
     urlApi.createObjectURL = originalCreate;
@@ -307,7 +328,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(order.indexOf('whoop-files')).toBeLessThan(order.findIndex((c) => c.includes('whoop-nav-settings')));
     // Evidence renders as a folder with its documents nested inside
     expect(byLabel('Collapse Evidence')).toBeTruthy();
-    expect(text()).toContain('C-1 Framework Supply Agreement');
+    expect(text()).toContain('Framework Supply Agreement'); // B: ref lives in the badge, name shows whole
+    expect(text()).toContain('C-1');
 
     // new subfolder under Evidence via its hover action
     await click(byLabel('New subfolder in Evidence'));

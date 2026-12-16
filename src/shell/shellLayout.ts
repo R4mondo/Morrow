@@ -31,6 +31,8 @@ export interface FrameState {
   railCollapsed: boolean;
   railWidth: number;
   rightOpen: boolean;
+  /** B: user-dragged right rail width (wide mode only) */
+  rightWidth?: number;
 }
 
 /** left rail renders as the icon rail (preference or narrow breakpoint) */
@@ -51,6 +53,6 @@ export function rightRailOverlay(mode: LayoutMode, rightOpen: boolean): boolean 
 export function gridColumns(mode: LayoutMode, frame: FrameState): string {
   if (frame.focus) return '1fr';
   const rail = mode === 'narrow' || frame.railCollapsed ? COLLAPSED_RAIL_WIDTH : frame.railWidth;
-  const right = mode === 'wide' && frame.rightOpen ? ` ${RIGHT_RAIL_WIDTH}px` : '';
+  const right = mode === 'wide' && frame.rightOpen ? ` ${frame.rightWidth ?? RIGHT_RAIL_WIDTH}px` : '';
   return `${rail}px ${DOT_GUTTER_WIDTH}px 1fr${right}`;
 }

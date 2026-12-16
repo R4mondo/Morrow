@@ -577,7 +577,7 @@ export function CanvasEmptyGuide({
       <style>{CV_CSS}</style>
       <div className="cv-guide-card" style={onAddNote || onAddDocuments || onAskAi ? undefined : { pointerEvents: 'none' }}>
         <h2>Nothing on this canvas yet</h2>
-        <p>Double-click the canvas to add a card, or send an excerpt here with “Add to canvas”.</p>
+        <p>Double-click to add a card.</p>
         {(onAddNote || onAddDocuments || onAskAi) && (
           <div className="cv-guide-actions">
             {onAddNote && (
@@ -597,7 +597,6 @@ export function CanvasEmptyGuide({
             )}
           </div>
         )}
-
       </div>
     </div>
   );

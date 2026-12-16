@@ -1,0 +1,42 @@
+/* Lane B published visual tokens (WW-POLISH-01, brief 59 §1.4).
+   Other lanes: use these names with the values below as CSS fallback,
+   e.g. var(--ww-motion-panel, 240ms). Do not redefine them outside
+   this file; B merges last and owns the final values.
+   Deviations from the Astra defaults, by B's file-tree ownership:
+   --ww-sidebar-width is 376px, not 248px — at 248px the longest
+   evidence names ("R-1 Purchase Order PO-2202 and Standard Terms")
+   cannot be read whole; 376px shows every seeded name on one line. */
+:root {
+  --ww-motion-fast: 120ms;
+  --ww-motion-normal: 180ms;
+  --ww-motion-panel: 240ms;
+  --ww-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ww-radius-control: 6px;
+  --ww-radius-panel: 10px;
+  --ww-radius-card: 14px;
+  --ww-space-unit: 4px;
+  --ww-rail-collapsed-width: 44px;
+  --ww-sidebar-width: 376px;
+  --ww-insight-width: 340px;
+  --ww-traffic-light-inset: 0px;
+  --ww-surface: #ffffff;
+  --ww-surface-muted: #f5f5f3;
+  --ww-text: #202124;
+  --ww-text-muted: #65686d;
+  --ww-border: #e5e5e2;
+  --ww-accent: #25466a;
+  --ww-edge-glow: #25466a;
+  --ww-switch-on: #34c759;
+}
+/* macOS Overlay title bar: traffic lights sit at (16, 21); reserve the
+   top-left corner. E may override from the real host. */
+html[data-desktop='darwin'] {
+  --ww-traffic-light-inset: 54px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ww-motion-fast: 0ms;
+    --ww-motion-normal: 0ms;
+    --ww-motion-panel: 0ms;
+  }
+}

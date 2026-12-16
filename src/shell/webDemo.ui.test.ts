@@ -40,8 +40,9 @@ describe('web demo shell sweep', () => {
     // first screen, no login: AI Insight over the seeded case, demo chrome on
     expect(text()).toContain('Today · 3 to review');
     expect(text()).toContain('Aldermere v. Vostrel');
-    expect(text()).toContain('AI · Demo');
-    expect(text()).toContain('Synthetic data only');
+    expect(host.querySelector('button[role="switch"][aria-label^="AI mode Demo"]')).toBeTruthy();
+    expect(text()).toContain('Synthetic demo · CC BY 4.0');
+    expect(text()).not.toContain('Demo date');
     expect(button('Reset demo')).toBeTruthy();
     expect(text()).not.toContain('Browser storage unavailable');
 

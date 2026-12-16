@@ -50,6 +50,7 @@ import {
   FileText,
   Globe,
   GripVertical,
+  HardDrive,
   Lightbulb,
   ListChecks,
   Lock,
@@ -70,6 +71,7 @@ import {
 } from 'lucide-react';
 import type { AiMode, AskResult, Reminder } from './ai';
 import './polish-rail.css';
+import { AiModeSwitch } from './controls';
 import type { DisclosureEntry } from './disclosure';
 
 // ---------------------------------------------------------------- types
@@ -1729,19 +1731,10 @@ function AiTabView({
           >
             <Blocks size={13} aria-hidden /> Skills
           </button>
-          <button
-            className="rp-mode"
-            title={
-              aiMode === 'demo'
-                ? 'Demo: cloud endpoint, synthetic data only. Click for Local.'
-                : 'Local: Ollama on this machine, nothing leaves it. Click for Demo.'
-            }
-            onClick={onToggleAiMode}
-            disabled={!onToggleAiMode}
-          >
-            {aiMode === 'demo' ? 'Demo · synthetic' : 'Local · Ollama'}
-          </button>
-          <span className="rp-muted">Enter to ask · cited + logged</span>
+          <AiModeSwitch mode={aiMode} onToggle={() => onToggleAiMode?.()} />
+          <span className="rp-muted rp-foot-note" title="Answers cite sources · logged to Disclosure">
+            {aiMode === 'demo' ? 'Synthetic · logged' : 'On this machine · logged'}
+          </span>
         </div>
       </div>
     </>
@@ -1917,7 +1910,7 @@ function NotesTabView({
         <span className="rp-muted">{dirty ? 'Unsaved' : 'Saved in vault'} · {words} words</span>
         <span style={{ flex: 1 }} />
         <button className="rp-save" disabled={!dirty || !canSave} title={canSave ? 'Save to vault (⌘S)' : 'No save handler wired'} onClick={onSave}>
-          <Check size={13} aria-hidden /> Save
+          <HardDrive size={13} aria-hidden /> Save
         </button>
       </div>
     </>
