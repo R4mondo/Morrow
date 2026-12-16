@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DisclosureLog, parseDisclosure, verifyDisclosure } from './disclosure';
+import { DisclosureLog, disclosureMarkdown, parseDisclosure, verifyDisclosure } from './disclosure';
 
 function memoryAdapter() {
   let text: string | null = null;
@@ -57,6 +57,22 @@ describe('disclosure log', () => {
 
     adapter.text = edited;
     await expect(log.append('user', 'edit', 'after tamper')).rejects.toThrow(/chain is broken/);
+  });
+
+  it('exports a readable Disclosure Log.md with the chain verdict', async () => {
+    const log = new DisclosureLog(memoryAdapter());
+    await log.append('user', 'edit', 'Canvas: "Issue-Evidence Map" layout updated');
+    await log.append('ai', 'ai.ask', 'Asked about INV-1041 | INV-1077');
+    const entries = await log.entries();
+    const md = disclosureMarkdown(entries, await verifyDisclosure(entries), new Date('2026-12-16T03:00:00Z'));
+    expect(md).toContain('# Disclosure Log');
+    expect(md).toContain('Entries: 2 · Hash chain: verified');
+    expect(md).toContain('| 1 |');
+    expect(md).toContain('layout updated');
+    expect(md).toContain('INV-1041 \\| INV-1077'); // pipe escaped, table intact
+    expect(md).toContain(entries[0]!.hash.slice(0, 12));
+    expect(disclosureMarkdown([], false)).toContain('BROKEN');
+    expect(disclosureMarkdown([], true)).toContain('No entries yet.');
   });
 
   it('exposes no update or delete operation', () => {

@@ -152,12 +152,15 @@ export function CanvasView({
   doc,
   editable,
   embedded = false,
+  onSave,
 }: {
   pageId: PageId;
   doc: DocNode | undefined;
   editable: boolean;
   // shown inside a page, where the wheel scrolls the page until the canvas has focus
   embedded?: boolean;
+  // called after a layout change has been written back (Whoop shell disclosure log)
+  onSave?: () => void;
 }) {
   // every canvas on screen needs its own arrow head, a shared id breaks once the first one goes away
   const arrowId = `canvas-arrow-${useId().replace(/[^\w-]/g, '')}`;
@@ -184,6 +187,10 @@ export function CanvasView({
   useLayoutEffect(() => {
     dataRef.current = data;
   }, [data]);
+  const onSaveRef = useRef(onSave);
+  useLayoutEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
 
   const save = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -194,6 +201,7 @@ export function CanvasView({
     const nextDoc = canvasDoc(next);
     saved.current = nextDoc;
     run({ type: 'page.setDoc', id: pageId, doc: nextDoc, now: Date.now() });
+    onSaveRef.current?.();
   }, [pageId]);
 
   useEffect(() => () => save(), [save]);

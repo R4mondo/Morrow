@@ -62,6 +62,44 @@ export async function verifyDisclosure(entries: DisclosureEntry[]): Promise<bool
   return true;
 }
 
+const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+
+/**
+ * One-click human-readable export of the log (Disclosure Log.md).
+ * The .jsonl remains the source of truth; this rendering states the chain
+ * verdict at export time so a reader need not trust the table alone.
+ */
+export function disclosureMarkdown(
+  entries: DisclosureEntry[],
+  chainOk: boolean,
+  generatedAt = new Date(),
+): string {
+  const lines = [
+    '# Disclosure Log',
+    '',
+    `Generated ${generatedAt.toISOString()} from the append-only log (${DISCLOSURE_FILE}).`,
+    `Entries: ${entries.length} · Hash chain: ${chainOk ? 'verified' : 'BROKEN — do not rely on this log'}`,
+    '',
+    'Every AI action and every edit in the workspace appends one line; entries',
+    'cannot be edited or deleted through the app, and each carries the hash of',
+    'the previous entry, so tampering with a past line breaks the chain.',
+    'Decision-making remains with the tribunal. Synthetic demo data only.',
+    '',
+  ];
+  if (entries.length === 0) {
+    lines.push('No entries yet.', '');
+  } else {
+    lines.push('| # | Time (UTC) | Actor | Kind | Summary | Hash |', '|---|---|---|---|---|---|');
+    for (const e of entries) {
+      lines.push(
+        `| ${e.seq} | ${e.ts.slice(0, 19).replace('T', ' ')} | ${e.actor} | ${cell(e.kind)} | ${cell(e.summary)} | \`${e.hash.slice(0, 12)}\` |`,
+      );
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
 

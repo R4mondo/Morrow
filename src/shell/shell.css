@@ -36,3 +36,12 @@
 .whoop-add-btn:disabled{opacity:.35;cursor:default}
 .whoop-hash{font-family:ui-monospace,monospace;font-size:11px;color:#999}
 .whoop-error{color:#8c1d12;font-size:13px}
+.whoop-canvas-frame{display:flex;height:calc(100vh - 190px);min-height:440px;border:1px solid #e2e2de;border-radius:12px;overflow:hidden;background:#fff}
+.whoop-canvas-frame .canvas-view{flex:1}
+.whoop-editor{background:#fff;border:1px solid #e2e2de;border-radius:12px;padding:8px 22px;margin:12px 0;min-height:320px}
+.whoop-backlink{padding:4px 0;font-size:14px}
+.whoop-clock{font-size:13px;margin:8px 0 0}
+.whoop-clock .whoop-date{border-color:#e2e2de;background:#fff}
+.whoop-clock-reset{text-decoration:underline;font-size:13px}
+.whoop-clock-badge{border-color:#d8b25c;background:#fdf6e0}
+.whoop-export-btn{margin-left:10px;padding:4px 12px;font-size:13px}

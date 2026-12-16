@@ -1,4 +1,3 @@
-import { canvasFromDoc } from '../core/canvas';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 
@@ -46,16 +45,29 @@ export function docText(node: DocNode | undefined): string {
   return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function canvasCards(s: WorkspaceState): { title: string; cards: string[] }[] {
+/** canvas pages in the vault, rendered by the engine CanvasView */
+export function canvasPages(s: WorkspaceState): PageMeta[] {
   return livePages(s)
     .filter((p) => p.kind === 'canvas')
-    .map((p) => {
-      const canvas = canvasFromDoc(s.docs[p.id]);
-      const cards = canvas.nodes.map((n) =>
-        n.type === 'text' ? n.text : n.type === 'page' ? displayTitle(s.pages[n.pageId]) : n.type,
-      );
-      return { title: displayTitle(p), cards };
-    });
+    .sort((a, b) => displayTitle(a).localeCompare(displayTitle(b)));
+}
+
+/**
+ * Demo clock: the timetable seed dates are fixed, so "today" for the board
+ * can be pinned for a demonstration. Empty/invalid means the real today —
+ * the seed data itself is never rewritten to fake freshness.
+ */
+export function demoToday(value: string | null | undefined, now = new Date()): Date {
+  if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const pinned = new Date(`${value}T00:00:00`);
+    if (!Number.isNaN(pinned.getTime())) return pinned;
+  }
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+export function todayKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 export function daysUntil(dateStr: string, today = new Date()): number {

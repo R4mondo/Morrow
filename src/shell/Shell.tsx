@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
-import type { PageMeta, PropValue } from '../core/model';
+import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
 import { getSession, run, useWorkspace } from '../app/workspace';
-import { newId } from '../app/platform/files';
+import { newId, saveFile } from '../app/platform/files';
 import {
   SCREENS,
-  canvasCards,
+  canvasPages,
   daysUntil,
+  demoToday,
   docText,
   dueToday,
   livePages,
@@ -17,11 +19,102 @@ import {
   propLabel,
   rowsOfTitle,
   sourceLinks,
+  todayKey,
 } from './data';
 import type { Screen } from './data';
-import { DISCLOSURE_FILE, DisclosureLog, verifyDisclosure } from './disclosure';
+import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, verifyDisclosure } from './disclosure';
 import type { DisclosureEntry } from './disclosure';
 import './shell.css';
+
+// engine components, reused as-is: canvas drag/layout save and the page
+// editor both write back through page.setDoc into the vault files
+const CanvasView = lazy(() =>
+  import('../app/components/CanvasView').then((m) => ({ default: m.CanvasView })),
+);
+const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
+
+const DEMO_CLOCK_KEY = 'whoop-demo-today';
+
+function readDemoClock(): string {
+  try {
+    return localStorage.getItem(DEMO_CLOCK_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+// top-level (not nested in Shell) so a workspace update after a save does
+// not remount the canvas/editor and drop viewport or focus
+function CanvasScreen({ state, onSave }: { state: WorkspaceState; onSave: (title: string) => void }) {
+  const boards = canvasPages(state);
+  return (
+    <section>
+      <h1>Canvas</h1>
+      {boards.map((b) => (
+        <div key={b.id}>
+          <h2>{displayTitle(b)}</h2>
+          <div className="whoop-canvas-frame">
+            <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
+              <CanvasView
+                pageId={b.id}
+                doc={state.docs[b.id]}
+                editable
+                onSave={() => onSave(displayTitle(b))}
+              />
+            </Suspense>
+          </div>
+        </div>
+      ))}
+      {boards.length === 0 && <p className="whoop-muted">No canvas in this vault.</p>}
+    </section>
+  );
+}
+
+function DocScreen({
+  page,
+  doc,
+  backlinks,
+  onOpen,
+  onCommit,
+}: {
+  page: PageMeta;
+  doc: DocNode | undefined;
+  backlinks: { id: string; title: string; contexts: string[] }[];
+  onOpen: (id: string) => void;
+  onCommit: () => void;
+}) {
+  return (
+    <article className="whoop-doc">
+      <h1>{displayTitle(page)}</h1>
+      <div className="whoop-editor">
+        <Suspense fallback={<pre>{docText(doc) || '(empty)'}</pre>}>
+          <PageEditor
+            pageId={page.id}
+            doc={doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }}
+            editable
+            find={null}
+            onExitTop={() => {}}
+            onDirty={() => {}}
+            onCommit={onCommit}
+          />
+        </Suspense>
+      </div>
+      {backlinks.length > 0 && (
+        <div className="whoop-card">
+          <h2>Linked from</h2>
+          {backlinks.map((b) => (
+            <div key={b.id} className="whoop-backlink">
+              <button className="whoop-link" onClick={() => onOpen(b.id)}>
+                {b.title}
+              </button>
+              {b.contexts[0] && <span className="whoop-muted"> — {b.contexts[0]}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
 
 // Whoop Whoop shell (1-week demo build): five screens over the Morrow engine.
 // Edits go through engine commands (page.setProperties / page.create), so
@@ -33,6 +126,19 @@ export function Shell() {
   const [entries, setEntries] = useState<DisclosureEntry[]>([]);
   const [chainOk, setChainOk] = useState<boolean | null>(null);
   const [logError, setLogError] = useState('');
+  // demo clock: '' = real today; a pinned date only changes board maths,
+  // never the seed data (see data.demoToday)
+  const [demoClock, setDemoClock] = useState(readDemoClock);
+  const today = useMemo(() => demoToday(demoClock), [demoClock]);
+  const setClock = (value: string) => {
+    setDemoClock(value);
+    try {
+      if (value) localStorage.setItem(DEMO_CLOCK_KEY, value);
+      else localStorage.removeItem(DEMO_CLOCK_KEY);
+    } catch {
+      // storage unavailable: the pin still applies for this session
+    }
+  };
   const pages = useMemo(() => livePages(state), [state]);
   const evidence = useMemo(
     () => pages.filter((p) => p.kind === 'page').sort((a, b) => a.title.localeCompare(b.title)),
@@ -117,19 +223,33 @@ export function Shell() {
       </aside>
       <main className="whoop-main">
         <header className="whoop-top">
+          {demoClock && <span className="whoop-capsule whoop-clock-badge">Demo clock: {demoClock}</span>}
           <span className="whoop-capsule">AI · Demo</span>
           <span className="whoop-synthetic">Synthetic data only</span>
         </header>
         {screen === 'insight' && <Insight />}
         {screen === 'chronology' && <Chronology />}
-        {screen === 'canvas' && <Canvas />}
+        {screen === 'canvas' && (
+          <CanvasScreen state={state} onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)} />
+        )}
         {screen === 'timetable' && <Timetable />}
         {screen === 'disclosure' && <Disclosure />}
         {screen === 'doc' && open && (
-          <article className="whoop-doc">
-            <h1>{displayTitle(open)}</h1>
-            <pre>{docText(state.docs[open.id]) || '(empty)'}</pre>
-          </article>
+          <DocScreen
+            key={open.id}
+            page={open}
+            doc={state.docs[open.id]}
+            backlinks={backlinksTo(state, open.id).map((b) => ({
+              id: b.source.id,
+              title: displayTitle(b.source),
+              contexts: b.contexts,
+            }))}
+            onOpen={(id) => {
+              const target = state.pages[id];
+              if (target) openDoc(target);
+            }}
+            onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
+          />
         )}
       </main>
     </div>
@@ -140,8 +260,8 @@ export function Shell() {
     const parent = pageByTitle(state, 'Chronology');
     const disputed = chron.filter((r) => propLabel(r, parent, 'status') === 'Disputed').length;
     const tt = rowsOfTitle(state, 'Timetable');
-    const next = nextMilestone(tt);
-    const late = overdue(tt).length;
+    const next = nextMilestone(tt, today);
+    const late = overdue(tt, today).length;
     return (
       <section>
         <h1>AI Insight</h1>
@@ -150,7 +270,7 @@ export function Shell() {
           <p>{disputed} disputed events in the chronology need attention.</p>
           {next && (
             <p>
-              Next milestone: {displayTitle(next)} in {daysUntil(String(next.properties.due))} days.
+              Next milestone: {displayTitle(next)} in {daysUntil(String(next.properties.due), today)} days.
             </p>
           )}
           {late > 0 && <p>{late} timetable item(s) overdue.</p>}
@@ -235,34 +355,12 @@ export function Shell() {
     );
   }
 
-  function Canvas() {
-    const boards = canvasCards(state);
-    return (
-      <section>
-        <h1>Canvas</h1>
-        {boards.map((b) => (
-          <div key={b.title}>
-            <h2>{b.title}</h2>
-            <div className="whoop-grid">
-              {b.cards.map((c, i) => (
-                <div key={i} className="whoop-card">
-                  <pre>{c}</pre>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-        {boards.length === 0 && <p className="whoop-muted">No canvas in this vault.</p>}
-      </section>
-    );
-  }
-
   function Timetable() {
     const parent = pageByTitle(state, 'Timetable');
     const rows = rowsOfTitle(state, 'Timetable');
-    const next = nextMilestone(rows);
-    const today = dueToday(rows);
-    const late = overdue(rows);
+    const next = nextMilestone(rows, today);
+    const dueNow = dueToday(rows, today);
+    const late = overdue(rows, today);
     const stages = optionsOf(parent, 'stage');
     const [title, setTitle] = useState('');
     const [due, setDue] = useState('');
@@ -291,14 +389,36 @@ export function Shell() {
         <div className="whoop-card">
           {next ? (
             <p>
-              <strong>{daysUntil(String(next.properties.due))} days</strong> to {displayTitle(next)} (
+              <strong>{daysUntil(String(next.properties.due), today)} days</strong> to {displayTitle(next)} (
               {String(next.properties.due)})
             </p>
           ) : (
             <p>No upcoming milestone.</p>
           )}
           <p className="whoop-muted">
-            {today.length} due today · {late.length} overdue
+            {dueNow.length} due today · {late.length} overdue
+          </p>
+          <p className="whoop-clock">
+            <label>
+              Today{' '}
+              <input
+                className="whoop-date"
+                type="date"
+                aria-label="Demo clock today"
+                value={demoClock || todayKey(today)}
+                onChange={(e) => setClock(e.target.value)}
+              />
+            </label>{' '}
+            {demoClock ? (
+              <>
+                <span className="whoop-muted">demo clock pinned — seed dates unchanged</span>{' '}
+                <button className="whoop-link whoop-clock-reset" onClick={() => setClock('')}>
+                  Use real today
+                </button>
+              </>
+            ) : (
+              <span className="whoop-muted">real today — pin a date to demo the board</span>
+            )}
           </p>
         </div>
         {stages.map((s) => {
@@ -310,7 +430,7 @@ export function Shell() {
               <table className="whoop-table">
                 <tbody>
                   {inStage.map((r) => (
-                    <tr key={r.id} className={daysUntil(String(r.properties.due ?? '')) < 0 && r.properties.status !== 'done' ? 'whoop-late' : ''}>
+                    <tr key={r.id} className={daysUntil(String(r.properties.due ?? ''), today) < 0 && r.properties.status !== 'done' ? 'whoop-late' : ''}>
                       <td>
                         <input
                           className="whoop-date"
@@ -370,13 +490,24 @@ export function Shell() {
 
   function Disclosure() {
     const logPage = pageByTitle(state, 'Disclosure Log');
+    const exportLog = async () => {
+      // fresh read so the export never lags the screen; the export itself
+      // is then recorded as the next line (it appears in the next export)
+      const fresh = await log.entries().catch(() => entries);
+      const ok = await verifyDisclosure(fresh).catch(() => false);
+      saveFile('Disclosure Log.md', disclosureMarkdown(fresh, ok), 'text/markdown');
+      record('export', 'Disclosure log exported as Disclosure Log.md');
+    };
     return (
       <section>
         <h1>Disclosure</h1>
         <div className="whoop-card">
           <p className="whoop-muted">
             Append-only log · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}
-            {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'}
+            {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'}{' '}
+            <button className="whoop-add-btn whoop-export-btn" onClick={() => void exportLog()}>
+              Export Disclosure Log.md
+            </button>
           </p>
           {logError && <p className="whoop-error">{logError}</p>}
           {entries.length === 0 ? (

@@ -77,6 +77,8 @@ interface Props {
   onExitTop: (text?: string) => void;
   onDirty: (dirty: boolean) => void;
   onReady?: (editor: Editor) => void;
+  // called after an edit has been committed to the page (Whoop shell disclosure log)
+  onCommit?: () => void;
 }
 
 const COMMIT_DELAY_MS = 250;
@@ -509,7 +511,7 @@ function holdInView(locate: () => HTMLElement | null, onShown?: (dom: HTMLElemen
   step();
 }
 
-export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady }: Props) {
+export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady, onCommit }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [blockMenu, setBlockMenu] = useState<BlockMenuRequest | null>(null);
   // the blocks a menu was opened for can be deleted from the keyboard while it is open, then it closes
@@ -555,9 +557,9 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   const committed = useRef<DocNode>(doc);
   // the editor that already holds its page
   const filled = useRef<Editor | null>(null);
-  const callbacks = useRef({ onExitTop, onDirty, onReady });
+  const callbacks = useRef({ onExitTop, onDirty, onReady, onCommit });
   useEffect(() => {
-    callbacks.current = { onExitTop, onDirty, onReady };
+    callbacks.current = { onExitTop, onDirty, onReady, onCommit };
   });
 
   useEffect(() => {
@@ -579,6 +581,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       const next = instance.getJSON() as DocNode;
       committed.current = next;
       run({ type: 'page.setDoc', id: pageId, doc: next, now: Date.now() });
+      callbacks.current.onCommit?.();
     };
 
     const shortcuts = Extension.create({

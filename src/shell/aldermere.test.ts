@@ -6,12 +6,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { canvasDoc, canvasFromDoc } from '../core/canvas';
 import { displayTitle } from '../core/model';
 import { MemoryVault } from '../storage/memoryVault';
 import { WorkspaceSession } from '../storage/session';
 import { VaultRepository } from '../storage/vaultRepository';
-import { nextMilestone, rowsOfTitle, sourceLinks } from './data';
-import { DISCLOSURE_FILE, DisclosureLog } from './disclosure';
+import { canvasPages, docText, nextMilestone, rowsOfTitle, sourceLinks } from './data';
+import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown } from './disclosure';
 
 const VAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../files/aldermere-vault');
 
@@ -103,6 +104,80 @@ describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 2 edits', () => {
     });
     expect(await reopenedLog.verify()).toBe(true);
     expect((await reopenedLog.entries()).map((e) => e.kind)).toEqual(['edit', 'create', 'ai.ask']);
+    await reopened.close();
+  });
+
+  it('Day 3: canvas drag + document edit land in files, survive reopen, export logs', async () => {
+    const vault = new MemoryVault(readVault(VAULT));
+    const session = await openVault(vault);
+    const state = session.getState();
+    const log = new DisclosureLog({
+      read: () => session.readMeta(DISCLOSURE_FILE),
+      write: (text) => session.writeMeta(DISCLOSURE_FILE, text),
+    });
+
+    // canvas: 14 nodes, drag issue1 by (+120, +40) exactly as CanvasView saves
+    const boards = canvasPages(state);
+    expect(boards).toHaveLength(1);
+    expect(displayTitle(boards[0]!)).toBe('Issue-Evidence Map');
+    const canvas = canvasFromDoc(state.docs[boards[0]!.id]);
+    expect(canvas.nodes).toHaveLength(14);
+    expect(canvas.edges.length).toBeGreaterThan(0);
+    const issue1 = canvas.nodes.find((n) => n.id === 'issue1')!;
+    const moved = {
+      ...canvas,
+      nodes: canvas.nodes.map((n) => (n.id === 'issue1' ? { ...n, x: n.x + 120, y: n.y + 40 } : n)),
+    };
+    const canvasSave = session.execute({
+      type: 'page.setDoc',
+      id: boards[0]!.id,
+      doc: canvasDoc(moved),
+      now: Date.now(),
+    });
+    expect(canvasSave.ok).toBe(true);
+    await log.append('user', 'edit', 'Canvas: "Issue-Evidence Map" layout updated');
+
+    // document edit: append a paragraph the way PageEditor commits
+    const r2 = Object.values(state.pages).find((p) => displayTitle(p).startsWith('R-2 '))!;
+    const doc = state.docs[r2.id]!;
+    const editedDoc = {
+      ...doc,
+      content: [
+        ...(doc.content ?? []),
+        { type: 'paragraph', content: [{ type: 'text', text: 'Tribunal note: SPF/DKIM failure to verify.' }] },
+      ],
+    };
+    const docSave = session.execute({ type: 'page.setDoc', id: r2.id, doc: editedDoc, now: Date.now() });
+    expect(docSave.ok).toBe(true);
+    await log.append('user', 'edit', `Document: "${displayTitle(r2)}" edited`);
+
+    await session.flush();
+    await session.close();
+
+    // files on disk carry both changes
+    const canvasFile = [...vault.files.keys()].find((p) => p.endsWith('.canvas'))!;
+    const onDisk = JSON.parse(vault.text(canvasFile)!) as { nodes: { id: string; x: number; y: number }[] };
+    const diskIssue1 = onDisk.nodes.find((n) => n.id === 'issue1')!;
+    expect(diskIssue1.x).toBe(issue1.x + 120);
+    expect(diskIssue1.y).toBe(issue1.y + 40);
+    const r2File = [...vault.files.keys()].find((p) => p.includes('R-2 '))!;
+    expect(vault.text(r2File)).toContain('Tribunal note: SPF/DKIM failure to verify.');
+
+    // reopen: layout + note still there, export renders both lines
+    const reopened = await openVault(vault);
+    const reCanvas = canvasFromDoc(reopened.getState().docs[canvasPages(reopened.getState())[0]!.id]);
+    expect(reCanvas.nodes.find((n) => n.id === 'issue1')!.x).toBe(issue1.x + 120);
+    const reR2 = Object.values(reopened.getState().pages).find((p) => displayTitle(p).startsWith('R-2 '))!;
+    expect(docText(reopened.getState().docs[reR2.id])).toContain('Tribunal note');
+    const reLog = new DisclosureLog({
+      read: () => reopened.readMeta(DISCLOSURE_FILE),
+      write: (text) => reopened.writeMeta(DISCLOSURE_FILE, text),
+    });
+    const entries = await reLog.entries();
+    expect(await reLog.verify()).toBe(true);
+    const md = disclosureMarkdown(entries, true);
+    expect(md).toContain('layout updated');
+    expect(md).toContain('edited');
     await reopened.close();
   });
 });
