@@ -266,7 +266,7 @@ export function extractQuote(p: Passage): string {
         const [key, ...rest] = kv.split(': ');
         const value = rest.join(': ');
         if (key === 'amount' && /^\d+$/.test(value)) return `£${Number(value).toLocaleString('en-GB')}`;
-        if (key === 'date' || key === 'due') return value;
+        if (key === 'date' || key === 'due') return fmtDate(value);
         if (key === 'source') return ''; // the source chip already links it
         return value.charAt(0).toUpperCase() + value.slice(1);
       })

@@ -6,9 +6,16 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  ArrowLeft,
+  ArrowRight,
+  Lightbulb,
+  PanelRight,
   ScrollText,
   Search,
+  Settings,
   Sparkles,
+  StickyNote,
+  X,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { backlinksTo } from '../core/links';
@@ -55,6 +62,7 @@ const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ 
 const DEMO_CLOCK_KEY = 'whoop-demo-today';
 const RAIL_WIDTH_KEY = 'whoop-rail-width';
 const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
+const CHAT_KEY = 'whoop-chat';
 
 const NAV_ICONS: Record<string, typeof Sparkles> = {
   insight: Sparkles,
@@ -95,6 +103,16 @@ function readDemoClock(): string {
     return stored ?? DEFAULT_DEMO_DATE;
   } catch {
     return DEFAULT_DEMO_DATE;
+  }
+}
+
+function readChat(): ChatMessage[] {
+  try {
+    const raw = localStorage.getItem(CHAT_KEY);
+    const parsed = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+    return Array.isArray(parsed) ? parsed.slice(-50) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -381,6 +399,292 @@ function InsightScreen({
   );
 }
 
+// per-screen AI suggestion, computed from the vault (not canned), closable;
+// the Ask button runs the real ask path and lands on AI Insight
+function SuggestionBar({
+  screen,
+  state,
+  today,
+  entries,
+  chainOk,
+  onAsk,
+  onDismiss,
+}: {
+  screen: Screen;
+  state: WorkspaceState;
+  today: Date;
+  entries: number;
+  chainOk: boolean | null;
+  onAsk: (question: string) => void;
+  onDismiss: () => void;
+}) {
+  let text = '';
+  let question = '';
+  if (screen === 'chronology') {
+    const parent = pageByTitle(state, 'Chronology');
+    const rows = rowsOfTitle(state, 'Chronology');
+    const disputed = rows.filter((r) => propLabel(r, parent, 'status') === 'Disputed').length;
+    const toCheck = rows.filter((r) => propLabel(r, parent, 'status') === 'To check').length;
+    text = `${disputed} disputed · ${toCheck} to check of ${rows.length} events`;
+    question = 'Which chronology events are disputed, and what evidence supports each side?';
+  } else if (screen === 'timetable') {
+    const rows = rowsOfTitle(state, 'Timetable');
+    const next = nextMilestone(rows, today);
+    text = next
+      ? `Next: ${stripDatePrefix(displayTitle(next))} in ${daysUntil(String(next.properties.due), today)} days`
+      : 'No upcoming milestone';
+    question = 'What must the tribunal prepare before the next timetable milestone?';
+  } else if (screen === 'canvas') {
+    text = 'Issue–evidence links are drawn from the vault; double-click a card to open it';
+    question = 'Which issues on the canvas have the weakest evidence links?';
+  } else if (screen === 'disclosure') {
+    text = `${entries} entries · hash chain ${chainOk ? 'verified' : chainOk === null ? 'checking' : 'BROKEN'}`;
+    question = 'Summarise every AI use recorded in the disclosure log.';
+  }
+  if (!text) return null;
+  return (
+    <div className="whoop-tip" role="note">
+      <Lightbulb size={15} aria-hidden />
+      <span>
+        <strong>AI suggestion</strong> · {text}
+      </span>
+      <button className="whoop-link whoop-tip-ask" onClick={() => onAsk(question)}>
+        Ask AI
+      </button>
+      <button className="whoop-icon-btn" aria-label="Dismiss suggestion" title="Dismiss" onClick={onDismiss}>
+        <X size={14} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+// connection levels L0 (public) to L3 (case material, never leaves the
+// machine). Static, honest list: nothing here is connected yet except the
+// AI capsule backends; no fake connect buttons.
+const CONNECTIONS: { name: string; level: string; status: string }[] = [
+  { name: 'Local model (Ollama)', level: 'L3', status: 'Via AI · Local capsule' },
+  { name: 'Case vault files', level: 'L3', status: 'This vault, on this machine' },
+  { name: 'Cloud AI (Demo)', level: 'L2', status: 'Synthetic data only, disclosed' },
+  { name: 'Gmail', level: 'L2', status: 'Not connected' },
+  { name: 'Google Drive', level: 'L1', status: 'Not connected' },
+  { name: 'Calendar', level: 'L1', status: 'Not connected' },
+  { name: 'Legal research', level: 'L0', status: 'Not connected' },
+];
+
+function SettingsScreen({
+  mode,
+  onToggleMode,
+  demoClock,
+  onClock,
+}: {
+  mode: AiMode;
+  onToggleMode: () => void;
+  demoClock: string;
+  onClock: (value: string) => void;
+}) {
+  return (
+    <section>
+      <h1>Settings</h1>
+      <div className="whoop-card whoop-settings">
+        <h2>AI</h2>
+        <p>
+          <button className="whoop-capsule whoop-ai-toggle" onClick={onToggleMode}>
+            AI · {mode === 'demo' ? 'Demo' : 'Local'}
+          </button>{' '}
+          <span className="whoop-muted">
+            {mode === 'demo'
+              ? 'Demo answers from synthetic data only; L3 material is blocked before any cloud call.'
+              : 'Local answers via Ollama on this machine; nothing leaves it.'}
+          </span>
+        </p>
+        <h2>Demo date</h2>
+        <p className="whoop-clock">
+          <label>
+            Today{' '}
+            <input
+              className="whoop-date"
+              type="date"
+              aria-label="Demo clock today"
+              value={demoClock}
+              onChange={(e) => onClock(e.target.value)}
+            />
+          </label>{' '}
+          {demoClock ? (
+            <button className="whoop-link whoop-clock-reset" onClick={() => onClock('')}>
+              Use real today
+            </button>
+          ) : (
+            <span className="whoop-muted">real today</span>
+          )}
+        </p>
+        <h2>Connections</h2>
+        <table className="whoop-table">
+          <tbody>
+            {CONNECTIONS.map((c) => (
+              <tr key={c.name}>
+                <td>{c.name}</td>
+                <td>
+                  <span className={`whoop-badge level-${c.level.toLowerCase()}`}>{c.level}</span>
+                </td>
+                <td className="whoop-muted">{c.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="whoop-muted">L3 case material never leaves this machine. L2 needs disclosure. L0–L1 are public or low-sensitivity.</p>
+      </div>
+    </section>
+  );
+}
+
+type RightTab = 'ai' | 'notes' | 'disclosure';
+
+function RightPanel({
+  tab,
+  onTab,
+  onClose,
+  chat,
+  busy,
+  mode,
+  onAsk,
+  onOpenSource,
+  notesPage,
+  notesText,
+  onSaveNotes,
+  entries,
+  chainOk,
+  onOpenDisclosure,
+}: {
+  tab: RightTab;
+  onTab: (t: RightTab) => void;
+  onClose: () => void;
+  chat: ChatMessage[];
+  busy: boolean;
+  mode: AiMode;
+  onAsk: (q: string) => void;
+  onOpenSource: (id: string) => void;
+  notesPage: PageMeta | undefined;
+  notesText: string;
+  onSaveNotes: (text: string) => void;
+  entries: DisclosureEntry[];
+  chainOk: boolean | null;
+  onOpenDisclosure: () => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [notes, setNotes] = useState<string | null>(null);
+  const tabs: { id: RightTab; label: string; Icon: typeof Sparkles }[] = [
+    { id: 'ai', label: 'AI Insight', Icon: Sparkles },
+    { id: 'notes', label: 'Notes', Icon: StickyNote },
+    { id: 'disclosure', label: 'Disclosure', Icon: ScrollText },
+  ];
+  return (
+    <aside className="whoop-right">
+      <div className="whoop-right-tabs">
+        {tabs.map(({ id, label, Icon }) => (
+          <button key={id} className={tab === id ? 'on' : ''} aria-label={label} title={label} onClick={() => onTab(id)}>
+            <Icon size={15} aria-hidden />
+            <span>{label}</span>
+          </button>
+        ))}
+        <button className="whoop-icon-btn" aria-label="Close side panel" title="Close" onClick={onClose}>
+          <X size={15} aria-hidden />
+        </button>
+      </div>
+      {tab === 'ai' && (
+        <div className="whoop-right-body">
+          <div className="whoop-chat whoop-chat-side">
+            {chat.length === 0 && <p className="whoop-muted">Ask the vault here, or on AI Insight.</p>}
+            {chat.slice(-6).map((m, i) =>
+              m.role === 'user' ? (
+                <div key={i} className="whoop-msg whoop-msg-user">
+                  {m.text}
+                </div>
+              ) : (
+                <div key={i} className="whoop-msg whoop-msg-ai">
+                  <p className="whoop-answer">{m.text}</p>
+                  {m.result && m.result.sources.length > 0 && (
+                    <div className="whoop-sources">
+                      {m.result.sources.slice(0, 3).map((src, n) => (
+                        <button key={`${src.pageId}-${n}`} className="whoop-source" onClick={() => onOpenSource(src.pageId)}>
+                          [{n + 1}] {src.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ),
+            )}
+            {busy && <p className="whoop-muted">Asking…</p>}
+          </div>
+          <div className="whoop-ask whoop-ask-side">
+            <input
+              className="whoop-input"
+              aria-label="Ask the vault from side panel"
+              placeholder={mode === 'demo' ? 'Ask (Demo)' : 'Ask (Local)'}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft.trim() && !busy) {
+                  onAsk(draft.trim());
+                  setDraft('');
+                }
+              }}
+            />
+            <button
+              className="whoop-ask-btn"
+              aria-label="Ask from side panel"
+              disabled={!draft.trim() || busy}
+              onClick={() => {
+                onAsk(draft.trim());
+                setDraft('');
+              }}
+            >
+              <ArrowUp size={15} aria-hidden />
+            </button>
+          </div>
+        </div>
+      )}
+      {tab === 'notes' && (
+        <div className="whoop-right-body">
+          <p className="whoop-muted">{notesPage ? 'Tribunal Notes, saved in this vault.' : 'Creates Tribunal Notes in this vault.'}</p>
+          <textarea
+            className="whoop-notes"
+            aria-label="Tribunal notes"
+            value={notes ?? notesText}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Notes for the tribunal…"
+          />
+          <button
+            className="whoop-add-btn"
+            disabled={notes === null || notes === notesText}
+            onClick={() => {
+              if (notes !== null) onSaveNotes(notes);
+              setNotes(null);
+            }}
+          >
+            Save to vault
+          </button>
+        </div>
+      )}
+      {tab === 'disclosure' && (
+        <div className="whoop-right-body">
+          <p className="whoop-muted">
+            {entries.length} entries · hash chain {chainOk ? 'verified' : chainOk === null ? 'checking' : 'BROKEN'}
+          </p>
+          {entries.slice(-8).reverse().map((e) => (
+            <div key={e.seq} className="whoop-right-entry">
+              <span className="whoop-muted">{e.ts.slice(5, 16).replace('T', ' ')}</span> {e.summary}
+            </div>
+          ))}
+          <button className="whoop-link" onClick={onOpenDisclosure}>
+            Open full log
+          </button>
+        </div>
+      )}
+    </aside>
+  );
+}
+
 export interface ShellProps {
   /**
    * Web try-it demo only: Reset reseeds the synthetic case. Absent on
@@ -405,7 +709,20 @@ export function Shell({ webDemo }: ShellProps) {
   // demo clock: '' = real today; a pinned date only changes board maths,
   // never the seed data (see data.demoToday)
   const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
-  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>(readChat);
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_KEY, JSON.stringify(chat.slice(-50)));
+    } catch {
+      // storage unavailable: chat lasts for the session
+    }
+  }, [chat]);
+  const [rightTab, setRightTab] = useState<'ai' | 'notes' | 'disclosure' | null>(null);
+  const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set());
+  const [history, setHistory] = useState<{ screen: Screen; openId: string | null }[]>([
+    { screen: 'insight', openId: null },
+  ]);
+  const [historyAt, setHistoryAt] = useState(0);
   const [asking, setAsking] = useState(false);
   const [demoClock, setDemoClock] = useState(readDemoClock);
   const [railWidth, setRailWidth] = useState(readRailWidth);
@@ -538,9 +855,30 @@ export function Shell({ webDemo }: ShellProps) {
       window.removeEventListener('beforeunload', flush);
     };
   }, []);
-  const goScreen = (next: Screen) => {
+  const navigate = (next: Screen, docId: string | null) => {
     void getSession().flush();
     setScreen(next);
+    setOpenId(docId);
+    setHistory((h) => {
+      const trimmed = h.slice(0, historyAt + 1);
+      const last = trimmed[trimmed.length - 1];
+      if (last && last.screen === next && last.openId === docId) return h;
+      return [...trimmed, { screen: next, openId: docId }];
+    });
+    setHistoryAt((at) => {
+      const last = history[at];
+      return last && last.screen === next && last.openId === docId ? at : at + 1;
+    });
+  };
+  const goScreen = (next: Screen) => navigate(next, openId);
+  const stepHistory = (delta: number) => {
+    const at = historyAt + delta;
+    const entry = history[at];
+    if (!entry) return;
+    void getSession().flush();
+    setHistoryAt(at);
+    setScreen(entry.screen);
+    setOpenId(entry.openId);
   };
 
   const toggleAiMode = () => {
@@ -554,7 +892,8 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   // one question = two disclosure lines (intent + result), written by askAi
-  const ask = (question: string) => {
+  const ask = (question: string, jumpToInsight = false) => {
+    if (jumpToInsight) navigate('insight', openId);
     setChat((prev) => [...prev, { role: 'user', text: question }]);
     setAsking(true);
     void askAi({ state, question, mode: aiMode, log })
@@ -571,10 +910,7 @@ export function Shell({ webDemo }: ShellProps) {
       });
   };
 
-  const openDoc = (p: PageMeta) => {
-    setOpenId(p.id);
-    setScreen('doc');
-  };
+  const openDoc = (p: PageMeta) => navigate('doc', p.id);
 
   const openByTitle = (title: string) => {
     const target = pageByTitle(state, title);
@@ -594,7 +930,7 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   return (
-    <div className="whoop" style={{ gridTemplateColumns: `${railCollapsed ? 56 : railWidth}px 1fr` }}>
+    <div className="whoop" style={{ gridTemplateColumns: `${railCollapsed ? 56 : railWidth}px 1fr${rightTab ? ' 320px' : ''}` }}>
       <aside className={`whoop-rail${railCollapsed ? ' collapsed' : ''}`}>
         <div className="whoop-rail-top">
           {!railCollapsed && (
@@ -623,6 +959,15 @@ export function Shell({ webDemo }: ShellProps) {
             );
           })}
         </nav>
+        <button
+          className={`whoop-nav-settings${screen === 'settings' ? ' on' : ''}`}
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => goScreen('settings')}
+        >
+          <Settings size={16} aria-hidden />
+          {!railCollapsed && <span>Settings</span>}
+        </button>
         {!railCollapsed && <div className="whoop-files-head">Files</div>}
         {!railCollapsed && (
           <div className="whoop-files">
@@ -648,6 +993,21 @@ export function Shell({ webDemo }: ShellProps) {
       )}
       <main className="whoop-main">
         <header className="whoop-top">
+          <span className="whoop-history">
+            <button className="whoop-icon-btn" aria-label="Back" title="Back" disabled={historyAt === 0} onClick={() => stepHistory(-1)}>
+              <ArrowLeft size={16} aria-hidden />
+            </button>
+            <button
+              className="whoop-icon-btn"
+              aria-label="Forward"
+              title="Forward"
+              disabled={historyAt >= history.length - 1}
+              onClick={() => stepHistory(1)}
+            >
+              <ArrowRight size={16} aria-hidden />
+            </button>
+          </span>
+          <span className="whoop-top-spacer" />
           {demoClock && (
             <span className="whoop-capsule whoop-clock-badge" title="Board maths use this pinned date; seed dates are unchanged">
               Demo date {fmtDate(demoClock)}
@@ -674,6 +1034,14 @@ export function Shell({ webDemo }: ShellProps) {
               Browser storage unavailable — edits last until this tab closes
             </span>
           )}
+          <button
+            className="whoop-icon-btn"
+            aria-label="Toggle side panel"
+            title="Side panel: AI · Notes · Disclosure"
+            onClick={() => setRightTab((t) => (t ? null : 'ai'))}
+          >
+            <PanelRight size={16} aria-hidden />
+          </button>
           {webDemo && (
             <button
               className="whoop-capsule whoop-reset-btn"
@@ -691,6 +1059,17 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           )}
         </header>
+        {screen !== 'insight' && screen !== 'doc' && screen !== 'settings' && !dismissedTips.has(screen) && (
+          <SuggestionBar
+            screen={screen}
+            state={state}
+            today={today}
+            entries={entries.length}
+            chainOk={chainOk}
+            onAsk={(q) => ask(q, true)}
+            onDismiss={() => setDismissedTips((d) => new Set(d).add(screen))}
+          />
+        )}
         {screen === 'insight' && (
           <InsightScreen
             reminders={deriveReminders(state, today)}
@@ -718,6 +1097,14 @@ export function Shell({ webDemo }: ShellProps) {
         )}
         {screen === 'timetable' && <Timetable />}
         {screen === 'disclosure' && <Disclosure />}
+        {screen === 'settings' && (
+          <SettingsScreen
+            mode={aiMode}
+            onToggleMode={toggleAiMode}
+            demoClock={demoClock}
+            onClock={setClock}
+          />
+        )}
         {screen === 'doc' && open && (
           <DocScreen
             key={open.id}
@@ -736,6 +1123,40 @@ export function Shell({ webDemo }: ShellProps) {
           />
         )}
       </main>
+      {rightTab && (
+        <RightPanel
+          tab={rightTab}
+          onTab={setRightTab}
+          onClose={() => setRightTab(null)}
+          chat={chat}
+          busy={asking}
+          mode={aiMode}
+          onAsk={(q) => ask(q)}
+          onOpenSource={(id) => {
+            const target = state.pages[id];
+            if (target) openDoc(target);
+          }}
+          notesPage={pageByTitle(state, 'Tribunal Notes')}
+          notesText={docText(state.docs[pageByTitle(state, 'Tribunal Notes')?.id ?? ''])}
+          onSaveNotes={(text) => {
+            const existing = pageByTitle(state, 'Tribunal Notes');
+            const id = existing?.id ?? newId();
+            if (!existing) run({ type: 'page.create', id, parentId: null, now: Date.now(), title: 'Tribunal Notes' });
+            const doc = {
+              type: 'doc',
+              content: text
+                .split(/\n{2,}/)
+                .filter(Boolean)
+                .map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })),
+            };
+            const result = run({ type: 'page.setDoc', id, doc: doc as never, now: Date.now() });
+            if (result.ok) record('edit', 'Tribunal Notes updated from side panel');
+          }}
+          entries={entries}
+          chainOk={chainOk}
+          onOpenDisclosure={() => goScreen('disclosure')}
+        />
+      )}
     </div>
   );
 

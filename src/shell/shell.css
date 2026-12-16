@@ -101,3 +101,31 @@
 .whoop-export-btn:hover{border-color:#999}
 .whoop-canvas-frame{height:calc(100vh - 150px)}
 .whoop-doc-crumb{font-size:12px;letter-spacing:.04em;color:#999;margin:2px 0 4px}
+/* P3: history, suggestion bar, settings, right panel */
+.whoop-top{justify-content:flex-start}
+.whoop-top-spacer{flex:1}
+.whoop-history{display:flex;gap:2px}
+.whoop-history button:disabled{opacity:.3;cursor:default}
+.whoop-nav-settings{display:flex;align-items:center;gap:9px;text-align:left;border:0;background:none;padding:7px 10px;border-radius:8px;cursor:pointer;font:inherit;flex:none}
+.whoop-nav-settings.on{background:#eceae4;font-weight:600}
+.whoop-rail.collapsed .whoop-nav-settings{justify-content:center}
+.whoop-tip{display:flex;align-items:center;gap:9px;background:#fdf6e0;border:1px solid #ecd9a0;border-radius:10px;padding:8px 12px;margin:12px 0;font-size:13px;color:#5c4a08}
+.whoop-tip-ask{margin-left:auto;text-decoration:underline;font-size:13px;white-space:nowrap}
+.whoop-settings{max-width:760px}
+.whoop-settings h2{font-size:14px;margin:18px 0 8px}
+.whoop-settings h2:first-child{margin-top:0}
+.whoop-badge.level-l3{background:#fbe3e0;color:#8c1d12}
+.whoop-badge.level-l2{background:#fdf3d7;color:#7a5b00}
+.whoop-badge.level-l1{background:#e2f2e4;color:#14532d}
+.whoop-badge.level-l0{background:#eee;color:#555}
+.whoop-right{border-left:1px solid #e2e2de;background:#fff;display:flex;flex-direction:column;min-height:0}
+.whoop-right-tabs{display:flex;align-items:center;gap:2px;padding:10px;border-bottom:1px solid #eee}
+.whoop-right-tabs>button{display:flex;align-items:center;gap:6px;border:0;background:none;padding:6px 9px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px;color:#666}
+.whoop-right-tabs>button.on{background:#eceae4;color:#111;font-weight:600}
+.whoop-right-tabs .whoop-icon-btn{margin-left:auto}
+.whoop-right-body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.whoop-chat-side{flex:1}
+.whoop-chat-side .whoop-msg{max-width:none}
+.whoop-ask-side{max-width:none}
+.whoop-notes{flex:1;min-height:220px;font:inherit;font-size:14px;line-height:1.55;border:1px solid #e2e2de;border-radius:10px;padding:10px;resize:vertical}
+.whoop-right-entry{font-size:13px;line-height:1.45;border-bottom:1px solid #f0f0ec;padding:7px 0}
