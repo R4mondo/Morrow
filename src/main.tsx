@@ -10,35 +10,34 @@ import './app/styles/color.css';
 import './app/styles/palettes.css';
 import './app/styles/blocks.css';
 import 'katex/dist/katex.min.css';
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { sampleCommands } from './core/sample';
-import { emptyOldTrash } from './app/operations';
-import { startRecurring } from './app/recurring';
-import { startReminders } from './app/reminders';
-import { startFormulaAlerts } from './app/formulaAlerts';
-import { WorkspaceSession } from './storage/session';
-import { VaultRepository } from './storage/vaultRepository';
-import { App } from './app/App';
-import { Shell } from './shell/Shell';
-import { Logo } from './app/components/primitives';
-import { VaultChooser } from './app/components/VaultChooser';
-import { QuickCaptureWindow } from './app/components/QuickCaptureWindow';
-import { commitEditors } from './app/editor/commits';
-import { COPY_LEGACY_KEY, copyLegacyInto, legacyPageCount } from './app/legacy';
 import { desktop } from './app/platform/desktop';
-import { newId } from './app/platform/files';
-import { desktopVaultBridge } from './app/platform/vault';
 import { resolvedTheme, getPreferences } from './app/platform/preferences';
-import { toast } from './app/ui';
-import { setSession } from './app/workspace';
+
+// The two shells and the desktop-only boot helpers are lazy chunks: the web
+// demo's first screen should not pay for the old shell, and the desktop app
+// should not pay for the demo seed. Only the branch taken is downloaded.
+const App = lazy(() => import('./app/App').then((m) => ({ default: m.App })));
+const Shell = lazy(() => import('./shell/Shell').then((m) => ({ default: m.Shell })));
+const VaultChooser = lazy(() =>
+  import('./app/components/VaultChooser').then((m) => ({ default: m.VaultChooser })),
+);
+const QuickCaptureWindow = lazy(() =>
+  import('./app/components/QuickCaptureWindow').then((m) => ({ default: m.QuickCaptureWindow })),
+);
+const Logo = lazy(() => import('./app/components/primitives').then((m) => ({ default: m.Logo })));
+
+const WHOOP_SHELL = import.meta.env.VITE_WHOOP_SHELL === '1';
+// index.html is shared with the desktop app; the demo build names itself
+if (WHOOP_SHELL) document.title = 'Whoop Whoop — Aldermere demo (synthetic data only)';
 
 type BootState =
   | { kind: 'loading' }
   | { kind: 'desktopOnly' }
   | { kind: 'error'; message: string }
   | { kind: 'choose'; legacy: number }
-  | { kind: 'ready' };
+  | { kind: 'ready'; webDemo?: { persistent: boolean } };
 
 // the theme is applied before react renders so there is no flash
 document.documentElement.dataset.theme = resolvedTheme(getPreferences().theme);
@@ -52,9 +51,56 @@ window.addEventListener('scroll', () => {
   if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 });
 
+// set only on the web demo path, for the Reset button
+let resetDemo: (() => Promise<void>) | null = null;
+
+async function openWebDemoWorkspace(): Promise<BootState> {
+  // no login, no folder to choose: seed (or reopen) the synthetic Aldermere
+  // case in IndexedDB and land in the five screens. See shell/webDemo.ts.
+  const [{ openWebDemo, resetWebDemo }, { setSession }] = await Promise.all([
+    import('./shell/webDemo'),
+    import('./app/workspace'),
+  ]);
+  const demo = await openWebDemo();
+  setSession(demo.session);
+  resetDemo = () => resetWebDemo(demo.session);
+  return { kind: 'ready', webDemo: { persistent: demo.persistent } };
+}
+
 async function openWorkspace(): Promise<BootState> {
-  // morrow is a desktop app, pages are files in a folder the person chooses
-  if (!desktop?.vault) return { kind: 'desktopOnly' };
+  // morrow is a desktop app, pages are files in a folder the person chooses.
+  // the one exception is the Whoop Whoop web demo build, which seeds its
+  // synthetic case into the browser instead (never a real vault).
+  if (!desktop?.vault) return WHOOP_SHELL ? openWebDemoWorkspace() : { kind: 'desktopOnly' };
+  const [
+    { sampleCommands },
+    { emptyOldTrash },
+    { startRecurring },
+    { startReminders },
+    { startFormulaAlerts },
+    { WorkspaceSession },
+    { VaultRepository },
+    { commitEditors },
+    { COPY_LEGACY_KEY, copyLegacyInto, legacyPageCount },
+    { newId },
+    { desktopVaultBridge },
+    { toast },
+    { setSession },
+  ] = await Promise.all([
+    import('./core/sample'),
+    import('./app/operations'),
+    import('./app/recurring'),
+    import('./app/reminders'),
+    import('./app/formulaAlerts'),
+    import('./storage/session'),
+    import('./storage/vaultRepository'),
+    import('./app/editor/commits'),
+    import('./app/legacy'),
+    import('./app/platform/files'),
+    import('./app/platform/vault'),
+    import('./app/ui'),
+    import('./app/workspace'),
+  ]);
   const vault = await desktop.vault.open();
   if (!vault.ok || !vault.root) return { kind: 'choose', legacy: await legacyPageCount().catch(() => 0) };
   const repository = new VaultRepository(desktopVaultBridge(desktop.vault, vault.root), newId);
@@ -118,12 +164,47 @@ function Boot() {
     };
   }, []);
 
-  if (state.kind === 'ready') return import.meta.env.VITE_WHOOP_SHELL === '1' ? <Shell /> : <App />;
-  if (state.kind === 'choose') return <VaultChooser legacy={state.legacy} />;
+  if (state.kind === 'ready') {
+    if (!WHOOP_SHELL)
+      return (
+        <Suspense fallback={null}>
+          <App />
+        </Suspense>
+      );
+    const webDemo = state.webDemo
+      ? {
+          persistent: state.webDemo.persistent,
+          onReset: () => {
+            void resetDemo?.()
+              .then(() => window.location.reload())
+              .catch((error: unknown) =>
+                window.alert(
+                  `The demo could not be reset (${error instanceof Error ? error.message : String(error)}). Close other tabs with this demo open and try again.`,
+                ),
+              );
+          },
+        }
+      : undefined;
+    return (
+      <Suspense fallback={<div className="boot">{WHOOP_SHELL && <p className="boot-text">Opening the demo case…</p>}</div>}>
+        <Shell webDemo={webDemo} />
+      </Suspense>
+    );
+  }
+  if (state.kind === 'choose')
+    return (
+      <Suspense fallback={null}>
+        <VaultChooser legacy={state.legacy} />
+      </Suspense>
+    );
   return (
     <div className="boot">
-      <Logo size={36} />
-      {state.kind === 'loading' && <p className="boot-text">Opening your workspace</p>}
+      <Suspense fallback={null}>
+        <Logo size={36} />
+      </Suspense>
+      {state.kind === 'loading' && (
+        <p className="boot-text">{WHOOP_SHELL && !desktop?.vault ? 'Opening the demo case…' : 'Opening your workspace'}</p>
+      )}
       {state.kind === 'desktopOnly' && (
         <>
           <h1>Morrow is a desktop app</h1>
@@ -139,9 +220,11 @@ function Boot() {
             <button type="button" className="button primary" onClick={() => window.location.reload()}>
               Try again
             </button>
-            <button type="button" className="button" onClick={() => setState({ kind: 'choose', legacy: 0 })}>
-              Open another folder
-            </button>
+            {desktop?.vault && (
+              <button type="button" className="button" onClick={() => setState({ kind: 'choose', legacy: 0 })}>
+                Open another folder
+              </button>
+            )}
           </div>
         </>
       )}
@@ -156,5 +239,13 @@ declare global {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>{window.__MORROW_CAPTURE__ ? <QuickCaptureWindow /> : <Boot />}</StrictMode>,
+  <StrictMode>
+    {window.__MORROW_CAPTURE__ ? (
+      <Suspense fallback={null}>
+        <QuickCaptureWindow />
+      </Suspense>
+    ) : (
+      <Boot />
+    )}
+  </StrictMode>,
 );

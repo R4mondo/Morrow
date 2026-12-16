@@ -240,10 +240,20 @@ function InsightScreen({
   );
 }
 
+export interface ShellProps {
+  /**
+   * Web try-it demo only: Reset reseeds the synthetic case. Absent on
+   * desktop, where the vault is real and there is nothing to reset.
+   * `persistent: false` means browser storage was unavailable and edits
+   * last only until the tab closes — said on screen, not hidden.
+   */
+  webDemo?: { persistent: boolean; onReset: () => void };
+}
+
 // Whoop Whoop shell (1-week demo build): five screens over the Morrow engine.
 // Edits go through engine commands (page.setProperties / page.create), so
 // they land in the vault files; every edit also appends a disclosure line.
-export function Shell() {
+export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
   const [screen, setScreen] = useState<Screen>('insight');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -388,6 +398,27 @@ export function Shell() {
             AI · {aiMode === 'demo' ? 'Demo' : 'Local'}
           </button>
           <span className="whoop-synthetic">Synthetic data only</span>
+          {webDemo && !webDemo.persistent && (
+            <span className="whoop-capsule whoop-clock-badge" role="status">
+              Browser storage unavailable — edits last until this tab closes
+            </span>
+          )}
+          {webDemo && (
+            <button
+              className="whoop-capsule whoop-reset-btn"
+              title="Delete this browser's demo data and disclosure log, then reseed the synthetic case"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Reset the web demo? Your edits and the demo disclosure log in this browser will be deleted and the synthetic Aldermere case reseeded.',
+                  )
+                )
+                  webDemo.onReset();
+              }}
+            >
+              Reset demo
+            </button>
+          )}
         </header>
         {screen === 'insight' && (
           <InsightScreen

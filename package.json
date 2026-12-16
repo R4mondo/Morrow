@@ -25,6 +25,8 @@
     "dev:web": "vite",
     "build": "tauri build",
     "build:web": "tsc -p tsconfig.json && vite build && npm run build:mcp",
+    "build:whoop-web": "VITE_WHOOP_SHELL=1 npm run build:web",
+    "seed:aldermere": "node scripts/seed-aldermere.mjs",
     "build:mcp": "vite build --config vite.config.mcp.ts",
     "android:init": "tauri android init",
     "android:dev": "tauri android dev",

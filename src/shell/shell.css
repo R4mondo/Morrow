@@ -59,3 +59,5 @@
 .whoop-ask .whoop-input{flex:1;border:0;background:none}
 .whoop-ask-btn{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border:0;border-radius:50%;background:#1c1c1e;color:#fff;cursor:pointer}
 .whoop-ask-btn:disabled{opacity:.35;cursor:default}
+.whoop-reset-btn{cursor:pointer;font:inherit}
+.whoop-reset-btn:hover{border-color:#999}

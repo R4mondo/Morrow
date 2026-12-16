@@ -12,7 +12,9 @@
 
 export const DISCLOSURE_FILE = 'whoop-disclosure.jsonl';
 
-export type DisclosureActor = 'user' | 'ai';
+// 'system' is for the workspace itself (e.g. the web demo seeding its
+// synthetic case) — never for an edit or an AI call, which stay user/ai
+export type DisclosureActor = 'user' | 'ai' | 'system';
 
 export interface DisclosureEntry {
   seq: number;
