@@ -1,3 +1,4 @@
+import { ArrowUp, Sparkles } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
@@ -24,6 +25,8 @@ import {
 import type { Screen } from './data';
 import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, verifyDisclosure } from './disclosure';
 import type { DisclosureEntry } from './disclosure';
+import { askAi, deriveReminders } from './ai';
+import type { AiMode, AskResult, Reminder } from './ai';
 import './shell.css';
 
 // engine components, reused as-is: canvas drag/layout save and the page
@@ -34,6 +37,21 @@ const CanvasView = lazy(() =>
 const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
 
 const DEMO_CLOCK_KEY = 'whoop-demo-today';
+const AI_MODE_KEY = 'whoop-ai-mode';
+
+function readAiMode(): AiMode {
+  try {
+    return localStorage.getItem(AI_MODE_KEY) === 'local' ? 'local' : 'demo';
+  } catch {
+    return 'demo';
+  }
+}
+
+export interface ChatMessage {
+  role: 'user' | 'ai';
+  text: string;
+  result?: AskResult;
+}
 
 function readDemoClock(): string {
   try {
@@ -45,7 +63,15 @@ function readDemoClock(): string {
 
 // top-level (not nested in Shell) so a workspace update after a save does
 // not remount the canvas/editor and drop viewport or focus
-function CanvasScreen({ state, onSave }: { state: WorkspaceState; onSave: (title: string) => void }) {
+function CanvasScreen({
+  state,
+  onSave,
+  onOpenPage,
+}: {
+  state: WorkspaceState;
+  onSave: (title: string) => void;
+  onOpenPage: (id: string) => void;
+}) {
   const boards = canvasPages(state);
   return (
     <section>
@@ -60,6 +86,7 @@ function CanvasScreen({ state, onSave }: { state: WorkspaceState; onSave: (title
                 doc={state.docs[b.id]}
                 editable
                 onSave={() => onSave(displayTitle(b))}
+                onOpenPage={onOpenPage}
               />
             </Suspense>
           </div>
@@ -116,6 +143,103 @@ function DocScreen({
   );
 }
 
+// AI Insight, first screen: Today reminders derived from the vault, then
+// ask-the-vault chat. Every answer shows its sources and where it came
+// from (cloud demo / local Ollama / labelled retrieval fallback / blocked).
+function InsightScreen({
+  reminders,
+  messages,
+  busy,
+  mode,
+  onAsk,
+  onOpenSource,
+  onReminder,
+}: {
+  reminders: Reminder[];
+  messages: ChatMessage[];
+  busy: boolean;
+  mode: AiMode;
+  onAsk: (question: string) => void;
+  onOpenSource: (pageId: string) => void;
+  onReminder: (screen: Reminder['screen']) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const submit = () => {
+    const q = draft.trim();
+    if (!q || busy) return;
+    setDraft('');
+    onAsk(q);
+  };
+  return (
+    <section>
+      <h1>AI Insight</h1>
+      <div className="whoop-card">
+        <h2>Today</h2>
+        {reminders.length === 0 ? (
+          <p className="whoop-muted">Nothing needs attention.</p>
+        ) : (
+          reminders.map((r) => (
+            <p key={r.label} className="whoop-reminder">
+              <button className="whoop-link" onClick={() => onReminder(r.screen)}>
+                {r.label}
+              </button>
+            </p>
+          ))
+        )}
+      </div>
+      <div className="whoop-chat">
+        {messages.map((m, i) =>
+          m.role === 'user' ? (
+            <div key={i} className="whoop-msg whoop-msg-user">
+              {m.text}
+            </div>
+          ) : (
+            <div key={i} className="whoop-msg whoop-msg-ai">
+              <p className="whoop-answer">{m.text}</p>
+              {m.result && m.result.sources.length > 0 && (
+                <div className="whoop-sources">
+                  {m.result.sources.map((s, n) => (
+                    <button
+                      key={`${s.pageId}-${n}`}
+                      className="whoop-source"
+                      title={`${s.title} · ${s.anchor}`}
+                      onClick={() => onOpenSource(s.pageId)}
+                    >
+                      [{n + 1}] {s.title} · {s.anchor}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {m.result && (
+                <p className={m.result.status === 'blocked' || m.result.status === 'unavailable' ? 'whoop-error' : 'whoop-muted'}>
+                  {m.result.provenance}
+                </p>
+              )}
+            </div>
+          ),
+        )}
+        {busy && <p className="whoop-muted">Asking…</p>}
+      </div>
+      <div className="whoop-ask">
+        <Sparkles size={16} aria-hidden />
+        <input
+          className="whoop-input"
+          placeholder={mode === 'demo' ? 'Ask the vault (Demo · synthetic data only)' : 'Ask the vault (Local · Ollama)'}
+          aria-label="Ask the vault"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submit();
+          }}
+        />
+        <button className="whoop-ask-btn" aria-label="Ask" onClick={submit} disabled={!draft.trim() || busy}>
+          <ArrowUp size={16} aria-hidden />
+        </button>
+      </div>
+    </section>
+  );
+}
+
 // Whoop Whoop shell (1-week demo build): five screens over the Morrow engine.
 // Edits go through engine commands (page.setProperties / page.create), so
 // they land in the vault files; every edit also appends a disclosure line.
@@ -128,6 +252,9 @@ export function Shell() {
   const [logError, setLogError] = useState('');
   // demo clock: '' = real today; a pinned date only changes board maths,
   // never the seed data (see data.demoToday)
+  const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [asking, setAsking] = useState(false);
   const [demoClock, setDemoClock] = useState(readDemoClock);
   const today = useMemo(() => demoToday(demoClock), [demoClock]);
   const setClock = (value: string) => {
@@ -178,6 +305,34 @@ export function Shell() {
       .catch((error: unknown) => setLogError(error instanceof Error ? error.message : String(error)));
   };
 
+  const toggleAiMode = () => {
+    const next: AiMode = aiMode === 'demo' ? 'local' : 'demo';
+    setAiMode(next);
+    try {
+      localStorage.setItem(AI_MODE_KEY, next);
+    } catch {
+      // storage unavailable: the switch still applies for this session
+    }
+  };
+
+  // one question = two disclosure lines (intent + result), written by askAi
+  const ask = (question: string) => {
+    setChat((prev) => [...prev, { role: 'user', text: question }]);
+    setAsking(true);
+    void askAi({ state, question, mode: aiMode, log })
+      .then((result) => setChat((prev) => [...prev, { role: 'ai', text: result.answer, result }]))
+      .catch((error: unknown) =>
+        setChat((prev) => [
+          ...prev,
+          { role: 'ai', text: `Could not ask: ${error instanceof Error ? error.message : String(error)}` },
+        ]),
+      )
+      .finally(() => {
+        setAsking(false);
+        void refreshLog();
+      });
+  };
+
   const openDoc = (p: PageMeta) => {
     setOpenId(p.id);
     setScreen('doc');
@@ -224,13 +379,40 @@ export function Shell() {
       <main className="whoop-main">
         <header className="whoop-top">
           {demoClock && <span className="whoop-capsule whoop-clock-badge">Demo clock: {demoClock}</span>}
-          <span className="whoop-capsule">AI · Demo</span>
+          <button
+            className="whoop-capsule whoop-ai-toggle"
+            aria-label={`AI mode ${aiMode === 'demo' ? 'Demo' : 'Local'}, switch to ${aiMode === 'demo' ? 'Local' : 'Demo'}`}
+            title={aiMode === 'demo' ? 'Cloud demo, synthetic data only. Click for Local (Ollama).' : 'Local Ollama, nothing leaves this machine. Click for Demo.'}
+            onClick={toggleAiMode}
+          >
+            AI · {aiMode === 'demo' ? 'Demo' : 'Local'}
+          </button>
           <span className="whoop-synthetic">Synthetic data only</span>
         </header>
-        {screen === 'insight' && <Insight />}
+        {screen === 'insight' && (
+          <InsightScreen
+            reminders={deriveReminders(state, today)}
+            messages={chat}
+            busy={asking}
+            mode={aiMode}
+            onAsk={ask}
+            onOpenSource={(id) => {
+              const target = state.pages[id];
+              if (target) openDoc(target);
+            }}
+            onReminder={(s) => setScreen(s)}
+          />
+        )}
         {screen === 'chronology' && <Chronology />}
         {screen === 'canvas' && (
-          <CanvasScreen state={state} onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)} />
+          <CanvasScreen
+            state={state}
+            onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
+            onOpenPage={(id) => {
+              const target = state.pages[id];
+              if (target) openDoc(target);
+            }}
+          />
         )}
         {screen === 'timetable' && <Timetable />}
         {screen === 'disclosure' && <Disclosure />}
@@ -254,31 +436,6 @@ export function Shell() {
       </main>
     </div>
   );
-
-  function Insight() {
-    const chron = rowsOfTitle(state, 'Chronology');
-    const parent = pageByTitle(state, 'Chronology');
-    const disputed = chron.filter((r) => propLabel(r, parent, 'status') === 'Disputed').length;
-    const tt = rowsOfTitle(state, 'Timetable');
-    const next = nextMilestone(tt, today);
-    const late = overdue(tt, today).length;
-    return (
-      <section>
-        <h1>AI Insight</h1>
-        <div className="whoop-card">
-          <h2>Today</h2>
-          <p>{disputed} disputed events in the chronology need attention.</p>
-          {next && (
-            <p>
-              Next milestone: {displayTitle(next)} in {daysUntil(String(next.properties.due), today)} days.
-            </p>
-          )}
-          {late > 0 && <p>{late} timetable item(s) overdue.</p>}
-          <p className="whoop-muted">Derived from the vault. AI chat arrives Day 4 of the one-week plan.</p>
-        </div>
-      </section>
-    );
-  }
 
   function Select({
     row,

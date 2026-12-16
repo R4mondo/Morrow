@@ -59,7 +59,50 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
 
     // AI Insight first, derived from the vault
     expect(text()).toContain('AI Insight');
-    expect(text()).toContain('disputed events');
+    expect(text()).toContain('disputed chronology events');
+    expect(text()).toContain('AI · Demo');
+    expect(text()).toContain('Synthetic data only');
+
+    // ask the vault: sourced answer, honestly labelled retrieval fallback
+    // (no cloud endpoint is configured in this environment)
+    const askInput = host.querySelector<HTMLInputElement>('input[aria-label="Ask the vault"]')!;
+    const type = async (el: HTMLInputElement, value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(el, value);
+        el.dispatchEvent(new window.Event('input', { bubbles: true }));
+        await sleep(10);
+      });
+    };
+    await type(askInput, 'Which email directed payment of INV-1041 to a new bank account?');
+    await click(host.querySelector('button[aria-label="Ask"]')!);
+    for (let i = 0; i < 50 && !text().includes('not a model answer'); i++) {
+      await act(async () => sleep(20));
+    }
+    expect(text()).toContain('not a model answer');
+    const chip = [...host.querySelectorAll<HTMLButtonElement>('.whoop-msg-ai .whoop-source')].find((b) =>
+      b.textContent?.includes('R-2'),
+    )!;
+    expect(chip).toBeTruthy();
+
+    // source chip opens the document inside the shell; chat survives the trip
+    await click(chip);
+    expect(text()).toContain('R-2 Email Directing Change of Bank Account');
+    await click(button('AI Insight'));
+    expect(text()).toContain('not a model answer');
+
+    // capsule switches to Local; with no Ollama running the failure is honest
+    await click(button('AI · Demo'));
+    expect(text()).toContain('AI · Local');
+    const askInput2 = host.querySelector<HTMLInputElement>('input[aria-label="Ask the vault"]')!;
+    await type(askInput2, 'Which email directed payment of INV-1041 to a new bank account?');
+    await click(host.querySelector('button[aria-label="Ask"]')!);
+    for (let i = 0; i < 100 && !text().includes('Ollama unreachable'); i++) {
+      await act(async () => sleep(50));
+    }
+    expect(text()).toContain('Ollama unreachable');
+    await click(button('AI · Local'));
+    expect(text()).toContain('AI · Demo');
 
     // Chronology: 19 rows, edit one status
     await click(button('Chronology'));
@@ -110,6 +153,19 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await pointer(canvasEl, 'pointerup', 220, 140);
     await act(async () => sleep(600)); // canvas save debounce is 400ms
 
+    // double-clicking a page node opens it in the shell DocScreen, not the
+    // Morrow router (happy-dom has no layout, so elementFromPoint is stubbed)
+    const pageNode = host.querySelector<HTMLElement>('[data-node="f-r2"]')!;
+    const originalFromPoint = document.elementFromPoint;
+    document.elementFromPoint = () => pageNode;
+    await act(async () => {
+      canvasEl.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true, clientX: 10, clientY: 10 }));
+      await sleep(10);
+    });
+    document.elementFromPoint = originalFromPoint;
+    expect(text()).toContain('R-2 Email Directing Change of Bank Account');
+    expect(host.querySelector('.whoop-doc')).toBeTruthy();
+
     // Timetable: board + add an item
     await click(button('Timetable'));
     // seed dates are in 2026 H1, so the board honestly reports overdue items
@@ -153,6 +209,11 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('status Disputed -> Agreed');
     expect(text()).toContain('layout updated');
     expect(text()).toContain('added "Costs submissions"');
+    // both AI questions logged intent + result (Demo fallback, Local failure)
+    expect(text()).toContain('ai.ask');
+    expect(text()).toContain('ai.result');
+    expect(text()).toContain('local retrieval extract');
+    expect(text()).toContain('FAILED');
     expect(host.querySelector('.whoop-main input, .whoop-main select')).toBeNull();
 
     // one-click export downloads Disclosure Log.md and records itself
@@ -176,7 +237,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await session.flush();
     const rowFile = [...vault.files.keys()].find((p) => p.includes('Impersonation email'))!;
     expect(vault.text(rowFile)).toContain('Agreed');
-    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(4);
+    // 4 shell edits + 2 AI questions x intent/result
+    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(8);
     const canvasFile = [...vault.files.keys()].find((p) => p.endsWith('.canvas'))!;
     const diskCanvas = JSON.parse(vault.text(canvasFile)!) as { nodes: { id: string; x: number; y: number }[] };
     const diskIssue1 = diskCanvas.nodes.find((n) => n.id === 'issue1')!;

@@ -153,6 +153,7 @@ export function CanvasView({
   editable,
   embedded = false,
   onSave,
+  onOpenPage,
 }: {
   pageId: PageId;
   doc: DocNode | undefined;
@@ -161,6 +162,9 @@ export function CanvasView({
   embedded?: boolean;
   // called after a layout change has been written back (Whoop shell disclosure log)
   onSave?: () => void;
+  // double-clicking a page node; defaults to the Morrow router. The Whoop
+  // shell passes its own so the document opens inside the shell instead.
+  onOpenPage?: (id: PageId) => void;
 }) {
   // every canvas on screen needs its own arrow head, a shared id breaks once the first one goes away
   const arrowId = `canvas-arrow-${useId().replace(/[^\w-]/g, '')}`;
@@ -835,7 +839,7 @@ export function CanvasView({
     if (nodeElement) {
       const node = data.nodes.find((item) => item.id === nodeElement.dataset.node);
       if (node?.type === 'text') setEditing(node.id);
-      else if (node?.type === 'page') openPage(node.pageId);
+      else if (node?.type === 'page') (onOpenPage ?? openPage)(node.pageId);
       else if (node?.type === 'link') openExternal(node.url);
       else if (node?.type === 'group')
         openDialog({
