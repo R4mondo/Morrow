@@ -251,7 +251,8 @@ async function callOllama(config: AiConfig, question: string, sources: Passage[]
 
 /** extractive answer: quotes the retrieved passages, claims nothing more */
 function fallbackAnswer(sources: Passage[]): string {
-  return sources.map((p, i) => `[${i + 1}] ${p.text}`).join('\n\n');
+  // strip wikilink brackets: raw [[...]] reads as unfinished markup
+  return sources.map((p, i) => `[${i + 1}] ${p.text.replace(/\[\[([^\]]+)\]\]/g, '$1')}`).join('\n\n');
 }
 
 const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);

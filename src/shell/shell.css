@@ -6,6 +6,9 @@
 .whoop-nav button.on,.whoop-files button.on{background:#eceae4;font-weight:600}
 .whoop-files-head{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#999}
 .whoop-files{overflow:auto;display:flex;flex-direction:column;gap:1px;font-size:13px}
+.whoop-files button,.whoop-nav button{flex:none}
+.whoop-disclosure-table td:nth-child(-n+4){white-space:nowrap}
+@media (max-width:900px){.whoop{grid-template-columns:200px 1fr}.whoop-main{padding:16px}.whoop-table{table-layout:fixed}.whoop-table td{padding:7px 6px;font-size:13px;overflow:hidden}.whoop-table select{max-width:100%}.whoop-date{max-width:118px}}
 .whoop-main{overflow:auto;padding:20px 28px;min-width:0}
 .whoop-top{display:flex;gap:10px;align-items:center;justify-content:flex-end}
 .whoop-capsule{border:1px solid #ccc;border-radius:999px;padding:4px 12px;font-size:13px;background:#fff}

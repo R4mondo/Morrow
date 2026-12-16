@@ -278,8 +278,14 @@ export function Shell({ webDemo }: ShellProps) {
   };
   const pages = useMemo(() => livePages(state), [state]);
   const evidence = useMemo(
-    () => pages.filter((p) => p.kind === 'page').sort((a, b) => a.title.localeCompare(b.title)),
-    [pages],
+    () =>
+      pages
+        .filter((p) => p.kind === 'page')
+        // database rows (Chronology/Timetable entries) are not files;
+        // listing them here doubled the rail and buried the evidence
+        .filter((p) => !p.parentId || state.pages[p.parentId]?.kind !== 'database')
+        .sort((a, b) => a.title.localeCompare(b.title)),
+    [pages, state.pages],
   );
   const open = openId ? state.pages[openId] : undefined;
 
@@ -701,7 +707,7 @@ export function Shell({ webDemo }: ShellProps) {
           {entries.length === 0 ? (
             <p className="whoop-muted">No entries yet. Edits and AI actions will appear here and cannot be edited or deleted.</p>
           ) : (
-            <table className="whoop-table">
+            <table className="whoop-table whoop-disclosure-table">
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.seq}>
