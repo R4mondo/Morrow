@@ -1,0 +1,197 @@
+/* Lane C: Chronology timeline, Timetable Gantt, work clock, and the
+   enlarged AI suggestion bar under the screen title. Kept in its own
+   file so parallel visual lanes merge cleanly. */
+
+/* AI suggestion: bigger, directly under the h1 (was a thin strip above
+   the title competing with the top bar) */
+.whoop-main .whoop-tip {
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 14px 18px;
+  margin: 4px 0 18px;
+  border-radius: 12px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.whoop-main .whoop-tip strong { font-size: 16px; }
+.whoop-main .whoop-tip svg { flex: none; }
+.whoop-main .whoop-tip-ask { font-size: 14px; font-weight: 600; }
+
+.ct-screen h1 { margin: 10px 0 6px; font-size: 30px; letter-spacing: -0.01em; }
+.ct-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.ct-head h1 { flex: 1; min-width: 200px; }
+.ct-worktime {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: #55534d; background: #fff;
+  border: 1px solid #e2e2de; border-radius: 999px; padding: 5px 12px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ct-worktime-note { color: #99968e; font-size: 11px; }
+
+/* ---------------------------------------------------------- Chronology */
+.ct-chrono-meta {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  font-size: 13px; color: #77746c; margin: 2px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+.ct-filters { display: inline-flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.ct-filter {
+  font: inherit; font-size: 12px; border: 1px solid #e2e2de; background: #fff;
+  border-radius: 999px; padding: 4px 11px; cursor: pointer; color: #55534d;
+}
+.ct-filter:hover { border-color: #bbb8ae; }
+.ct-filter.on { background: #25466a; border-color: #25466a; color: #fff; font-weight: 600; }
+.ct-filter-disputed.on { background: #8c1d12; border-color: #8c1d12; }
+.ct-filter-to-check.on { background: #7a5b00; border-color: #7a5b00; }
+.ct-filter-agreed.on { background: #14532d; border-color: #14532d; }
+
+.ct-phase { margin: 26px 0 8px; }
+.ct-phase-head {
+  display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 8px; border-bottom: 2px solid #e8e4dc;
+}
+.ct-phase-head h2 { font-size: 18px; margin: 0; }
+.ct-phase-diversion .ct-phase-head { border-bottom-color: #e5b8b2; }
+.ct-phase-diversion .ct-phase-head h2 { color: #8c1d12; }
+.ct-phase-range { font-size: 13px; color: #77746c; font-variant-numeric: tabular-nums; }
+.ct-phase-counts { font-size: 12px; color: #99968e; margin-left: auto; }
+.ct-count-disputed { color: #8c1d12; font-weight: 600; }
+
+.ct-timeline { list-style: none; margin: 0; padding: 6px 0 2px; position: relative; }
+.ct-timeline::before {
+  content: ''; position: absolute; top: 0; bottom: 0;
+  left: 118px; width: 2px; background: #e8e4dc;
+}
+.ct-phase-diversion .ct-timeline::before { background: #efcfc9; }
+.ct-event {
+  position: relative; display: grid;
+  grid-template-columns: 104px 1fr 118px 118px 116px;
+  gap: 14px; align-items: start; padding: 9px 10px 9px 0;
+  border-bottom: 1px solid #f0eee8; border-radius: 8px;
+}
+.ct-event:hover { background: #fff; }
+.ct-event-disputed { background: #fdf3f1; }
+.ct-event-disputed:hover { background: #fbeae6; }
+.ct-dot {
+  position: absolute; left: 112px; top: 16px; width: 10px; height: 10px;
+  border-radius: 50%; background: #fff; border: 2px solid #b9b5aa; z-index: 1;
+}
+.ct-event-agreed .ct-dot { border-color: #4d7c5f; }
+.ct-event-to-check .ct-dot { border-color: #c39a1d; background: #fdf3d7; }
+.ct-event-disputed .ct-dot {
+  border-color: #b3261e; background: #b3261e;
+  box-shadow: 0 0 0 4px rgba(179, 38, 30, 0.16);
+}
+.ct-event-date { text-align: right; padding-right: 26px; padding-top: 2px; }
+.ct-event-date .whoop-date-label { font-variant-numeric: tabular-nums; }
+.ct-event-main { min-width: 0; padding-left: 14px; }
+.ct-event-title { font-size: 15px; font-weight: 550; line-height: 1.35; }
+.ct-event-title:hover { text-decoration: underline; }
+.ct-event-party .whoop-select, .ct-event-status .whoop-select { max-width: 100%; }
+.ct-event-amount {
+  text-align: right; font-variant-numeric: tabular-nums; font-size: 14px;
+  font-weight: 600; color: #33322e; padding-top: 2px;
+}
+.ct-amount-bar {
+  display: block; height: 4px; margin: 5px 0 0 auto; border-radius: 2px;
+  background: #c9b896; min-width: 8px;
+}
+.ct-event-disputed .ct-amount-bar { background: #d98a80; }
+
+@media (max-width: 1100px) {
+  .ct-event { grid-template-columns: 92px 1fr 104px 104px; }
+  .ct-event-amount { display: none; }
+  .ct-timeline::before { left: 106px; }
+  .ct-dot { left: 100px; }
+}
+@media (max-width: 760px) {
+  .ct-event { grid-template-columns: 84px 1fr; }
+  .ct-event-party, .ct-event-status { grid-column: 2; }
+  .ct-timeline::before { left: 98px; }
+  .ct-dot { left: 92px; }
+}
+
+/* ----------------------------------------------------------- Timetable */
+.ct-board { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+.ct-board-main { flex: 1; min-width: 240px; }
+.ct-next { font-size: 17px; margin: 2px 0 4px; }
+.ct-board-counts { margin: 0; }
+.ct-overdue-text { color: #8c1d12; font-weight: 700; }
+.ct-board-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.ct-clock { margin: 0; }
+.ct-view-toggle {
+  display: inline-flex; border: 1px solid #d8d5cc; border-radius: 999px;
+  overflow: hidden; background: #fafaf8;
+}
+.ct-view-toggle button {
+  font: inherit; font-size: 13px; border: 0; background: none;
+  padding: 6px 16px; cursor: pointer; color: #66635c;
+}
+.ct-view-toggle button.on { background: #25466a; color: #fff; font-weight: 600; }
+
+.ct-stage h2 { margin: 24px 0 8px; font-size: 16px; }
+.ct-stage:first-of-type h2 { margin-top: 16px; }
+.ct-due-label { font-size: 11px; color: #99968e; font-variant-numeric: tabular-nums; }
+.ct-due-label.overdue { color: #8c1d12; font-weight: 700; }
+
+.ct-gantt {
+  background: #fff; border: 1px solid #e2e2de; border-radius: 12px;
+  padding: 14px 18px 10px; margin: 12px 0; overflow-x: auto;
+}
+.ct-gantt-axis, .ct-gantt-row {
+  display: grid; grid-template-columns: 230px minmax(320px, 1fr) 128px;
+  gap: 16px; align-items: center; min-width: 720px;
+}
+.ct-gantt-axis { padding-bottom: 8px; border-bottom: 1px solid #eee9df; }
+.ct-gantt-ticks { position: relative; height: 30px; }
+.ct-tick {
+  position: absolute; top: 14px; transform: translateX(-50%);
+  font-size: 11px; color: #99968e; white-space: nowrap;
+}
+.ct-tick::before {
+  content: ''; position: absolute; left: 50%; top: -8px;
+  width: 1px; height: 6px; background: #d8d5cc;
+}
+.ct-today-tag {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  color: #fff; background: #b3261e; border-radius: 999px; padding: 1px 7px;
+  white-space: nowrap; z-index: 2;
+}
+.ct-gantt-row { padding: 10px 0; border-bottom: 1px solid #f0eee8; }
+.ct-gantt-row:last-of-type { border-bottom: 0; }
+.ct-gantt-label { min-width: 0; }
+.ct-gantt-title {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 14px; font-weight: 550; line-height: 1.3;
+}
+.ct-diamond {
+  flex: none; width: 9px; height: 9px; background: #3d2c7a;
+  transform: rotate(45deg); border-radius: 1px;
+}
+.ct-gantt-row.overdue .ct-diamond { background: #b3261e; }
+.ct-gantt-row.done .ct-gantt-title { color: #99968e; text-decoration: line-through; }
+.ct-gantt-sub { display: block; font-size: 11px; color: #99968e; margin-top: 2px; }
+.ct-gantt-track { position: relative; height: 26px; }
+.ct-gridline {
+  position: absolute; top: -10px; bottom: -10px; width: 1px; background: #f0eee8;
+}
+.ct-today-line {
+  position: absolute; top: -12px; bottom: -12px; width: 2px;
+  background: rgba(179, 38, 30, 0.55); z-index: 1;
+}
+.ct-bar {
+  position: absolute; top: 5px; height: 16px; border-radius: 8px;
+  background: #b9c9dc; border: 1px solid #8fa9c4; min-width: 6px;
+}
+.ct-bar.milestone { background: #25466a; border-color: #25466a; }
+.ct-gantt-row.overdue .ct-bar {
+  background: repeating-linear-gradient(
+    -45deg, #e5a49c 0 6px, #d98a80 6px 12px
+  );
+  border-color: #b3261e;
+}
+.ct-gantt-row.done .ct-bar { background: #cfe3d4; border-color: #9dbfa8; }
+.ct-gantt-due { text-align: right; }
+.ct-gantt-due .ct-due-label { display: block; margin-top: 1px; }
+.ct-gantt-note { font-size: 11px; color: #b0ada4; margin: 8px 0 2px; min-width: 720px; }

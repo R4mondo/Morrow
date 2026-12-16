@@ -47,7 +47,11 @@ describe('web demo shell sweep', () => {
 
     // Chronology: 19 seeded rows, edit one status
     await click(button('Chronology'));
-    expect(host.querySelectorAll('.whoop-table tbody tr')).toHaveLength(19);
+    expect(host.querySelectorAll('.ct-event')).toHaveLength(19);
+    expect(host.querySelectorAll('.ct-phase')).toHaveLength(4);
+    expect(text()).toContain('The contested payment');
+    expect(text()).toContain('Worked on this case');
+    expect(text()).toContain('local count');
     const status = [...host.querySelectorAll<HTMLSelectElement>('select')].find(
       (s) =>
         s.getAttribute('aria-label')?.includes('Impersonation') &&

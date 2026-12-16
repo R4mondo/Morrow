@@ -42,7 +42,6 @@ import {
   daysUntil,
   demoToday,
   docText,
-  dueToday,
   fmtDate,
   naturalTitle,
   stripDatePrefix,
@@ -53,8 +52,6 @@ import {
   pageByTitle,
   propLabel,
   rowsOfTitle,
-  sourceLinks,
-  todayKey,
 } from './data';
 import type { FileNode, Screen } from './data';
 import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown } from './disclosure';
@@ -81,6 +78,7 @@ import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename } from './fileops';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
+import { ChronologyView, TimetableView, useCaseWorkTime } from './ChronoTimetable';
 import './shell.css';
 import './polish-layout.css';
 import './polish-nav.css';
@@ -164,6 +162,7 @@ function readChat(): ChatMessage[] {
 // top-level (not nested in Shell) so a workspace update after a save does
 // not remount the canvas/editor and drop viewport or focus
 function CanvasScreen({
+  suggestion,
   state,
   boardId,
   onBoardChange,
@@ -172,6 +171,7 @@ function CanvasScreen({
   onCreate,
   onRename,
 }: {
+  suggestion?: React.ReactNode;
   state: WorkspaceState;
   boardId: string | null;
   onBoardChange: (id: string | null) => void;
@@ -188,6 +188,7 @@ function CanvasScreen({
   return (
     <section className="whoop-canvas-screen">
       <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
+      {suggestion}
       <CanvasTabs
         canvases={boards.map((b) => ({ id: b.id, title: displayTitle(b), cardCount: cardCount(b.id) }))}
         activeId={active?.id ?? null}
@@ -505,6 +506,7 @@ export interface ShellProps {
 // they land in the vault files; every edit also appends a disclosure line.
 export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
+  const workTime = useCaseWorkTime();
   const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('chronology');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -1143,6 +1145,19 @@ export function Shell({ webDemo }: ShellProps) {
       {count !== undefined && <span className="whoop-section-count">{count}</span>}
     </button>
   );
+  // AI suggestion sits enlarged directly under each screen's title
+  const suggestionFor = (s: Screen) =>
+    !dismissedTips.has(s) ? (
+      <SuggestionBar
+        screen={s}
+        state={state}
+        today={today}
+        entries={entries.length}
+        chainOk={chainOk}
+        onAsk={(q) => ask(q, true)}
+        onDismiss={() => setDismissedTips((d) => new Set(d).add(s))}
+      />
+    ) : null;
 
   return (
     <div ref={rootRef} className={`whoop ${rootClass(focus)}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen }) }}>
@@ -1396,20 +1411,10 @@ export function Shell({ webDemo }: ShellProps) {
         {logError && screen !== 'disclosure' && (
           <p className="whoop-error" role="alert">{logError}</p>
         )}
-        {screen !== 'doc' && screen !== 'settings' && !dismissedTips.has(screen) && (
-          <SuggestionBar
-            screen={screen}
-            state={state}
-            today={today}
-            entries={entries.length}
-            chainOk={chainOk}
-            onAsk={(q) => ask(q, true)}
-            onDismiss={() => setDismissedTips((d) => new Set(d).add(screen))}
-          />
-        )}
         {screen === 'chronology' && <Chronology />}
         {screen === 'canvas' && (
           <CanvasScreen
+            suggestion={suggestionFor('canvas')}
             state={state}
             boardId={canvasBoardId}
             onBoardChange={setCanvasBoardId}
@@ -1557,189 +1562,64 @@ export function Shell({ webDemo }: ShellProps) {
     const parent = pageByTitle(state, 'Chronology');
     const rows = rowsOfTitle(state, 'Chronology');
     return (
-      <section>
-        <h1>Chronology</h1>
-        <table className="whoop-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Event</th>
-              <th>Party</th>
-              <th>Status</th>
-              <th className="whoop-amount">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td className="whoop-nowrap">
-                  <DateCell
-                    value={String(r.properties.date ?? '')}
-                    label={`${displayTitle(r)} date`}
-                    onChange={(v) => editProp('Chronology', r, parent, 'date', v)}
-                  />
-                </td>
-                <td>
-                  <button className="whoop-link" onClick={() => openDoc(r)}>
-                    {stripDatePrefix(displayTitle(r))}
-                  </button>
-                  <div className="whoop-sources">
-                    {sourceLinks(r).map((title) => (
-                      <button key={title} className="whoop-source" onClick={() => openByTitle(title)}>
-                        {title}
-                      </button>
-                    ))}
-                  </div>
-                </td>
-                <td>
-                  <Select row={r} parent={parent} propKey="party" screenName="Chronology" />
-                </td>
-                <td>
-                  <span className={`whoop-badge ${propLabel(r, parent, 'status').toLowerCase().replace(' ', '-')}`}>
-                    <Select row={r} parent={parent} propKey="status" screenName="Chronology" />
-                  </span>
-                </td>
-                <td className="whoop-amount">
-                  {typeof r.properties.amount === 'number' ? `£${r.properties.amount.toLocaleString('en-GB')}` : ''}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <ChronologyView
+        rows={rows}
+        parent={parent}
+        suggestion={suggestionFor('chronology')}
+        work={workTime}
+        onOpenRow={openDoc}
+        onOpenSource={openByTitle}
+        renderSelect={(r, propKey) => (
+          <Select row={r} parent={parent} propKey={propKey} screenName="Chronology" />
+        )}
+        renderDate={(r, value, label) => (
+          <DateCell
+            value={value}
+            label={label}
+            onChange={(v) => editProp('Chronology', r, parent, 'date', v)}
+          />
+        )}
+      />
     );
   }
 
   function Timetable() {
     const parent = pageByTitle(state, 'Timetable');
     const rows = rowsOfTitle(state, 'Timetable');
-    const next = nextMilestone(rows, today);
-    const dueNow = dueToday(rows, today);
-    const late = overdue(rows, today);
-    const stages = optionsOf(parent, 'stage');
-    const [title, setTitle] = useState('');
-    const [due, setDue] = useState('');
-    const [stage, setStage] = useState(stages[0]?.id ?? '');
-    const [owner, setOwner] = useState(optionsOf(parent, 'owner')[0]?.id ?? '');
-
-    const addItem = () => {
-      if (!parent || !title.trim() || !due) return;
-      guardedEdit(() => {
-      const result = run({
-        type: 'page.create',
-        id: newId(),
-        parentId: parent.id,
-        now: Date.now(),
-        title: title.trim(),
-        properties: { due, stage, owner, status: 'todo', milestone: false },
-      });
-      if (!result.ok) return;
-      record('create', `Timetable: added "${title.trim()}" due ${due}`);
-      setTitle('');
-      setDue('');
-      });
-    };
-
     return (
-      <section>
-        <h1>Timetable</h1>
-        <div className="whoop-card">
-          {next ? (
-            <p>
-              <strong>{daysUntil(String(next.properties.due), today)} days</strong> to {stripDatePrefix(displayTitle(next))} (
-              {fmtDate(String(next.properties.due))})
-            </p>
-          ) : (
-            <p>No upcoming milestone.</p>
-          )}
-          <p className="whoop-muted">
-            {dueNow.length} due today · {late.length} overdue
-          </p>
-          <p className="whoop-clock">
-            <label>
-              Today{' '}
-              <input
-                className="whoop-date"
-                type="date"
-                aria-label="Demo clock today"
-                value={demoClock || todayKey(today)}
-                onChange={(e) => setClock(e.target.value)}
-              />
-            </label>{' '}
-            {demoClock ? (
-              <>
-                <span className="whoop-muted">demo date pinned — seed dates unchanged</span>{' '}
-                <button className="whoop-link whoop-clock-reset" onClick={() => setClock('')}>
-                  Use real today
-                </button>
-              </>
-            ) : (
-              <span className="whoop-muted">real today</span>
-            )}
-          </p>
-        </div>
-        {stages.map((s) => {
-          const inStage = rows.filter((r) => r.properties.stage === s.id);
-          if (!inStage.length) return null;
-          return (
-            <div key={s.id}>
-              <h2>{s.name}</h2>
-              <table className="whoop-table">
-                <tbody>
-                  {inStage.map((r) => (
-                    <tr key={r.id} className={daysUntil(String(r.properties.due ?? ''), today) < 0 && r.properties.status !== 'done' ? 'whoop-late' : ''}>
-                      <td className="whoop-nowrap">
-                        <DateCell
-                          value={String(r.properties.due ?? '')}
-                          label={`${displayTitle(r)} due`}
-                          onChange={(v) => editProp('Timetable', r, parent, 'due', v)}
-                        />
-                      </td>
-                      <td>
-                        {stripDatePrefix(displayTitle(r))}
-                        {r.properties.milestone === true && <span className="whoop-badge milestone">Milestone</span>}
-                      </td>
-                      <td>
-                        <Select row={r} parent={parent} propKey="owner" screenName="Timetable" />
-                      </td>
-                      <td>
-                        <Select row={r} parent={parent} propKey="status" screenName="Timetable" />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        })}
-        <div className="whoop-card whoop-add">
-          <input
-            className="whoop-input"
-            placeholder="New item"
-            aria-label="New timetable item title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
+      <TimetableView
+        rows={rows}
+        parent={parent}
+        today={today}
+        demoClock={demoClock}
+        onClock={setClock}
+        suggestion={suggestionFor('timetable')}
+        work={workTime}
+        onAdd={({ title, due, stage, owner }) => {
+          if (!parent) return;
+          guardedEdit(() => {
+          const result = run({
+            type: 'page.create',
+            id: newId(),
+            parentId: parent.id,
+            now: Date.now(),
+            title,
+            properties: { due, stage, owner, status: 'todo', milestone: false },
+          });
+          if (result.ok) record('create', `Timetable: added "${title}" due ${due}`);
+          });
+        }}
+        renderSelect={(r, propKey) => (
+          <Select row={r} parent={parent} propKey={propKey} screenName="Timetable" />
+        )}
+        renderDate={(r, value, label) => (
+          <DateCell
+            value={value}
+            label={label}
+            onChange={(v) => editProp('Timetable', r, parent, 'due', v)}
           />
-          <input className="whoop-date" type="date" aria-label="New item due date" value={due} onChange={(e) => setDue(e.target.value)} />
-          <select className="whoop-select" aria-label="New item stage" value={stage} onChange={(e) => setStage(e.target.value)}>
-            {stages.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-          <select className="whoop-select" aria-label="New item owner" value={owner} onChange={(e) => setOwner(e.target.value)}>
-            {optionsOf(parent, 'owner').map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-          <button className="whoop-add-btn" onClick={addItem} disabled={!title.trim() || !due}>
-            Add
-          </button>
-        </div>
-      </section>
+        )}
+      />
     );
   }
 
@@ -1764,6 +1644,7 @@ export function Shell({ webDemo }: ShellProps) {
     return (
       <section>
         <h1>Disclosure</h1>
+        {suggestionFor('disclosure')}
         <div className="whoop-card">
           <p className="whoop-muted">
             Append-only · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}

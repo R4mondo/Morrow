@@ -106,7 +106,11 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
 
     // Chronology: 19 rows, edit one status
     await click(button('Chronology'));
-    expect(host.querySelectorAll('.whoop-table tbody tr')).toHaveLength(19);
+    expect(host.querySelectorAll('.ct-event')).toHaveLength(19);
+    expect(host.querySelectorAll('.ct-phase')).toHaveLength(4);
+    expect(text()).toContain('The contested payment');
+    expect(text()).toContain('Worked on this case');
+    expect(text()).toContain('local count');
     const status = [...host.querySelectorAll<HTMLSelectElement>('select')].find(
       (s) => s.getAttribute('aria-label')?.includes('Impersonation') && s.getAttribute('aria-label')?.endsWith('status'),
     )!;
@@ -174,6 +178,12 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('7 days');
     expect(text()).toContain('0 overdue');
     expect(text()).toContain('Demo date 9 Jan 2026');
+    // Gantt is the default board: milestone bars + today line, list one toggle away
+    expect(host.querySelectorAll('.ct-bar')).toHaveLength(5);
+    expect(host.querySelector('.ct-today-line')).toBeTruthy();
+    await click(button('List'));
+    expect(text()).toContain('Pleadings');
+    await click(button('Gantt'));
     await click(button('Use real today'));
     expect(text()).not.toContain('Demo date');
     expect(text()).toMatch(/overdue/);
