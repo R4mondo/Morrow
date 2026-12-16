@@ -71,3 +71,32 @@
 .whoop-insight .whoop-ask{position:sticky;bottom:12px;box-shadow:0 4px 18px rgba(0,0,0,.07)}
 .whoop-msg-ai .whoop-source{max-width:none;white-space:normal;text-align:left;line-height:1.35}
 .whoop-save{font-size:12px;color:#8a8a84;min-width:44px;text-align:right}
+/* P2 shell form: icon nav, collapsible/draggable rail, Cmd+K, table heads */
+.whoop-rail{position:relative}
+.whoop-rail-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.whoop-icon-btn{display:flex;border:0;background:none;padding:5px;border-radius:7px;cursor:pointer;color:#666}
+.whoop-icon-btn:hover{background:#eceae4;color:#111}
+.whoop-rail.collapsed{align-items:center;padding:16px 8px}
+.whoop-nav button{display:flex;align-items:center;gap:9px}
+.whoop-rail.collapsed .whoop-nav button{justify-content:center;padding:8px}
+.whoop-search-btn{display:flex;align-items:center;gap:8px;border:1px solid #e2e2de;background:#fafaf8;border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit;font-size:13px;color:#777}
+.whoop-search-btn kbd{margin-left:auto;font:11px ui-monospace,monospace;color:#aaa}
+.whoop-rail.collapsed .whoop-search-btn{justify-content:center}
+.whoop-rail-drag{position:absolute;top:0;right:-3px;width:6px;height:100%;cursor:col-resize;z-index:5}
+.whoop-rail-drag:hover{background:rgba(0,0,0,.08)}
+.whoop-search-backdrop{position:fixed;inset:0;background:rgba(28,28,30,.32);z-index:50;display:flex;justify-content:center;align-items:flex-start;padding-top:12vh}
+.whoop-search{background:#fff;border-radius:14px;width:min(560px,92vw);box-shadow:0 18px 50px rgba(0,0,0,.25);overflow:hidden}
+.whoop-search-box{display:flex;align-items:center;gap:9px;padding:13px 16px;border-bottom:1px solid #eee;color:#888}
+.whoop-search-box input{flex:1;border:0;outline:none;font:inherit;font-size:15px}
+.whoop-search-results{display:flex;flex-direction:column;max-height:46vh;overflow:auto;padding:6px}
+.whoop-search-results button{text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.whoop-search-results button.on{background:#eceae4}
+.whoop-table th{text-align:left;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:#999;padding:9px 12px;border-bottom:1px solid #e2e2de;font-weight:600}
+.whoop-amount{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}
+.whoop-nowrap{white-space:nowrap}
+.whoop-date-label{font-size:13px;color:#444}
+.whoop-date-label:hover{text-decoration:underline}
+.whoop-board-name{font-size:15px;font-weight:500;margin-left:8px}
+.whoop-export-btn{display:inline-flex;align-items:center;gap:6px;margin-left:10px;font:inherit;font-size:13px;border:1px solid #ccc;background:#fff;color:#333;border-radius:8px;padding:4px 12px;cursor:pointer}
+.whoop-export-btn:hover{border-color:#999}
+.whoop-canvas-frame{height:calc(100vh - 150px)}

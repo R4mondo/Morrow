@@ -77,7 +77,7 @@ describe('web demo shell sweep', () => {
     await act(async () => sleep(50));
     await click(button('Disclosure'));
     expect(text()).toContain('hash chain verified');
-    expect(text()).toContain('demo.seed');
+    expect(text()).toContain('Demo seed');
     expect(text()).toContain('status Disputed -> Agreed');
     expect(host.querySelector('.whoop-main input, .whoop-main select')).toBeNull();
 

@@ -212,8 +212,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('layout updated');
     expect(text()).toContain('added "Costs submissions"');
     // both AI questions logged intent + result (Demo fallback, Local failure)
-    expect(text()).toContain('ai.ask');
-    expect(text()).toContain('ai.result');
+    expect(text()).toContain('AI question');
+    expect(text()).toContain('AI answer');
     expect(text()).toContain('local retrieval extract');
     expect(text()).toContain('FAILED');
     expect(host.querySelector('.whoop-main input, .whoop-main select')).toBeNull();

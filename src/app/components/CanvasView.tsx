@@ -154,6 +154,7 @@ export function CanvasView({
   embedded = false,
   onSave,
   onOpenPage,
+  minInitialZoom = 0,
 }: {
   pageId: PageId;
   doc: DocNode | undefined;
@@ -165,6 +166,9 @@ export function CanvasView({
   // double-clicking a page node; defaults to the Morrow router. The Whoop
   // shell passes its own so the document opens inside the shell instead.
   onOpenPage?: (id: PageId) => void;
+  // floor for the opening fit only (Whoop shell: fit-all can open at 41%
+  // and unreadable); the toolbar fit still shows everything
+  minInitialZoom?: number;
 }) {
   // every canvas on screen needs its own arrow head, a shared id breaks once the first one goes away
   const arrowId = `canvas-arrow-${useId().replace(/[^\w-]/g, '')}`;
@@ -328,7 +332,7 @@ export function CanvasView({
     setSelected(new Set());
   };
 
-  const fit = () => {
+  const fit = (initial = false) => {
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect || data.nodes.length === 0) {
       setView({ x: 80, y: 80, zoom: 1 });
@@ -338,13 +342,8 @@ export function CanvasView({
     const minY = Math.min(...data.nodes.map((node) => node.y));
     const maxX = Math.max(...data.nodes.map((node) => node.x + node.width));
     const maxY = Math.max(...data.nodes.map((node) => node.y + node.height));
-    const zoom = Math.min(
-      MAX_ZOOM,
-      Math.max(
-        MIN_ZOOM,
-        Math.min((rect.width - 120) / (maxX - minX || 1), (rect.height - 120) / (maxY - minY || 1), 1.2),
-      ),
-    );
+    const fitted = Math.min((rect.width - 120) / (maxX - minX || 1), (rect.height - 120) / (maxY - minY || 1), 1.2);
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, initial ? Math.max(fitted, minInitialZoom) : fitted));
     setView({
       zoom,
       x: rect.width / 2 - ((minX + maxX) / 2) * zoom,
@@ -428,7 +427,7 @@ export function CanvasView({
 
   // start fitted to what is on the canvas
   useEffect(() => {
-    fit();
+    fit(true);
     // only when the canvas first opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId]);
@@ -1220,7 +1219,7 @@ export function CanvasView({
           className="icon-button"
           title={t('canvas.fitEverythingInView')}
           aria-label={t('canvas.fitEverythingInView')}
-          onClick={fit}
+          onClick={() => fit()}
         >
           <Maximize size={16} />
         </button>

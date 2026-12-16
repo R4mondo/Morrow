@@ -1,4 +1,15 @@
-import { ArrowUp, Sparkles } from 'lucide-react';
+import {
+  ArrowUp,
+  CalendarClock,
+  Download,
+  ListOrdered,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ScrollText,
+  Search,
+  Sparkles,
+} from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
@@ -15,6 +26,8 @@ import {
   docText,
   dueToday,
   fmtDate,
+  naturalTitle,
+  stripDatePrefix,
   livePages,
   nextMilestone,
   optionsOf,
@@ -40,6 +53,25 @@ const CanvasView = lazy(() =>
 const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
 
 const DEMO_CLOCK_KEY = 'whoop-demo-today';
+const RAIL_WIDTH_KEY = 'whoop-rail-width';
+const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
+
+const NAV_ICONS: Record<string, typeof Sparkles> = {
+  insight: Sparkles,
+  chronology: ListOrdered,
+  canvas: Network,
+  timetable: CalendarClock,
+  disclosure: ScrollText,
+};
+
+function readRailWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(RAIL_WIDTH_KEY));
+    return v >= 200 && v <= 420 ? v : 280;
+  } catch {
+    return 280;
+  }
+}
 const AI_MODE_KEY = 'whoop-ai-mode';
 
 function readAiMode(): AiMode {
@@ -80,10 +112,11 @@ function CanvasScreen({
   const boards = canvasPages(state);
   return (
     <section>
-      <h1>Canvas</h1>
       {boards.map((b) => (
         <div key={b.id}>
-          <h2>{displayTitle(b)}</h2>
+          <h1>
+            Canvas <span className="whoop-muted whoop-board-name">{displayTitle(b)}</span>
+          </h1>
           <div className="whoop-canvas-frame">
             <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
               <CanvasView
@@ -92,6 +125,7 @@ function CanvasScreen({
                 editable
                 onSave={() => onSave(displayTitle(b))}
                 onOpenPage={onOpenPage}
+                minInitialZoom={0.65}
               />
             </Suspense>
           </div>
@@ -115,9 +149,11 @@ function DocScreen({
   onOpen: (id: string) => void;
   onCommit: () => void;
 }) {
+  const firstHeading = doc?.content?.find((n) => n.type === 'heading');
+  const editorHasTitle = firstHeading && docText(firstHeading).trim() === displayTitle(page);
   return (
     <article className="whoop-doc">
-      <h1>{displayTitle(page)}</h1>
+      {!editorHasTitle && <h1>{displayTitle(page)}</h1>}
       <div className="whoop-editor">
         <Suspense fallback={<pre>{docText(doc) || '(empty)'}</pre>}>
           <PageEditor
@@ -145,6 +181,104 @@ function DocScreen({
         </div>
       )}
     </article>
+  );
+}
+
+// date shown tribunal-style (14 Feb 2025); click to edit with the native
+// picker, so the stored ISO value never changes format
+function DateCell({
+  value,
+  label,
+  onChange,
+}: {
+  value: string;
+  label: string;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (editing)
+    return (
+      <input
+        className="whoop-date"
+        type="date"
+        autoFocus
+        aria-label={label}
+        value={value}
+        onChange={(e) => {
+          if (e.target.value) onChange(e.target.value);
+          setEditing(false);
+        }}
+        onBlur={() => setEditing(false)}
+      />
+    );
+  return (
+    <button className="whoop-link whoop-date-label" title="Click to change date" aria-label={`${label}: ${fmtDate(value)}`} onClick={() => setEditing(true)}>
+      {fmtDate(value)}
+    </button>
+  );
+}
+
+// Cmd+K: search titles and body text across the vault, Enter opens
+function SearchOverlay({
+  pages,
+  onOpen,
+  onClose,
+}: {
+  pages: { id: string; title: string; text: string }[];
+  onOpen: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? pages
+        .map((p) => ({
+          ...p,
+          score: (p.title.toLowerCase().includes(q) ? 2 : 0) + (p.text.toLowerCase().includes(q) ? 1 : 0),
+        }))
+        .filter((p) => p.score > 0)
+        .sort((a, b) => b.score - a.score || naturalTitle(a.title, b.title))
+        .slice(0, 12)
+    : pages.slice(0, 12);
+  return (
+    <div className="whoop-search-backdrop" onClick={onClose}>
+      <div className="whoop-search" role="dialog" aria-label="Search the vault" onClick={(e) => e.stopPropagation()}>
+        <div className="whoop-search-box">
+          <Search size={16} aria-hidden />
+          <input
+            autoFocus
+            aria-label="Search the vault"
+            placeholder="Search files and content…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') onClose();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActive((a) => Math.min(a + 1, results.length - 1));
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(a - 1, 0));
+              }
+              if (e.key === 'Enter' && results[active]) onOpen(results[active].id);
+            }}
+          />
+        </div>
+        <div className="whoop-search-results">
+          {results.map((r, i) => (
+            <button key={r.id} className={i === active ? 'on' : ''} onMouseEnter={() => setActive(i)} onClick={() => onOpen(r.id)}>
+              {r.title}
+            </button>
+          ))}
+          {results.length === 0 && <p className="whoop-muted">No match in this vault.</p>}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -273,6 +407,56 @@ export function Shell({ webDemo }: ShellProps) {
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [asking, setAsking] = useState(false);
   const [demoClock, setDemoClock] = useState(readDemoClock);
+  const [railWidth, setRailWidth] = useState(readRailWidth);
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(RAIL_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const toggleRail = () => {
+    setRailCollapsed((c) => {
+      try {
+        localStorage.setItem(RAIL_COLLAPSED_KEY, c ? '0' : '1');
+      } catch {
+        // session-only
+      }
+      return !c;
+    });
+  };
+  const dragRail = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = railWidth;
+    const move = (ev: PointerEvent) => {
+      const w = Math.min(420, Math.max(200, startW + ev.clientX - startX));
+      setRailWidth(w);
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const w = Math.min(420, Math.max(200, startW + ev.clientX - startX));
+      try {
+        localStorage.setItem(RAIL_WIDTH_KEY, String(w));
+      } catch {
+        // session-only
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const today = useMemo(() => demoToday(demoClock), [demoClock]);
   const setClock = (value: string) => {
     setDemoClock(value);
@@ -290,7 +474,7 @@ export function Shell({ webDemo }: ShellProps) {
         // database rows (Chronology/Timetable entries) are not files;
         // listing them here doubled the rail and buried the evidence
         .filter((p) => !p.parentId || state.pages[p.parentId]?.kind !== 'database')
-        .sort((a, b) => a.title.localeCompare(b.title)),
+        .sort((a, b) => naturalTitle(displayTitle(a), displayTitle(b))),
     [pages, state.pages],
   );
   const open = openId ? state.pages[openId] : undefined;
@@ -409,26 +593,58 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   return (
-    <div className="whoop">
-      <aside className="whoop-rail">
-        <div className="whoop-vault">Aldermere v. Vostrel</div>
-        <div className="whoop-vault-sub">Synthetic demo case · CC BY 4.0</div>
-        <nav className="whoop-nav">
-          {SCREENS.map((s) => (
-            <button key={s.id} className={screen === s.id ? 'on' : ''} onClick={() => setScreen(s.id)}>
-              {s.label}
-            </button>
-          ))}
-        </nav>
-        <div className="whoop-files-head">Files</div>
-        <div className="whoop-files">
-          {evidence.map((p) => (
-            <button key={p.id} title={displayTitle(p)} className={openId === p.id ? 'on' : ''} onClick={() => openDoc(p)}>
-              {displayTitle(p)}
-            </button>
-          ))}
+    <div className="whoop" style={{ gridTemplateColumns: `${railCollapsed ? 56 : railWidth}px 1fr` }}>
+      <aside className={`whoop-rail${railCollapsed ? ' collapsed' : ''}`}>
+        <div className="whoop-rail-top">
+          {!railCollapsed && (
+            <div>
+              <div className="whoop-vault">Aldermere v. Vostrel</div>
+              <div className="whoop-vault-sub">Synthetic demo case · CC BY 4.0</div>
+            </div>
+          )}
+          <button className="whoop-icon-btn" aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRail}>
+            {railCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+          </button>
         </div>
+        <button className="whoop-search-btn" aria-label="Search (Cmd+K)" title="Search (Cmd+K)" onClick={() => setSearchOpen(true)}>
+          <Search size={15} aria-hidden />
+          {!railCollapsed && <span>Search</span>}
+          {!railCollapsed && <kbd>⌘K</kbd>}
+        </button>
+        <nav className="whoop-nav">
+          {SCREENS.map((s) => {
+            const Icon = NAV_ICONS[s.id] ?? Sparkles;
+            return (
+              <button key={s.id} className={screen === s.id ? 'on' : ''} aria-label={s.label} title={s.label} onClick={() => goScreen(s.id)}>
+                <Icon size={16} aria-hidden />
+                {!railCollapsed && <span>{s.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+        {!railCollapsed && <div className="whoop-files-head">Files</div>}
+        {!railCollapsed && (
+          <div className="whoop-files">
+            {evidence.map((p) => (
+              <button key={p.id} title={displayTitle(p)} className={openId === p.id ? 'on' : ''} onClick={() => openDoc(p)}>
+                {displayTitle(p)}
+              </button>
+            ))}
+          </div>
+        )}
+        {!railCollapsed && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
+      {searchOpen && (
+        <SearchOverlay
+          pages={evidence.map((p) => ({ id: p.id, title: displayTitle(p), text: docText(state.docs[p.id]) }))}
+          onClose={() => setSearchOpen(false)}
+          onOpen={(id) => {
+            const target = state.pages[id];
+            setSearchOpen(false);
+            if (target) openDoc(target);
+          }}
+        />
+      )}
       <main className="whoop-main">
         <header className="whoop-top">
           {demoClock && (
@@ -557,21 +773,28 @@ export function Shell({ webDemo }: ShellProps) {
       <section>
         <h1>Chronology</h1>
         <table className="whoop-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Event</th>
+              <th>Party</th>
+              <th>Status</th>
+              <th className="whoop-amount">Amount</th>
+            </tr>
+          </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td>
-                  <input
-                    className="whoop-date"
-                    type="date"
-                    aria-label={`${displayTitle(r)} date`}
+                <td className="whoop-nowrap">
+                  <DateCell
                     value={String(r.properties.date ?? '')}
-                    onChange={(e) => editProp('Chronology', r, parent, 'date', e.target.value)}
+                    label={`${displayTitle(r)} date`}
+                    onChange={(v) => editProp('Chronology', r, parent, 'date', v)}
                   />
                 </td>
                 <td>
                   <button className="whoop-link" onClick={() => openDoc(r)}>
-                    {displayTitle(r)}
+                    {stripDatePrefix(displayTitle(r))}
                   </button>
                   <div className="whoop-sources">
                     {sourceLinks(r).map((title) => (
@@ -588,6 +811,9 @@ export function Shell({ webDemo }: ShellProps) {
                   <span className={`whoop-badge ${propLabel(r, parent, 'status').toLowerCase().replace(' ', '-')}`}>
                     <Select row={r} parent={parent} propKey="status" screenName="Chronology" />
                   </span>
+                </td>
+                <td className="whoop-amount">
+                  {typeof r.properties.amount === 'number' ? `£${r.properties.amount.toLocaleString('en-GB')}` : ''}
                 </td>
               </tr>
             ))}
@@ -631,8 +857,8 @@ export function Shell({ webDemo }: ShellProps) {
         <div className="whoop-card">
           {next ? (
             <p>
-              <strong>{daysUntil(String(next.properties.due), today)} days</strong> to {displayTitle(next)} (
-              {String(next.properties.due)})
+              <strong>{daysUntil(String(next.properties.due), today)} days</strong> to {stripDatePrefix(displayTitle(next))} (
+              {fmtDate(String(next.properties.due))})
             </p>
           ) : (
             <p>No upcoming milestone.</p>
@@ -673,17 +899,15 @@ export function Shell({ webDemo }: ShellProps) {
                 <tbody>
                   {inStage.map((r) => (
                     <tr key={r.id} className={daysUntil(String(r.properties.due ?? ''), today) < 0 && r.properties.status !== 'done' ? 'whoop-late' : ''}>
-                      <td>
-                        <input
-                          className="whoop-date"
-                          type="date"
-                          aria-label={`${displayTitle(r)} due`}
+                      <td className="whoop-nowrap">
+                        <DateCell
                           value={String(r.properties.due ?? '')}
-                          onChange={(e) => editProp('Timetable', r, parent, 'due', e.target.value)}
+                          label={`${displayTitle(r)} due`}
+                          onChange={(v) => editProp('Timetable', r, parent, 'due', v)}
                         />
                       </td>
                       <td>
-                        {displayTitle(r)}
+                        {stripDatePrefix(displayTitle(r))}
                         {r.properties.milestone === true && <span className="whoop-badge milestone">Milestone</span>}
                       </td>
                       <td>
@@ -731,7 +955,15 @@ export function Shell({ webDemo }: ShellProps) {
   }
 
   function Disclosure() {
-    const logPage = pageByTitle(state, 'Disclosure Log');
+    const actorLabel: Record<string, string> = { user: 'You', ai: 'AI', system: 'System' };
+    const kindLabel: Record<string, string> = {
+      edit: 'Edit',
+      create: 'Created',
+      export: 'Export',
+      'ai.ask': 'AI question',
+      'ai.result': 'AI answer',
+      'demo.seed': 'Demo seed',
+    };
     const exportLog = async () => {
       // fresh read so the export never lags the screen; the export itself
       // is then recorded as the next line (it appears in the next export)
@@ -747,8 +979,8 @@ export function Shell({ webDemo }: ShellProps) {
           <p className="whoop-muted">
             Append-only log · {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · hash chain{' '}
             {chainOk === null ? 'checking…' : chainOk ? 'verified' : 'BROKEN'}{' '}
-            <button className="whoop-add-btn whoop-export-btn" onClick={() => void exportLog()}>
-              Export Disclosure Log.md
+            <button className="whoop-export-btn" onClick={() => void exportLog()}>
+              <Download size={14} aria-hidden /> Export Disclosure Log.md
             </button>
           </p>
           {logError && <p className="whoop-error">{logError}</p>}
@@ -761,8 +993,8 @@ export function Shell({ webDemo }: ShellProps) {
                   <tr key={e.seq}>
                     <td>{e.seq}</td>
                     <td>{e.ts.slice(0, 16).replace('T', ' ')}</td>
-                    <td>{e.actor}</td>
-                    <td>{e.kind}</td>
+                    <td title={e.actor}>{actorLabel[e.actor] ?? e.actor}</td>
+                    <td title={e.kind}>{kindLabel[e.kind] ?? e.kind}</td>
                     <td>{e.summary}</td>
                     <td className="whoop-hash" title={e.hash}>
                       {e.hash.slice(0, 8)}
@@ -773,11 +1005,6 @@ export function Shell({ webDemo }: ShellProps) {
             </table>
           )}
         </div>
-        {logPage && (
-          <div className="whoop-card">
-            <pre>{docText(state.docs[logPage.id])}</pre>
-          </div>
-        )}
       </section>
     );
   }
