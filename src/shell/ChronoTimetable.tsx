@@ -27,8 +27,8 @@ import {
   fmtWorkTime,
   ganttModel,
   parseWorkTime,
-} from './chronoTimetable';
-import type { WorkTime } from './chronoTimetable';
+} from './chronoTimeMath';
+import type { WorkTime } from './chronoTimeMath';
 import './polish-chrono-timetable.css';
 
 // ------------------------------------------------------------- work clock

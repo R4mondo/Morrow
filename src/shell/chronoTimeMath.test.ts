@@ -7,7 +7,7 @@ import {
   fmtWorkTime,
   ganttModel,
   parseWorkTime,
-} from './chronoTimetable';
+} from './chronoTimeMath';
 
 const page = (id: string, title: string, extra: Partial<PageMeta> = {}): PageMeta =>
   ({
