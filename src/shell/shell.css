@@ -100,3 +100,4 @@
 .whoop-export-btn{display:inline-flex;align-items:center;gap:6px;margin-left:10px;font:inherit;font-size:13px;border:1px solid #ccc;background:#fff;color:#333;border-radius:8px;padding:4px 12px;cursor:pointer}
 .whoop-export-btn:hover{border-color:#999}
 .whoop-canvas-frame{height:calc(100vh - 150px)}
+.whoop-doc-crumb{font-size:12px;letter-spacing:.04em;color:#999;margin:2px 0 4px}

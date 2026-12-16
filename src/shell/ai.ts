@@ -26,7 +26,7 @@
 import { linksInDoc } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
-import { daysUntil, docText, dueToday, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle } from './data';
+import { daysUntil, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
 
 export type AiMode = 'demo' | 'local';
@@ -268,7 +268,7 @@ export function extractQuote(p: Passage): string {
         if (key === 'amount' && /^\d+$/.test(value)) return `£${Number(value).toLocaleString('en-GB')}`;
         if (key === 'date' || key === 'due') return value;
         if (key === 'source') return ''; // the source chip already links it
-        return value;
+        return value.charAt(0).toUpperCase() + value.slice(1);
       })
       .filter(Boolean);
     return facts.join(' · ');
@@ -413,7 +413,7 @@ export function deriveReminders(state: WorkspaceState, today: Date): Reminder[] 
   if (next) {
     const days = daysUntil(String(next.properties.due), today);
     out.push({
-      label: `${displayTitle(next)} in ${days} day${days === 1 ? '' : 's'} (${String(next.properties.due)})`,
+      label: `${stripDatePrefix(displayTitle(next))} in ${days} day${days === 1 ? '' : 's'} (${fmtDate(String(next.properties.due))})`,
       screen: 'timetable',
     });
   }

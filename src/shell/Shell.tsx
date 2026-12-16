@@ -150,10 +150,11 @@ function DocScreen({
   onCommit: () => void;
 }) {
   const firstHeading = doc?.content?.find((n) => n.type === 'heading');
-  const editorHasTitle = firstHeading && docText(firstHeading).trim() === displayTitle(page);
   return (
     <article className="whoop-doc">
-      {!editorHasTitle && <h1>{displayTitle(page)}</h1>}
+      {/* the editor carries the document's own heading; the shell title is
+          a small breadcrumb, not a second headline */}
+      {firstHeading ? <div className="whoop-doc-crumb">{displayTitle(page)}</div> : <h1>{displayTitle(page)}</h1>}
       <div className="whoop-editor">
         <Suspense fallback={<pre>{docText(doc) || '(empty)'}</pre>}>
           <PageEditor
