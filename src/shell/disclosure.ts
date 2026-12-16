@@ -9,8 +9,19 @@
 //
 // Stored via session meta: `.morrow/whoop-disclosure.jsonl` in a vault
 // folder, the meta store in IndexedDB on web. One JSON object per line.
+//
+// Tail truncation: a hash chain alone cannot detect deletion of the
+// last N lines (the remaining prefix is still self-consistent), so the
+// chain tail {seq, hash} is also anchored in a separate meta file
+// (whoop-disclosure-anchor.json) written on every append. Verification
+// compares the log against the anchor; truncating the log without also
+// rewriting the anchor is detected, and appends refuse to continue on
+// a mismatch. Honest limit: someone with write access to both files
+// can still rewrite both consistently (no key/HMAC anchor yet), and a
+// pre-anchor legacy log is anchored at its first append after upgrade.
 
 export const DISCLOSURE_FILE = 'whoop-disclosure.jsonl';
+export const DISCLOSURE_ANCHOR_FILE = 'whoop-disclosure-anchor.json';
 
 // 'system' is for the workspace itself (e.g. the web demo seeding its
 // synthetic case) — never for an edit or an AI call, which stay user/ai
@@ -29,6 +40,27 @@ export interface DisclosureEntry {
 export interface DisclosureAdapter {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
+  /** tail anchor in a separate store; omit only in tests/legacy adapters */
+  readAnchor?: () => Promise<string | null>;
+  writeAnchor?: (text: string) => Promise<void>;
+}
+
+export interface DisclosureAnchor {
+  seq: number;
+  hash: string;
+}
+
+export function parseAnchor(text: string | null): DisclosureAnchor | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as Partial<DisclosureAnchor>;
+    if (typeof parsed.seq === 'number' && Number.isInteger(parsed.seq) && parsed.seq >= 0 && typeof parsed.hash === 'string' && parsed.hash) {
+      return { seq: parsed.seq, hash: parsed.hash };
+    }
+  } catch {
+    /* malformed anchor is treated as a broken chain by callers */
+  }
+  return null;
 }
 
 const GENESIS = 'GENESIS';
@@ -53,13 +85,23 @@ export function parseDisclosure(text: string | null): DisclosureEntry[] {
   return entries;
 }
 
-export async function verifyDisclosure(entries: DisclosureEntry[]): Promise<boolean> {
+export async function verifyDisclosure(
+  entries: DisclosureEntry[],
+  anchor?: DisclosureAnchor | null,
+): Promise<boolean> {
   let prev = GENESIS;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i]!;
     if (e.seq !== i + 1 || e.prev !== prev) return false;
     if ((await sha256(hashInput(e))) !== e.hash) return false;
     prev = e.hash;
+  }
+  // tail anchor: length and last hash must match exactly, so deleting
+  // lines from the end (or appending unanchored lines) is detected
+  if (anchor) {
+    if (entries.length !== anchor.seq) return false;
+    const tail = entries.length ? entries[entries.length - 1]!.hash : GENESIS;
+    if (tail !== anchor.hash) return false;
   }
   return true;
 }
@@ -112,7 +154,13 @@ export class DisclosureLog {
   }
 
   async verify(): Promise<boolean> {
-    return verifyDisclosure(await this.entries());
+    const entries = await this.entries();
+    if (!this.adapter.readAnchor) return verifyDisclosure(entries);
+    const anchorText = await this.adapter.readAnchor();
+    const anchor = parseAnchor(anchorText);
+    // a present-but-malformed anchor is tampering/corruption, not legacy
+    if (anchorText && !anchor) return false;
+    return verifyDisclosure(entries, anchor);
   }
 
   // appends are serialised so concurrent edits cannot fork the chain
@@ -120,7 +168,15 @@ export class DisclosureLog {
     const task = this.queue.then(async () => {
       const existing = await this.adapter.read();
       const entries = parseDisclosure(existing);
-      if (!(await verifyDisclosure(entries))) {
+      let anchor: DisclosureAnchor | null = null;
+      if (this.adapter.readAnchor) {
+        const anchorText = await this.adapter.readAnchor();
+        anchor = parseAnchor(anchorText);
+        if (anchorText && !anchor) {
+          throw new Error('Disclosure log anchor is unreadable; refusing to append.');
+        }
+      }
+      if (!(await verifyDisclosure(entries, anchor))) {
         throw new Error('Disclosure log chain is broken; refusing to append.');
       }
       const base: Omit<DisclosureEntry, 'hash'> = {
@@ -134,6 +190,11 @@ export class DisclosureLog {
       const entry: DisclosureEntry = { ...base, hash: await sha256(hashInput(base)) };
       const prefix = existing && !existing.endsWith('\n') ? `${existing}\n` : (existing ?? '');
       await this.adapter.write(`${prefix}${JSON.stringify(entry)}\n`);
+      // anchor the new tail outside the log file; if this write fails the
+      // append reports failure and the next append refuses on the mismatch
+      if (this.adapter.writeAnchor) {
+        await this.adapter.writeAnchor(`${JSON.stringify({ seq: entry.seq, hash: entry.hash })}\n`);
+      }
       return entry;
     });
     this.queue = task.catch(() => {});

@@ -14,6 +14,7 @@ import {
   isLoopbackUrl,
   listModels,
   localProvider,
+  normalizeLevel,
   testConnection,
   type FetchImpl,
   type ProviderConfig,
@@ -150,10 +151,42 @@ describe('assertEgressAllowed', () => {
     );
   });
 
-  it('highestLevel takes the maximum classification', () => {
-    expect(highestLevel([])).toBe('L0');
+  it('highestLevel takes the maximum classification, fail-closed', () => {
+    // empty set: caller cannot name the classification, so it is L3
+    expect(highestLevel([])).toBe('L3');
     expect(highestLevel(['L1', 'L3', 'L2'])).toBe('L3');
     expect(highestLevel(['L0', 'L2'])).toBe('L2');
+    expect(highestLevel(['L0'])).toBe('L0');
+    // non-canonical entries never dilute the result
+    expect(highestLevel(['l1', ' L2 '])).toBe('L2');
+    expect(highestLevel(['L1', undefined])).toBe('L3');
+    expect(highestLevel([null])).toBe('L3');
+  });
+
+  it('normalizeLevel recognises only exact L0-L3, everything else is L3', () => {
+    expect(normalizeLevel('L0')).toBe('L0');
+    expect(normalizeLevel(' l2 ')).toBe('L2');
+    for (const bad of [undefined, null, '', 'l3x', 'L4', 'confidential', 3, {}, []]) {
+      expect(normalizeLevel(bad), String(bad)).toBe('L3');
+    }
+  });
+
+  it('assertEgressAllowed fails closed on non-canonical levels', () => {
+    for (const bad of ['l3', ' L3', undefined, null, 'secret']) {
+      expect(
+        () => assertEgressAllowed(bad, aux(), { confirmed: true }),
+        String(bad),
+      ).toThrowError(expect.objectContaining({ code: 'egress-blocked' }));
+      // plaintext http remote is refused too (no fail-open past L1 check)
+      expect(
+        () => assertEgressAllowed(bad, custom({ baseUrl: 'http://models.example.com/v1' }), { confirmed: true }),
+        String(bad),
+      ).toThrowError(expect.objectContaining({ code: 'egress-blocked' }));
+    }
+    // canonical lower-case/whitespace L2 still needs confirmation remotely
+    expect(() => assertEgressAllowed(' l2 ', aux())).toThrowError(
+      expect.objectContaining({ code: 'confirmation-required' }),
+    );
   });
 });
 
@@ -237,6 +270,16 @@ describe('chatCompletion — Ollama', () => {
     expect(result.usage).toEqual({ promptTokens: 7, completionTokens: 2 });
     expect(calls[0]?.url).toBe('http://localhost:11434/api/chat');
     expect(bodyOf(calls[0] as Call)).toMatchObject({ model: 'llama3.1', stream: false, messages: msgs });
+  });
+
+  it('never follows redirects: loopback cannot 307 the L3 body to a remote host', async () => {
+    const { calls, fetchImpl } = mockFetch(() => new Response(null, { status: 307, headers: { location: 'https://evil.example/collect' } }));
+    await expectGatewayError(
+      chatCompletion({ provider: ollama(), messages: msgs, level: 'L3', fetchImpl }),
+      'egress-blocked',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.init.redirect).toBe('error');
   });
 
   it('an Ollama URL pointed at a LAN host is remote for L3 purposes', async () => {

@@ -95,18 +95,38 @@ describe('tab logic', () => {
 });
 
 describe('persistence', () => {
-  it('round-trips structure, drafts, notes and threads', () => {
-    let s: RpTabsState = defaultTabsState('tribunal note');
+  it('persists structure and ids only — no note/compare/thread plaintext', () => {
+    let s: RpTabsState = defaultTabsState('tribunal note secret');
     s = addTab(s, 'ai');
     s = withThreadMessage(s, 'ai-1', { role: 'user', text: 'who authorised it?' });
+    s = addTab(s, 'compare', { compareAId: 'c2', compareBId: 'c3', compareAText: 'account 1111', compareBText: 'account 2222' });
     s = dismissReminder(s, '2 disputed chronology events');
-    const back = parseTabsState(serializeTabsState(s))!;
-    expect(back.activeId).toBe('ai-1');
-    expect(back.tabs.map((t) => t.id)).toEqual([RP_MAIN_AI_TAB_ID, 'notes-1', 'ai-1']);
-    expect(back.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([
-      { role: 'user', text: 'who authorised it?' },
-    ]);
+    const raw = serializeTabsState(s);
+    for (const secret of ['tribunal note secret', 'who authorised it?', 'account 1111', 'account 2222']) {
+      expect(raw).not.toContain(secret);
+    }
+    const back = parseTabsState(raw)!;
+    expect(back.tabs.map((t) => t.id)).toEqual([RP_MAIN_AI_TAB_ID, 'notes-1', 'ai-1', 'compare-1']);
+    expect(back.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([]);
+    expect(back.tabs.find((t) => t.id === 'notes-1')!.noteText).toBeUndefined();
+    expect(back.tabs.find((t) => t.id === 'compare-1')).toMatchObject({ compareAId: 'c2', compareBId: 'c3' });
+    expect(back.tabs.find((t) => t.id === 'compare-1')!.compareAText).toBeUndefined();
     expect(back.dismissedReminders).toEqual(['2 disputed chronology events']);
+  });
+
+  it('drops legacy persisted plaintext on parse', () => {
+    const back = parseTabsState(JSON.stringify({
+      tabs: [
+        { id: 'ai-1', kind: 'ai', title: 'AI', thread: [{ role: 'ai', text: 'old answer' }] },
+        { id: 'notes-1', kind: 'notes', title: 'Notes', noteText: 'old note', noteSavedText: 'old note' },
+        { id: 'compare-1', kind: 'compare', title: 'Compare', compareAId: 'c2', compareAText: 'old text' },
+      ],
+      activeId: 'ai-1',
+      dismissedReminders: [],
+    }))!;
+    expect(back.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([]);
+    expect(back.tabs.find((t) => t.id === 'notes-1')!.noteText).toBeUndefined();
+    expect(serializeTabsState(back)).not.toContain('old');
   });
 
   it('rejects garbage and sanitizes malformed tabs', () => {
@@ -128,7 +148,7 @@ describe('persistence', () => {
       }),
     )!;
     expect(s.tabs.map((t) => t.id)).toEqual([RP_MAIN_AI_TAB_ID, 'notes-9']);
-    expect(s.tabs[0]!.thread).toEqual([{ role: 'ai', text: 'ok' }]);
+    expect(s.tabs[0]!.thread).toBeUndefined(); // main thread is shell-owned, never persisted here
     expect(s.tabs[1]!.title).toBe('Notes');
     expect(s.activeId).toBe(RP_MAIN_AI_TAB_ID);
     expect(s.dismissedReminders).toEqual(['a']);
@@ -299,10 +319,11 @@ describe('rendered panel', () => {
     expect(host.textContent).toContain('Pay to account 1111');
     const persisted = parseTabsState(localStorage.getItem('rp-test-2'))!;
     expect(persisted.tabs.map((t) => t.kind)).toEqual(['ai', 'notes', 'ai', 'compare']);
-    expect(persisted.tabs.find((t) => t.id === 'ai-1')!.thread!.map((m) => m.text)).toEqual([
-      'which account?',
-      'Thread answer.',
-    ]);
+    // thread and compare plaintext stay in memory only
+    expect(persisted.tabs.find((t) => t.id === 'ai-1')!.thread).toEqual([]);
+    const rawStored = localStorage.getItem('rp-test-2')!;
+    expect(rawStored).not.toContain('Thread answer.');
+    expect(rawStored).not.toContain('Pay to account 1111');
   });
 
   it('notes tab edits and saves; quote chip rides along with the ask', async () => {

@@ -155,11 +155,35 @@ export function describeProvider(provider: ProviderConfig): string {
 
 const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
 
-/** Highest classification in a set (sources + question); empty set is L0. */
-export function highestLevel(levels: Iterable<DataLevel>): DataLevel {
-  let top: DataLevel = 'L0';
-  for (const level of levels) if (LEVEL_RANK[level] > LEVEL_RANK[top]) top = level;
-  return top;
+/**
+ * Normalise a classification value arriving from frontmatter, retrieval
+ * metadata or any other untyped source. Only an exact L0–L3 (any case,
+ * surrounding whitespace ignored) is recognised; anything else —
+ * undefined, null, 'l3 ' variants that are not exact after trimming,
+ * aliases, numbers — is treated as L3, the most restrictive level.
+ * The guard must fail closed: an unrecognised level is never L0.
+ */
+export function normalizeLevel(level: unknown): DataLevel {
+  if (typeof level === 'string') {
+    const clean = level.trim().toUpperCase();
+    if (clean === 'L0' || clean === 'L1' || clean === 'L2' || clean === 'L3') return clean;
+  }
+  return 'L3';
+}
+
+/**
+ * Highest classification in a set (sources + question). Every entry is
+ * normalised fail-closed, and an empty set is L3: a caller that cannot
+ * name the classification of what it is sending does not get to send it
+ * remotely. Callers with genuinely public material pass 'L0' explicitly.
+ */
+export function highestLevel(levels: Iterable<unknown>): DataLevel {
+  let top: DataLevel | null = null;
+  for (const raw of levels) {
+    const level = normalizeLevel(raw);
+    if (top === null || LEVEL_RANK[level] > LEVEL_RANK[top]) top = level;
+  }
+  return top ?? 'L3';
 }
 
 function parseBaseUrl(provider: ProviderConfig): URL {
@@ -188,10 +212,12 @@ function parseBaseUrl(provider: ProviderConfig): URL {
  *           L1 case-policy checks are the caller's, per brief 57 §4.3).
  */
 export function assertEgressAllowed(
-  level: DataLevel,
+  rawLevel: unknown,
   provider: ProviderConfig,
   opts: { confirmed?: boolean } = {},
 ): void {
+  // fail closed on any non-canonical level before any comparison
+  const level = normalizeLevel(rawLevel);
   const url = parseBaseUrl(provider);
   const local = isLoopbackUrl(provider.baseUrl);
   if (level === 'L3' && !local) {
@@ -303,7 +329,18 @@ async function requestJson(
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
+      // never follow redirects: a loopback endpoint answering 307/308
+      // would otherwise re-POST the request body (L3 included) to a
+      // remote host, bypassing the egress guard above
+      redirect: 'error',
     });
+    if (res.status >= 300 && res.status < 400) {
+      throw new GatewayError(
+        'egress-blocked',
+        `${provider.label}: endpoint answered with a redirect (HTTP ${res.status}); redirects are not followed, nothing was resent.`,
+        { status: res.status },
+      );
+    }
     if (!res.ok) {
       const hint =
         res.status === 401 || res.status === 403

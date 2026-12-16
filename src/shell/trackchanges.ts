@@ -37,6 +37,8 @@
 // suggestion landing is logged as the AI. Nothing here writes anywhere —
 // callers own persistence (DocScreen state / vault) and the log append.
 
+import type { DocNode } from '../core/model';
+
 export type RevisionKind = 'insert' | 'delete' | 'replace';
 export type RevisionSource = 'ai' | 'user';
 /** Word's display modes: All Markup / No Markup (final) / Original. */
@@ -586,4 +588,70 @@ export function colorForAuthor(author: string | undefined): { fg: string; bg: st
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   return AUTHOR_PALETTE[hash % AUTHOR_PALETTE.length]!;
+}
+
+// ------------------------------------------------------------ doc write-back
+
+/**
+ * Apply a resolved-revision plain text back onto the structured doc
+ * without rebuilding it: only the changed span (common prefix/suffix
+ * diff between the base text the revisions were made against and the
+ * resolved text) is replaced, inside the single text node that carries
+ * it. Headings, lists, tables, links and marks elsewhere survive.
+ *
+ * Returns null — caller must refuse the write-back rather than fall
+ * back to a whole-document rebuild — when the changed span is not
+ * found exactly once inside one text node (span crosses node
+ * boundaries, is ambiguous, or the doc changed shape underneath).
+ * Staleness (doc text no longer equals the base) is the caller's check
+ * before calling this.
+ */
+export function applyPlainTextChangeToDoc(
+  doc: DocNode,
+  basePlain: string,
+  nextPlain: string,
+): DocNode | null {
+  if (basePlain === nextPlain) return doc;
+  let prefix = 0;
+  const maxPrefix = Math.min(basePlain.length, nextPlain.length);
+  while (prefix < maxPrefix && basePlain[prefix] === nextPlain[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < basePlain.length - prefix &&
+    suffix < nextPlain.length - prefix &&
+    basePlain[basePlain.length - 1 - suffix] === nextPlain[nextPlain.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const oldSpan = basePlain.slice(prefix, basePlain.length - suffix);
+  const newSpan = nextPlain.slice(prefix, nextPlain.length - suffix);
+
+  // What to find in a text node, and what to put in its place. A pure
+  // insertion (the common AI-suggestion shape: words added before an
+  // unchanged run) anchors on the surrounding context instead.
+  let needle = oldSpan;
+  let replacement = newSpan;
+  if (!oldSpan) {
+    const before = basePlain.slice(Math.max(0, prefix - 40), prefix).split('\n').pop() ?? '';
+    const after = basePlain.slice(prefix, prefix + 40).split('\n')[0] ?? '';
+    if (!before && !after) return null;
+    needle = before + after;
+    replacement = before + newSpan + after;
+  }
+
+  const clone: DocNode = JSON.parse(JSON.stringify(doc)) as DocNode;
+  const carriers: DocNode[] = [];
+  const walk = (node: DocNode) => {
+    if (typeof node.text === 'string' && node.text.includes(needle)) carriers.push(node);
+    node.content?.forEach(walk);
+  };
+  walk(clone);
+  // exactly one occurrence in exactly one node, or refuse
+  const occurrences = carriers.reduce(
+    (n, node) => n + (node.text!.split(needle).length - 1),
+    0,
+  );
+  if (carriers.length !== 1 || occurrences !== 1) return null;
+  carriers[0]!.text = carriers[0]!.text!.replace(needle, replacement);
+  return clone;
 }

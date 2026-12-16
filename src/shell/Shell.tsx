@@ -52,16 +52,17 @@ import {
   todayKey,
 } from './data';
 import type { FileNode, Screen } from './data';
-import { DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, verifyDisclosure } from './disclosure';
-import type { DisclosureEntry } from './disclosure';
+import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown } from './disclosure';
+import type { DisclosureActor, DisclosureEntry } from './disclosure';
 import { askAi } from './ai';
 import type { AiMode, AskResult } from './ai';
-import { RightPanelTabs, composeAskQuestion } from './rightpanel';
+import { RightPanelTabs } from './rightpanel';
+import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
 import { CanvasTabs, CanvasEmptyGuide, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { applyPlainTextChangeToDoc, applySuggestion, plainText as revisionPlainText } from './trackchanges';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename } from './fileops';
 import { readSession, writeSession, decideRestore } from './session';
@@ -124,13 +125,14 @@ function readDemoClock(): string {
 }
 
 function readChat(): ChatMessage[] {
+  // AI answers and questions are case content: they are not persisted to
+  // localStorage. Clear any legacy plaintext copy and start in-memory.
   try {
-    const raw = localStorage.getItem(CHAT_KEY);
-    const parsed = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
-    return Array.isArray(parsed) ? parsed.slice(-50) : [];
+    localStorage.removeItem(CHAT_KEY);
   } catch {
-    return [];
+    // storage unavailable: nothing to clear
   }
+  return [];
 }
 
 // top-level (not nested in Shell) so a workspace update after a save does
@@ -263,16 +265,21 @@ function DateCell({
 // plain text back through page.setDoc, every decision is disclosed.
 function DocRevisions({ page, text, onEvent, onAcceptText }: {
   page: PageMeta; text: string;
-  onEvent: (summary: string) => void;
-  onAcceptText: (plain: string) => void;
+  onEvent: (summary: string, actor: DisclosureActor) => void;
+  /** resolves false when the write-back was refused (stale/unsafe/log) */
+  onAcceptText: (plain: string, baseText: string) => Promise<boolean>;
 }) {
   const [marked, setMarked] = useState<string | null>(null);
+  const [baseText, setBaseText] = useState<string | null>(null);
+  const [refused, setRefused] = useState('');
   const current = marked ?? text;
   const suggest = () => {
     const r = applySuggestion(current, 'Vostrel requested', 'An email purporting to be from Vostrel requested', 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' });
     if (r.ok) {
+      if (marked === null) setBaseText(text);
       setMarked(r.text);
-      onEvent(`AI revision suggested in "${displayTitle(page)}": attribution wording`);
+      setRefused('');
+      onEvent(`AI revision suggested in "${displayTitle(page)}": attribution wording`, 'ai');
     }
   };
   return (
@@ -280,13 +287,28 @@ function DocRevisions({ page, text, onEvent, onAcceptText }: {
       <button className="whoop-capsule" onClick={suggest} title="AI checks attribution wording and proposes a tracked revision">
         AI · Check attribution
       </button>
+      {refused && <p className="whoop-error" role="alert">{refused}</p>}
       <RevisionBar text={current} title="Revisions"
         onChange={(next, event) => {
+          if (marked === null) setBaseText(text);
           setMarked(next);
-          onEvent(event.summary);
-          if (!next.includes('{--') && !next.includes('{++')) onAcceptText(revisionPlainText(next));
+          onEvent(event.summary, event.actor);
+          if (!next.includes('{--') && !next.includes('{++')) {
+            void onAcceptText(revisionPlainText(next), baseText ?? text).then((ok) => {
+            if (ok) {
+              setMarked(null);
+              setBaseText(null);
+              setRefused('');
+            } else {
+              // refused: keep the document as-is, drop the stale markup
+              setMarked(null);
+              setBaseText(null);
+              setRefused('Revision not written back: the document changed since the revision was made, or the change could not be applied safely. Nothing was overwritten — re-check the text and suggest again.');
+            }
+            });
+          }
         }}
-        onRevisionEvent={(event) => onEvent(event.summary)} />
+        onRevisionEvent={(event) => onEvent(event.summary, event.actor)} />
     </div>
   );
 }
@@ -443,15 +465,10 @@ export function Shell({ webDemo }: ShellProps) {
   // never the seed data (see data.demoToday)
   const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
   const [chat, setChat] = useState<ChatMessage[]>(readChat);
-  useEffect(() => {
-    try {
-      localStorage.setItem(CHAT_KEY, JSON.stringify(chat.slice(-50)));
-    } catch {
-      // storage unavailable: chat lasts for the session
-    }
-  }, [chat]);
+  // chat lives in memory only (see readChat): no localStorage copy of
+  // questions or AI answers outside the vault/disclosure log
   const [rightOpen, setRightOpen] = useState(true);
-  const [quote, setQuote] = useState<{ text: string; sourceTitle?: string } | null>(null);
+  const [quote, setQuote] = useState<RpQuote | null>(null);
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number; page: PageMeta; folder: boolean } | null>(null);
   const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
   const [focus, setFocus] = useFocusMode();
@@ -580,6 +597,8 @@ export function Shell({ webDemo }: ShellProps) {
       new DisclosureLog({
         read: () => getSession().readMeta(DISCLOSURE_FILE),
         write: (text) => getSession().writeMeta(DISCLOSURE_FILE, text),
+        readAnchor: () => getSession().readMeta(DISCLOSURE_ANCHOR_FILE),
+        writeAnchor: (text) => getSession().writeMeta(DISCLOSURE_ANCHOR_FILE, text),
       }),
     [],
   );
@@ -588,7 +607,7 @@ export function Shell({ webDemo }: ShellProps) {
     try {
       const loaded = await log.entries();
       setEntries(loaded);
-      setChainOk(await verifyDisclosure(loaded));
+      setChainOk(await log.verify());
     } catch (error) {
       setLogError(error instanceof Error ? error.message : String(error));
     }
@@ -604,17 +623,51 @@ export function Shell({ webDemo }: ShellProps) {
   // claim an edit that a closed tab silently dropped. Identical lines in
   // quick succession (canvas save fires twice per drag) collapse to one.
   const lastRecord = { key: '', at: 0 };
-  const record = (kind: string, summary: string) => {
-    const key = `${kind}:${summary}`;
+  const record = (kind: string, summary: string, actor: DisclosureActor = 'user') => {
+    const key = `${actor}:${kind}:${summary}`;
     const now = Date.now();
     if (lastRecord.key === key && now - lastRecord.at < 3000) return;
     lastRecord.key = key;
     lastRecord.at = now;
     void getSession()
       .flush()
-      .then(() => log.append('user', kind, summary))
+      .then(() => log.append(actor, kind, summary))
       .then(refreshLog)
-      .catch((error: unknown) => setLogError(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => {
+        setChainOk(false);
+        setLogError(error instanceof Error ? error.message : String(error));
+      });
+  };
+
+  // Fail-closed editing: a vault mutation the shell initiates runs only
+  // after the disclosure log (chain + tail anchor) verifies writable.
+  // If the log is broken or unreadable the edit is refused and the error
+  // is shown, instead of the vault changing with no disclosure line.
+  // (The page editor and canvas view commit internally before their
+  // callbacks fire; those paths still record, and a failure there flips
+  // the log to broken so subsequent shell edits are blocked.)
+  const logWritable = async (): Promise<boolean> => {
+    try {
+      const ok = await log.verify();
+      setChainOk(ok);
+      if (!ok) {
+        setLogError('Disclosure log chain is broken — edits are blocked until the log is restored. Nothing was changed.');
+        return false;
+      }
+      setLogError('');
+      return true;
+    } catch (error) {
+      setChainOk(false);
+      setLogError(
+        `Disclosure log cannot be verified (${error instanceof Error ? error.message : String(error)}) — edits are blocked. Nothing was changed.`,
+      );
+      return false;
+    }
+  };
+  const guardedEdit = (fn: () => void) => {
+    void logWritable().then((ok) => {
+      if (ok) fn();
+    });
   };
 
   // pending edits flush when the tab hides/closes or the screen changes,
@@ -684,11 +737,11 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   // one question = two disclosure lines (intent + result), written by askAi
-  const ask = (question: string, jumpToInsight = false) => {
+  const ask = (question: string, jumpToInsight = false, quote?: RpQuote) => {
     if (jumpToInsight) setRightOpen(true);
-    setChat((prev) => [...prev, { role: 'user', text: question }]);
+    setChat((prev) => [...prev, { role: 'user', text: question || (quote ? `“${quote.text.trim()}”` : '') }]);
     setAsking(true);
-    void askAi({ state, question, mode: aiMode, log })
+    void askAi({ state, question, mode: aiMode, log, quote })
       .then((result) => setChat((prev) => [...prev, { role: 'ai', text: result.answer, result }]))
       .catch((error: unknown) =>
         setChat((prev) => [
@@ -716,29 +769,32 @@ export function Shell({ webDemo }: ShellProps) {
   };
   const confirmCreate = () => {
     if (!creating) return;
+    const pending = creating;
     const name = createName.trim();
-    const problem = checkNewName(pages, creating.parentId, name);
+    const problem = checkNewName(pages, pending.parentId, name);
     if (problem) {
       setCreateError(problem);
       return;
     }
+    guardedEdit(() => {
     const id = newId();
-    const result = run({ type: 'page.create', id, parentId: creating.parentId, now: Date.now(), title: name });
+    const result = run({ type: 'page.create', id, parentId: pending.parentId, now: Date.now(), title: name });
     if (!result.ok) {
       setCreateError(result.error);
       return;
     }
-    if (creating.folder) {
+    if (pending.folder) {
       run({ type: 'page.setFields', id, extra: { [FOLDER_MARK]: true }, now: Date.now() });
       if (!expanded.has(id)) toggleFolder(id);
       setSelectedFolder(id);
     }
-    const where = creating.parentId ? ` in "${displayTitle(state.pages[creating.parentId]!)}"` : ' at vault root';
-    record('edit', `Created ${creating.folder ? 'folder' : 'file'} "${name}"${where}`);
+    const where = pending.parentId ? ` in "${displayTitle(state.pages[pending.parentId]!)}"` : ' at vault root';
+    record('edit', `Created ${pending.folder ? 'folder' : 'file'} "${name}"${where}`);
     setCreating(null);
     setCreateName('');
     setCreateError('');
-    if (!creating.folder) navigate('doc', id);
+    if (!pending.folder) navigate('doc', id);
+    });
   };
   const createRow = (depth: number) => (
     <div className="whoop-create" style={{ paddingLeft: 10 + depth * 14 }}>
@@ -776,8 +832,10 @@ export function Shell({ webDemo }: ShellProps) {
             if (!dragId || !node.folder) return;
             const check = canDrop(pages, dragId, page.id);
             if (!check.ok) { setCreateError(check.reason); return; }
-            const r = run({ type: 'page.move', id: dragId, parentId: page.id });
-            if (r.ok) record('edit', `File moved into "${title}"`);
+            guardedEdit(() => {
+              const r = run({ type: 'page.move', id: dragId, parentId: page.id });
+              if (r.ok) record('edit', `File moved into "${title}"`);
+            });
           }}
           onContextMenu={(e) => { e.preventDefault(); setFileMenu({ x: e.clientX, y: e.clientY, page, folder: node.folder }); }}
         >
@@ -835,6 +893,7 @@ export function Shell({ webDemo }: ShellProps) {
   // edit one database property, persist via the engine, log the change
   const editProp = (screenName: string, row: PageMeta, parent: PageMeta | undefined, key: string, value: PropValue) => {
     const before = propLabel(row, parent, key) || String(row.properties[key] ?? '');
+    guardedEdit(() => {
     const result = run({ type: 'page.setProperties', id: row.id, values: { [key]: value }, now: Date.now() });
     if (!result.ok) return;
     const after =
@@ -842,6 +901,7 @@ export function Shell({ webDemo }: ShellProps) {
     if (before !== after) {
       record('edit', `${screenName}: "${displayTitle(row)}" ${key} ${before || '(empty)'} -> ${after || '(empty)'}`);
     }
+    });
   };
 
   return (
@@ -1000,6 +1060,9 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           )}
         </header>
+        {logError && screen !== 'disclosure' && (
+          <p className="whoop-error" role="alert">{logError}</p>
+        )}
         {screen !== 'doc' && screen !== 'settings' && !dismissedTips.has(screen) && (
           <SuggestionBar
             screen={screen}
@@ -1016,12 +1079,14 @@ export function Shell({ webDemo }: ShellProps) {
           <CanvasScreen
             state={state}
             onCreate={(title) => {
-              const id = newId();
-              const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title, kind: 'canvas', doc: emptyCanvasDoc() } as never);
-              if (r.ok) record('create', `Canvas: "${title}" created`);
-              return r.ok ? id : null;
+              guardedEdit(() => {
+                const id = newId();
+                const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title, kind: 'canvas', doc: emptyCanvasDoc() } as never);
+                if (r.ok) record('create', `Canvas: "${title}" created`);
+              });
+              return null;
             }}
-            onRename={(id, title) => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); }}
+            onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); })}
             onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
             onOpenPage={(id) => {
               const target = state.pages[id];
@@ -1059,11 +1124,18 @@ export function Shell({ webDemo }: ShellProps) {
             onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
           />
           <DocRevisions page={open} text={docText(state.docs[open.id])}
-            onEvent={(summary) => record('edit', summary)}
-            onAcceptText={(plain) => {
-              const doc = { type: 'doc', content: plain.split(/\n\n+/).filter(Boolean).map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })) };
-              const r = run({ type: 'page.setDoc', id: open.id, doc: doc as never, now: Date.now() });
+            onEvent={(summary, actor) => record('edit', summary, actor)}
+            onAcceptText={async (plain, baseText) => {
+              if (!(await logWritable())) return false;
+              const currentDoc = state.docs[open.id];
+              // stale snapshot: the editor (or anything else) changed the
+              // document since the revision was made — never overwrite it
+              if (!currentDoc || docText(currentDoc) !== baseText) return false;
+              const nextDoc = applyPlainTextChangeToDoc(currentDoc, baseText, plain);
+              if (!nextDoc) return false;
+              const r = run({ type: 'page.setDoc', id: open.id, doc: nextDoc as never, now: Date.now() });
               if (r.ok) record('edit', `Document: "${displayTitle(open)}" revision accepted into text`);
+              return r.ok;
             }} />
           </>
         )}
@@ -1077,22 +1149,21 @@ export function Shell({ webDemo }: ShellProps) {
           disclosureEntries={entries} chainOk={chainOk}
           onOpenDisclosure={() => goScreen('disclosure')}
           notesText={docText(state.docs[pageByTitle(state, 'Tribunal Notes')?.id ?? ''])}
-          onSaveNote={(text) => {
+          onSaveNote={(text) => guardedEdit(() => {
             const existing = pageByTitle(state, 'Tribunal Notes');
             const id = existing?.id ?? newId();
             if (!existing) run({ type: 'page.create', id, parentId: null, now: Date.now(), title: 'Tribunal Notes' });
             const doc = { type: 'doc', content: text.split(/\n\n+/).filter(Boolean).map((para) => ({ type: 'paragraph', content: [{ type: 'text', text: para }] })) };
             const result = run({ type: 'page.setDoc', id, doc: doc as never, now: Date.now() });
             if (result.ok) record('edit', 'Tribunal Notes updated from side panel');
-          }}
+          })}
           compareDocs={evidence.map((pg) => ({ id: pg.id, title: displayTitle(pg), text: docText(state.docs[pg.id]) }))}
           onOpenDoc={(id) => { const t = state.pages[id]; if (t) openDoc(t); }}
           pendingQuote={quote} onQuoteConsumed={() => setQuote(null)}
           onClose={() => setRightOpen(false)}
           onAsk={async (question, ctx) => {
-            const q = composeAskQuestion(question, ctx.quote);
-            if (ctx.isMainThread) { ask(q); return; }
-            const result = await askAi({ state, question: q, mode: aiMode, log });
+            if (ctx.isMainThread) { ask(question, false, ctx.quote); return; }
+            const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote });
             void refreshLog();
             return { role: 'ai' as const, text: result.answer, result };
           }}
@@ -1112,12 +1183,12 @@ export function Shell({ webDemo }: ShellProps) {
               if (next && next.trim()) {
                 const err = checkRename(pages, page.id, next.trim());
                 if (err) setCreateError(err);
-                else { const r = run({ type: 'page.rename', id: page.id, title: next.trim(), now: Date.now() }); if (r.ok) record('edit', `Renamed to "${next.trim()}"`); }
+                else guardedEdit(() => { const r = run({ type: 'page.rename', id: page.id, title: next.trim(), now: Date.now() }); if (r.ok) record('edit', `Renamed to "${next.trim()}"`); });
               }
-            } else if (action === 'duplicate') { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', `Duplicated "${displayTitle(page)}"`); }
-            else if (action === 'toggle-favorite') run({ type: 'page.setFavorite', id: page.id, favorite: !page.favorite });
-            else if (action === 'move-to-root') { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', `Moved "${displayTitle(page)}" to vault root`); }
-            else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', `Trashed "${displayTitle(page)}"`); } }
+            } else if (action === 'duplicate') guardedEdit(() => { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', `Duplicated "${displayTitle(page)}"`); });
+            else if (action === 'toggle-favorite') guardedEdit(() => run({ type: 'page.setFavorite', id: page.id, favorite: !page.favorite }));
+            else if (action === 'move-to-root') guardedEdit(() => { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', `Moved "${displayTitle(page)}" to vault root`); });
+            else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) guardedEdit(() => { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', `Trashed "${displayTitle(page)}"`); }); }
             else if (action === 'copy-citation') void navigator.clipboard?.writeText(displayTitle(page));
           }} />
       )}
@@ -1223,6 +1294,7 @@ export function Shell({ webDemo }: ShellProps) {
 
     const addItem = () => {
       if (!parent || !title.trim() || !due) return;
+      guardedEdit(() => {
       const result = run({
         type: 'page.create',
         id: newId(),
@@ -1235,6 +1307,7 @@ export function Shell({ webDemo }: ShellProps) {
       record('create', `Timetable: added "${title.trim()}" due ${due}`);
       setTitle('');
       setDue('');
+      });
     };
 
     return (
@@ -1354,7 +1427,7 @@ export function Shell({ webDemo }: ShellProps) {
       // fresh read so the export never lags the screen; the export itself
       // is then recorded as the next line (it appears in the next export)
       const fresh = await log.entries().catch(() => entries);
-      const ok = await verifyDisclosure(fresh).catch(() => false);
+      const ok = await log.verify().catch(() => false);
       saveFile('Disclosure Log.md', disclosureMarkdown(fresh, ok), 'text/markdown');
       record('export', 'Disclosure log exported as Disclosure Log.md');
     };

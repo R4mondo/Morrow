@@ -15,12 +15,17 @@
 // Guardrails, in order, for every question:
 //   1. Retrieve passages from the vault first. No passage, no answer —
 //      the layer refuses rather than inventing.
-//   2. L3 passages never go to the cloud. The one exception is a vault
-//      marked synthetic (the Aldermere demo case), which is allowed and
-//      stated in the disclosure line and on screen.
+//   2. Every model call goes through gateway.chatCompletion, the one
+//      egress door: the level handed to it is the highest classification
+//      of the retrieved passages, the quoted passage (if any) and the
+//      question itself. L3 never goes to the cloud, with no synthetic
+//      exception: synthetic demo material is classified L2 per page
+//      (frontmatter `synthetic: true`, no explicit L3), and one synthetic
+//      page releases only itself, never the whole vault.
 //   3. Every call appends two disclosure lines (ai.ask intent, ai.result)
 //      to the append-only hash-chained log, whatever the outcome —
-//      answered, fallback, blocked, or failed.
+//      answered, fallback, blocked, or failed. If the intent line cannot
+//      be written, no model call is made at all.
 //   4. Answers carry their sources (page + paragraph anchor) structurally,
 //      not only if the model remembers to cite.
 import { linksInDoc } from '../core/links';
@@ -28,6 +33,8 @@ import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { daysUntil, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
+import { GatewayError, chatCompletion, highestLevel } from './gateway';
+import type { ProviderConfig } from './gateway';
 
 export type AiMode = 'demo' | 'local';
 export type DataLevel = 'L0' | 'L1' | 'L2' | 'L3';
@@ -69,26 +76,52 @@ export interface AskResult {
   sources: Passage[];
 }
 
+/** explicit classification from frontmatter/tags, or null when unmarked */
+export function explicitLevel(page: PageMeta): DataLevel | null {
+  const raw = String(page.extra.classification ?? page.properties.classification ?? '')
+    .trim()
+    .toUpperCase();
+  if (raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3') return raw;
+  const tag = page.tags.map((t) => t.trim().toLowerCase()).find((t) => /^l[0-3]$/.test(t));
+  if (tag) return tag.toUpperCase() as DataLevel;
+  return null;
+}
+
 /** classification from frontmatter/tags; unmarked case material is L3 */
 export function pageLevel(page: PageMeta): DataLevel {
-  const raw = String(page.extra.classification ?? page.properties.classification ?? '').toUpperCase();
-  if (raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3') return raw;
-  const tag = page.tags.map((t) => t.toLowerCase()).find((t) => /^l[0-3]$/.test(t));
-  if (tag) return tag.toUpperCase() as DataLevel;
-  return 'L3';
+  return explicitLevel(page) ?? 'L3';
+}
+
+/** a page is synthetic only when it says so itself in frontmatter */
+export function pageIsSynthetic(page: PageMeta): boolean {
+  return page.extra.synthetic === true || String(page.extra.synthetic ?? '').trim().toLowerCase() === 'true';
 }
 
 /**
- * A vault is synthetic only when it says so itself: a page flagged
- * `synthetic: true` in frontmatter, or the Home page stating
- * "Synthetic data only" (the Aldermere demo case). Anything else is
- * treated as real case material.
+ * The classification a page's material carries out of the vault.
+ * Synthetic demo material is L2 (M0 decision), but only page by page:
+ * a page flagged `synthetic: true` with no explicit classification is
+ * L2; an explicit classification always wins (explicit L3 stays L3
+ * even on a synthetic page); anything unmarked is L3. One synthetic
+ * page in a real vault therefore releases only its own passages.
+ */
+export function effectiveLevel(page: PageMeta): DataLevel {
+  const explicit = explicitLevel(page);
+  if (explicit) return explicit;
+  return pageIsSynthetic(page) ? 'L2' : 'L3';
+}
+
+/**
+ * A vault is synthetic only when every live page is itself flagged
+ * synthetic — a whole-vault declaration, page by page. One flagged
+ * page, or a Home page merely mentioning "synthetic data only", does
+ * not make the vault synthetic. Canvas pages carry no frontmatter and
+ * are excluded here; they are never retrieved, and a quote from one
+ * classifies as L3 (see quoteLevel).
  */
 export function vaultIsSynthetic(state: WorkspaceState): boolean {
-  const pages = livePages(state);
-  if (pages.some((p) => p.extra.synthetic === true || String(p.extra.synthetic).toLowerCase() === 'true')) return true;
-  const home = pageByTitle(state, 'Home');
-  return !!home && /synthetic data only/i.test(docText(state.docs[home.id]));
+  const pages = livePages(state).filter((p) => p.kind !== 'canvas');
+  return pages.length > 0 && pages.every((p) => pageIsSynthetic(p));
 }
 
 const STOP = new Set(
@@ -130,7 +163,6 @@ function docBlocks(doc: DocNode | undefined): Block[] {
 export function retrieve(state: WorkspaceState, question: string, limit = 5): Passage[] {
   const terms = queryTerms(question);
   if (!terms.length) return [];
-  const synthetic = vaultIsSynthetic(state);
   const found: Passage[] = [];
   for (const page of livePages(state)) {
     if (page.kind === 'canvas') continue;
@@ -159,8 +191,8 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
           title,
           anchor: block.anchor,
           text: block.text.slice(0, 600),
-          level: pageLevel(page),
-          synthetic,
+          level: effectiveLevel(page),
+          synthetic: pageIsSynthetic(page),
           score,
         });
       }
@@ -185,10 +217,12 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
   return picked.sort((a, b) => b.score - a.score);
 }
 
-/** L3 passages that must not leave the machine in Demo (cloud) mode */
+/** L3 passages that must not leave the machine in Demo (cloud) mode.
+ *  No synthetic exception: synthetic material is already L2 via
+ *  effectiveLevel, so anything still L3 stays on this machine. */
 export function cloudBlocked(mode: AiMode, sources: Passage[]): Passage[] {
   if (mode !== 'demo') return [];
-  return sources.filter((p) => p.level === 'L3' && !p.synthetic);
+  return sources.filter((p) => p.level === 'L3');
 }
 
 function systemPrompt(sources: Passage[]): string {
@@ -205,48 +239,69 @@ function systemPrompt(sources: Passage[]): string {
 
 type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
 
-const timeout = (): AbortSignal | undefined =>
-  typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(10_000) : undefined;
-
-async function callCloud(config: AiConfig, question: string, sources: Passage[], fetchImpl: FetchImpl): Promise<string> {
-  const res = await fetchImpl(`${config.cloudEndpoint}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    signal: timeout(),
-    body: JSON.stringify({
-      model: config.cloudModel,
-      messages: [
-        { role: 'system', content: systemPrompt(sources) },
-        { role: 'user', content: question },
-      ],
-    }),
-  });
-  if (!res.ok) throw new Error(`cloud endpoint returned ${res.status}`);
-  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const text = body.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error('cloud endpoint returned an empty answer');
-  return text;
+/** a passage the user selected and quoted into the question (Select & Ask) */
+export interface AskQuote {
+  text: string;
+  pageId?: string;
+  sourceTitle?: string;
+  anchor?: string;
 }
 
-async function callOllama(config: AiConfig, question: string, sources: Passage[], fetchImpl: FetchImpl): Promise<string> {
-  const res = await fetchImpl(`${config.ollamaEndpoint}/api/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    signal: timeout(),
-    body: JSON.stringify({
-      model: config.ollamaModel,
-      stream: false,
-      messages: [
-        { role: 'system', content: systemPrompt(sources) },
-        { role: 'user', content: question },
-      ],
-    }),
-  });
-  if (!res.ok) throw new Error(`Ollama returned ${res.status}`);
-  const body = (await res.json()) as { message?: { content?: string } };
-  const text = body.message?.content?.trim();
-  if (!text) throw new Error('Ollama returned an empty answer');
-  return text;
+/**
+ * Classification of a quoted passage. The quote travels inside the
+ * question, so it is classified by its source page — and a quote whose
+ * origin cannot be resolved (no pageId, page gone) is L3: unknown
+ * provenance never leaves the machine.
+ */
+export function quoteLevel(state: WorkspaceState, quote?: AskQuote): DataLevel | null {
+  if (!quote?.text.trim()) return null;
+  const page = quote.pageId ? state.pages[quote.pageId] : undefined;
+  if (!page || page.trashedAt !== null) return 'L3';
+  return effectiveLevel(page);
+}
+
+const normaliseWords = (text: string): string[] =>
+  text.toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) ?? [];
+
+/**
+ * Classification of the user's own question text. A question that
+ * verbatim-quotes a run of eight or more words from an L3 page is L3
+ * material however it was typed; anything else is L1 (the retrieved
+ * passages and any quote carry their own, usually higher, levels).
+ * This catches pasted case text, not paraphrase — the disclosure line
+ * records the level so the residual risk stays visible.
+ */
+export function questionLevel(state: WorkspaceState, question: string): DataLevel {
+  const words = normaliseWords(question);
+  const SHINGLE = 8;
+  if (words.length < SHINGLE) return 'L1';
+  const shingles = new Set<string>();
+  for (let i = 0; i + SHINGLE <= words.length; i++) shingles.add(words.slice(i, i + SHINGLE).join(' '));
+  for (const page of livePages(state)) {
+    if (effectiveLevel(page) !== 'L3') continue;
+    const hay = normaliseWords(docText(state.docs[page.id])).join(' ');
+    for (const shingle of shingles) if (hay.includes(shingle)) return 'L3';
+  }
+  return 'L1';
+}
+
+/** fold a quoted passage into the question text sent to the model */
+export function composeQuestion(question: string, quote?: AskQuote): string {
+  const q = question.trim();
+  if (!quote?.text.trim()) return q;
+  const where = quote.sourceTitle
+    ? ` from "${quote.sourceTitle}"${quote.anchor ? ` (${quote.anchor})` : ''}`
+    : '';
+  const passage = quote.text.trim().replace(/\s+/g, ' ').slice(0, 600);
+  return q
+    ? `About this passage${where}: "${passage}"\n\n${q}`
+    : `Explain this passage${where} and flag anything that needs checking: "${passage}"`;
+}
+
+function providerFor(mode: AiMode, config: AiConfig): ProviderConfig {
+  return mode === 'demo'
+    ? { id: 'demo-cloud', kind: 'custom', label: 'Demo cloud', baseUrl: config.cloudEndpoint, model: config.cloudModel }
+    : { id: 'ollama', kind: 'ollama', label: 'Ollama', baseUrl: config.ollamaEndpoint, model: config.ollamaModel };
 }
 
 const cleanExtract = (text: string) => text.replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').replace(/\s+/g, ' ').trim();
@@ -297,20 +352,31 @@ export async function askAi(opts: {
   log: DisclosureLog;
   config?: AiConfig;
   fetchImpl?: FetchImpl;
+  /** Select & Ask passage; classified by its source page, never folded
+   *  into the question unclassified */
+  quote?: AskQuote;
 }): Promise<AskResult> {
-  const { state, question, mode, log } = opts;
+  const { state, mode, log } = opts;
   const config = opts.config ?? readAiConfig();
-  const fetchImpl = opts.fetchImpl ?? ((url, init) => fetch(url, init));
   const modeLabel = mode === 'demo' ? 'Demo (cloud)' : 'Local (Ollama)';
-  const sources = retrieve(state, question);
-  const blocked = cloudBlocked(mode, sources);
-  const syntheticNote = sources.some((p) => p.synthetic) ? ' · synthetic demo data' : '';
+  const composed = composeQuestion(opts.question, opts.quote);
+  const sources = retrieve(state, composed);
+  const qLevel = quoteLevel(state, opts.quote);
+  // the level of everything that would be sent: passages + quote + question
+  const level = highestLevel([
+    ...sources.map((p) => p.level),
+    ...(qLevel ? [qLevel] : []),
+    questionLevel(state, opts.question),
+  ]);
+  const allSynthetic = sources.length > 0 && sources.every((p) => p.synthetic);
+  const syntheticNote = allSynthetic ? ' · synthetic demo data' : '';
 
-  // intent line first: even a blocked or failed call is on the record
+  // intent line first: even a blocked or failed call is on the record,
+  // and if this append fails the error propagates before any model call
   await log.append(
     'ai',
     'ai.ask',
-    `${modeLabel}: "${clip(question)}" · ${sources.length} source(s) retrieved` +
+    `${modeLabel}: "${clip(composed)}" · level ${level} · ${sources.length} source(s) retrieved` +
       (sources.length ? ` [${sources.map((p) => p.title).join('; ')}]` : '') +
       syntheticNote,
   );
@@ -319,20 +385,6 @@ export async function askAi(opts: {
     await log.append('ai', 'ai.result', logSummary);
     return result;
   };
-
-  if (blocked.length) {
-    const titles = [...new Set(blocked.map((p) => p.title))].join('; ');
-    return finish(
-      {
-        status: 'blocked',
-        mode,
-        provenance: 'Blocked before any cloud call — L3 material stays on this machine. Switch to Local.',
-        answer: `Not sent to the cloud: ${blocked.length} retrieved passage(s) are classified L3 (${titles}). Local mode can answer from them without anything leaving this machine.`,
-        sources: [],
-      },
-      `${modeLabel}: BLOCKED, ${blocked.length} L3 passage(s) not sent to cloud [${titles}]`,
-    );
-  }
 
   if (!sources.length) {
     return finish(
@@ -349,12 +401,16 @@ export async function askAi(opts: {
 
   const sourceList = sources.map((p) => `${p.title} (${p.anchor})`).join('; ');
 
+  // no cloud endpoint configured: the extract is computed locally, so
+  // nothing leaves the machine whatever the level — labelled as such
   if (mode === 'demo' && !config.cloudEndpoint) {
     return finish(
       {
         status: 'fallback',
         mode,
-        provenance: 'Demo · synthetic data only · no cloud endpoint configured — local retrieval extract, not a model answer.',
+        provenance: allSynthetic
+          ? 'Demo · synthetic data only · no cloud endpoint configured — local retrieval extract, not a model answer.'
+          : 'Demo · no cloud endpoint configured — local retrieval extract, not a model answer. Nothing left this machine.',
         answer: fallbackAnswer(sources),
         sources,
       },
@@ -362,26 +418,64 @@ export async function askAi(opts: {
     );
   }
 
+  // L2 confirmation: the Demo capsule over all-synthetic material is the
+  // disclosed per-send approval for synthetic L2. Real L2 material has
+  // no review sheet yet, so it is not confirmed and the gateway refuses.
+  const quotePage = opts.quote?.pageId ? state.pages[opts.quote.pageId] : undefined;
+  const quoteSynthetic = !opts.quote?.text.trim() || (!!quotePage && pageIsSynthetic(quotePage));
+  const confirmed = mode === 'demo' && allSynthetic && quoteSynthetic;
+
   try {
-    const answer =
-      mode === 'demo'
-        ? await callCloud(config, question, sources, fetchImpl)
-        : await callOllama(config, question, sources, fetchImpl);
-    const provider = mode === 'demo' ? `cloud model ${config.cloudModel}` : `Ollama ${config.ollamaModel} on this machine`;
+    const result = await chatCompletion({
+      provider: providerFor(mode, config),
+      messages: [
+        { role: 'system', content: systemPrompt(sources) },
+        { role: 'user', content: composed },
+      ],
+      level,
+      confirmed,
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: 10_000,
+    });
+    const provider =
+      mode === 'demo' ? `cloud model ${config.cloudModel}` : `Ollama ${config.ollamaModel} on this machine`;
     return finish(
       {
         status: 'answered',
         mode,
         provenance:
           mode === 'demo'
-            ? `Demo · synthetic data only · answered by ${provider}.`
+            ? allSynthetic
+              ? `Demo · synthetic data only · answered by ${provider}.`
+              : `Demo · answered by ${provider}; L3 material is blocked before any cloud call.`
             : `Local · answered by ${provider}; nothing left this machine.`,
-        answer,
+        answer: result.text,
         sources,
       },
-      `${modeLabel}: answered by ${provider} · sources [${sourceList}]${syntheticNote}`,
+      `${modeLabel}: answered by ${provider} · level ${level} · sources [${sourceList}]${syntheticNote}`,
     );
   } catch (error) {
+    if (error instanceof GatewayError && (error.code === 'egress-blocked' || error.code === 'confirmation-required')) {
+      const titles = [...new Set(sources.filter((p) => p.level === 'L3').map((p) => p.title))].join('; ');
+      return finish(
+        {
+          status: 'blocked',
+          mode,
+          provenance:
+            error.code === 'egress-blocked'
+              ? 'Blocked before any cloud call — L3 material stays on this machine. Switch to Local.'
+              : 'Blocked before any cloud call — L2 material needs a review-and-confirm step that is not available yet. Switch to Local.',
+          answer:
+            error.code === 'egress-blocked'
+              ? level === 'L3'
+                ? `Not sent to the cloud: this question carries L3 material${titles ? ` (${titles})` : ''}. Local mode can answer from it without anything leaving this machine.`
+                : `Not sent: ${error.message} Local mode can answer without anything leaving this machine.`
+              : 'Not sent to the cloud: this question carries L2 material that is not synthetic demo data, and there is no confirmation step for it yet. Local mode can answer without anything leaving this machine.',
+          sources: [],
+        },
+        `${modeLabel}: BLOCKED (${error.code}), level ${level} not sent${titles ? ` [${titles}]` : ''}`,
+      );
+    }
     const why = error instanceof Error ? error.message : String(error);
     const hint =
       mode === 'local'

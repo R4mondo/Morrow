@@ -29,7 +29,28 @@ function readVault(dir, prefix = '') {
   return out;
 }
 
-const files = readVault(vaultDir);
+// Every seeded page carries its own synthetic declaration and L2
+// classification in frontmatter: the AI layer releases synthetic
+// material page by page (never whole-vault on one page's say-so), and
+// L3 never goes to the cloud, so the demo case must say what it is on
+// every page. Existing values in the source vault win.
+function markSynthetic(text) {
+  const lines = text.split('\n');
+  if (lines[0] !== '---') return `---\nsynthetic: true\nclassification: L2\n---\n\n${text}`;
+  const end = lines.indexOf('---', 1);
+  if (end === -1) return text;
+  const head = lines.slice(1, end);
+  if (!head.some((l) => /^synthetic:/i.test(l))) head.push('synthetic: true');
+  if (!head.some((l) => /^classification:/i.test(l))) head.push('classification: L2');
+  return ['---', ...head, ...lines.slice(end)].join('\n');
+}
+
+const files = Object.fromEntries(
+  Object.entries(readVault(vaultDir)).map(([name, text]) => [
+    name,
+    name.endsWith('.md') ? markSynthetic(text) : text,
+  ]),
+);
 const seed = {
   name: 'Aldermere Components Ltd v Vostrel Automation GmbH',
   synthetic: true,

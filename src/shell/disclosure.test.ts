@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DisclosureLog, disclosureMarkdown, parseDisclosure, verifyDisclosure } from './disclosure';
+import { DisclosureLog, disclosureMarkdown, parseAnchor, parseDisclosure, verifyDisclosure } from './disclosure';
 
 function memoryAdapter() {
   let text: string | null = null;
@@ -73,6 +73,55 @@ describe('disclosure log', () => {
     expect(md).toContain(entries[0]!.hash.slice(0, 12));
     expect(disclosureMarkdown([], false)).toContain('BROKEN');
     expect(disclosureMarkdown([], true)).toContain('No entries yet.');
+  });
+
+  it('tail truncation is detected via the anchor, and appends then refuse', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => { anchor = t; },
+    });
+    await log.append('user', 'edit', 'one');
+    await log.append('ai', 'ai.ask', 'two');
+    await log.append('ai', 'ai.result', 'three');
+    expect(parseAnchor(anchor)).toMatchObject({ seq: 3 });
+    expect(await log.verify()).toBe(true);
+
+    // delete the last line: the remaining prefix is a valid chain on its
+    // own, but no longer matches the anchored tail
+    const lines = text!.trim().split('\n');
+    text = `${lines.slice(0, 2).join('\n')}\n`;
+    expect(await verifyDisclosure(parseDisclosure(text))).toBe(true); // chain alone
+    expect(await log.verify()).toBe(false); // anchored: truncation detected
+    await expect(log.append('user', 'edit', 'after truncation')).rejects.toThrow(/chain is broken/);
+
+    // malformed anchor is corruption, not a legacy log
+    anchor = 'not json';
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('user', 'edit', 'x')).rejects.toThrow(/anchor is unreadable/);
+  });
+
+  it('a legacy log without an anchor is anchored at the next append', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    const legacy = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+    });
+    await legacy.append('user', 'edit', 'pre-anchor entry');
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => { anchor = t; },
+    });
+    expect(await log.verify()).toBe(true);
+    await log.append('ai', 'ai.ask', 'first anchored entry');
+    expect(parseAnchor(anchor)).toMatchObject({ seq: 2 });
+    expect(await log.verify()).toBe(true);
   });
 
   it('exposes no update or delete operation', () => {

@@ -221,4 +221,22 @@ describe('docsFromWorkspace adapter', () => {
     expect(hits[0]?.locator.anchor).toBe('Instructions');
     expect(hits[0]?.metadata).toMatchObject({ level: 'L3', synthetic: true });
   });
+
+  it('metadata always carries a level, even without a classify callback', () => {
+    const state: WorkspaceState = {
+      pages: {
+        secret: page('secret', 'Settlement Note'),
+        demo: page('demo', 'Demo Invoice', { extra: { synthetic: true } }),
+        pub: page('pub', 'Order', { extra: { classification: 'L1' } }),
+      },
+      docs: {},
+    };
+    const docs = docsFromWorkspace(state);
+    expect(docs.find((d) => d.id === 'secret')?.metadata).toMatchObject({ level: 'L3', synthetic: false });
+    expect(docs.find((d) => d.id === 'demo')?.metadata).toMatchObject({ level: 'L2', synthetic: true });
+    expect(docs.find((d) => d.id === 'pub')?.metadata).toMatchObject({ level: 'L1' });
+    // a classify callback cannot blank the level out
+    const blanked = docsFromWorkspace(state, () => ({ level: undefined }));
+    expect(blanked.find((d) => d.id === 'secret')?.metadata?.level).toBe('L3');
+  });
 });

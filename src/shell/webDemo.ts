@@ -23,7 +23,7 @@ import { openRepository } from '../storage/repository';
 import type { WorkspaceRepository } from '../storage/repository';
 import { WorkspaceSession } from '../storage/session';
 import { VaultRepository } from '../storage/vaultRepository';
-import { DISCLOSURE_FILE, DisclosureLog } from './disclosure';
+import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog } from './disclosure';
 import seed from './seed-vault.json';
 
 // its own database, never the legacy Morrow web store ('morrow')
@@ -63,6 +63,8 @@ async function seedDisclosure(repo: WorkspaceRepository): Promise<void> {
   const log = new DisclosureLog({
     read: () => repo.readMeta?.(DISCLOSURE_FILE) ?? Promise.resolve(null),
     write: (text) => repo.writeMeta?.(DISCLOSURE_FILE, text) ?? Promise.resolve(),
+    readAnchor: () => repo.readMeta?.(DISCLOSURE_ANCHOR_FILE) ?? Promise.resolve(null),
+    writeAnchor: (text) => repo.writeMeta?.(DISCLOSURE_ANCHOR_FILE, text) ?? Promise.resolve(),
   });
   await log.append(
     'system',

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { RevisionBar } from './RevisionBar';
 import {
   acceptAllRevisions,
+  applyPlainTextChangeToDoc,
   acceptRevision,
   applySuggestion,
   colorForAuthor,
@@ -379,5 +380,45 @@ describe('RevisionBar', () => {
     expect(bar.changes.at(-1)).toBe(PARA);
     expect(bar.events.at(-1)?.kind).toBe('revision.rejected-all');
     bar.unmount();
+  });
+});
+
+describe('applyPlainTextChangeToDoc (revision write-back)', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Award' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: PARA }] },
+      {
+        type: 'bulletList',
+        content: [
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Costs reserved.' }] }] },
+        ],
+      },
+    ],
+  };
+
+  it('replaces only the changed span, preserving structure', () => {
+    const next = PARA.replace('Vostrel requested', 'An email purporting to be from Vostrel requested');
+    const out = applyPlainTextChangeToDoc(doc, `Award\n${PARA}\nCosts reserved.`, `Award\n${next}\nCosts reserved.`);
+    expect(out).not.toBeNull();
+    expect(out!.content![0]!.type).toBe('heading');
+    expect(out!.content![1]!.content![0]!.text).toBe(next);
+    expect(out!.content![2]!.type).toBe('bulletList');
+    // original doc untouched
+    expect((doc.content[1] as { content: { text: string }[] }).content[0]!.text).toBe(PARA);
+  });
+
+  it('refuses ambiguous and unanchored changes', () => {
+    const dup = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'same words here' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'same words here' }] },
+      ],
+    };
+    expect(applyPlainTextChangeToDoc(dup, 'same words here\nsame words here', 'other words here\nsame words here')).toBeNull();
+    expect(applyPlainTextChangeToDoc(doc, PARA, `${PARA} Extra sentence.`)).not.toBeNull();
+    expect(applyPlainTextChangeToDoc(doc, 'not in the doc at all', 'changed entirely')).toBeNull();
   });
 });

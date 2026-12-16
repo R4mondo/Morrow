@@ -31,6 +31,7 @@
 // and synchronous under the hood.
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
+import { effectiveLevel, pageIsSynthetic } from './ai';
 import { docText, livePages, propLabel } from './data';
 
 // ---------------------------------------------------------------- types
@@ -753,12 +754,13 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
 }
 
 /**
- * Adapt the vault to retrieval documents without touching ai.ts:
- * chronology/timetable rows become structured docs whose fields are
- * weighted, other pages become prose with heading anchors. The caller
- * supplies classification (ai.pageLevel / vaultIsSynthetic) through
- * `classify`, so L3/synthetic gating stays where it already lives and
- * no import cycle is created when ai.ts adopts this retriever.
+ * Adapt the vault to retrieval documents: chronology/timetable rows
+ * become structured docs whose fields are weighted, other pages become
+ * prose with heading anchors. Classification is always present in
+ * metadata — effectiveLevel/pageIsSynthetic by default, so a caller
+ * reading metadata.level never gets undefined (which the gateway would
+ * treat as L3, but only if the caller remembers to ask). `classify`
+ * may add or override fields, except it cannot blank the level out.
  */
 export function docsFromWorkspace(
   state: WorkspaceState,
@@ -791,7 +793,16 @@ export function docsFromWorkspace(
       kind,
       sections: docSections(state.docs[page.id]),
       fields,
-      metadata: { parentTitle: parent ? displayTitle(parent) : undefined, ...(classify?.(page) ?? {}) },
+      metadata: (() => {
+        const metadata: Record<string, unknown> = {
+          parentTitle: parent ? displayTitle(parent) : undefined,
+          level: effectiveLevel(page),
+          synthetic: pageIsSynthetic(page),
+          ...(classify?.(page) ?? {}),
+        };
+        if (metadata.level === undefined || metadata.level === null) metadata.level = effectiveLevel(page);
+        return metadata;
+      })(),
     });
   }
   return out;

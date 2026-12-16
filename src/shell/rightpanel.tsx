@@ -5,8 +5,10 @@
 //   - Default tab is the Insight thread: today's three questions first
 //     (rule-derived from vault data, source labelled on the card), then chat.
 //   - "+" opens more tabs: extra AI threads, Notes, Compare, Disclosure.
-//     Tabs close / switch / rename (double-click); structure, drafts, note
-//     text, compare texts and extra AI threads persist in localStorage.
+//     Tabs close / switch / rename (double-click). Only tab structure,
+//     document ids and composer drafts persist in localStorage — note
+//     text, compare texts and AI threads are vault/AI content and stay
+//     in memory only, re-read from the vault by id after a reload.
 //   - Selected text arrives as `pendingQuote` (Select & Ask): the rail
 //     switches to an AI tab and shows the quote chip above the composer.
 //   - Icon-first, little text; Obsidian tab bar + Word paper/serif body.
@@ -34,10 +36,10 @@
 //     pendingQuote={quote} onQuoteConsumed={() => setQuote(null)}
 //     onClose={() => setRightOpen(false)}
 //     onAsk={async (question, ctx) => {
-//       const q = composeAskQuestion(question, ctx.quote);
-//       if (ctx.isMainThread) { ask(q); return; }  // existing flow appends
-//                                                  // to `chat`; return void
-//       const result = await askAi({ state, question: q, mode: aiMode, log });
+//       // pass the quote separately: askAi classifies it by source page
+//       // before folding it into the question (never fold unclassified)
+//       if (ctx.isMainThread) { ask(question, ctx.quote); return; }
+//       const result = await askAi({ state, question, quote: ctx.quote, mode: aiMode, log });
 //       void refreshLog();
 //       return { role: 'ai', text: result.answer, result };
 //     }}
@@ -269,40 +271,30 @@ function sanitizeTab(raw: unknown): RpTab | null {
     kind: r.kind as RpTabKind,
     title: typeof r.title === 'string' && r.title.trim() ? r.title.slice(0, 40) : KIND_LABEL[r.kind as RpTabKind],
   };
-  if (Array.isArray(r.thread)) {
-    tab.thread = r.thread
-      .filter(
-        (m): m is RpChatMessage =>
-          !!m && typeof m === 'object' && ((m as RpChatMessage).role === 'user' || (m as RpChatMessage).role === 'ai') &&
-          typeof (m as RpChatMessage).text === 'string',
-      )
-      .map((m) => ({ role: m.role, text: m.text.slice(0, MAX_TEXT), ...(m.result ? { result: m.result } : {}) }))
-      .slice(-MAX_THREAD);
-  }
+  // content fields (thread, noteText, compare texts) are deliberately
+  // not read back from storage: vault/AI plaintext does not belong in
+  // localStorage. Legacy values are dropped here and overwritten on the
+  // next persist. AI tabs start with an empty in-memory thread.
+  if (tab.kind === 'ai' && tab.id !== RP_MAIN_AI_TAB_ID) tab.thread = [];
   tab.draft = clipText(r.draft);
-  tab.noteText = clipText(r.noteText);
-  tab.noteSavedText = clipText(r.noteSavedText);
   tab.compareAId = typeof r.compareAId === 'string' ? r.compareAId : undefined;
   tab.compareBId = typeof r.compareBId === 'string' ? r.compareBId : undefined;
-  tab.compareAText = clipText(r.compareAText);
-  tab.compareBText = clipText(r.compareBText);
   return tab;
 }
 
 export function serializeTabsState(state: RpTabsState): string {
+  // Persist tab metadata, document ids and composer drafts only. Note
+  // text, compare texts and AI threads are vault/AI plaintext: they live
+  // in memory and are re-read from the vault (by id) after a reload, so
+  // they never land in localStorage outside the vault's own storage.
   return JSON.stringify({
     tabs: state.tabs.slice(0, MAX_TABS).map((t) => ({
-      ...t,
-      // source passage bodies are not needed to re-render chips; dropping
-      // them keeps a long thread well inside the localStorage quota
-      thread: t.thread?.slice(-MAX_THREAD).map((m) =>
-        m.result
-          ? { ...m, result: { ...m.result, sources: m.result.sources.map((s) => ({ ...s, text: '' })) } }
-          : m,
-      ),
-      noteText: t.noteText?.slice(0, MAX_TEXT),
-      compareAText: t.compareAText?.slice(0, MAX_TEXT),
-      compareBText: t.compareBText?.slice(0, MAX_TEXT),
+      id: t.id,
+      kind: t.kind,
+      title: t.title,
+      draft: t.draft?.slice(0, MAX_TEXT),
+      compareAId: t.compareAId,
+      compareBId: t.compareBId,
     })),
     activeId: state.activeId,
     dismissedReminders: state.dismissedReminders.slice(-30),
@@ -591,7 +583,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
   const [state, setState] = useState<RpTabsState>(() => {
     try {
-      return parseTabsState(localStorage.getItem(storageKey)) ?? defaultTabsState(notesText);
+      const restored = parseTabsState(localStorage.getItem(storageKey));
+      if (!restored) return defaultTabsState(notesText);
+      // note text is not persisted; the first Notes tab re-seeds from
+      // the vault text the shell hands in
+      let seeded = false;
+      return {
+        ...restored,
+        tabs: restored.tabs.map((t) => {
+          if (t.kind === 'notes' && !seeded) {
+            seeded = true;
+            return { ...t, noteText: notesText, noteSavedText: notesText };
+          }
+          return t.kind === 'notes' ? { ...t, noteText: '', noteSavedText: '' } : t;
+        }),
+      };
     } catch {
       return defaultTabsState(notesText);
     }
@@ -1096,8 +1102,10 @@ function CompareTabView({
   onPatch: (patch: Partial<RpTab>) => void;
 }) {
   const [editing, setEditing] = useState(docs.length === 0);
-  const aText = tab.compareAText ?? '';
-  const bText = tab.compareBText ?? '';
+  // compare texts are not persisted; after a reload they are re-read
+  // from the vault documents by id. In-memory edits win while present.
+  const aText = tab.compareAText ?? docs.find((d) => d.id === tab.compareAId)?.text ?? '';
+  const bText = tab.compareBText ?? docs.find((d) => d.id === tab.compareBId)?.text ?? '';
   const rows = useMemo(() => diffLines(aText, bText), [aText, bText]);
   const onlyA = rows.filter((r) => r.type === 'del' || r.type === 'change').length;
   const onlyB = rows.filter((r) => r.type === 'add' || r.type === 'change').length;

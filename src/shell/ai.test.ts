@@ -9,7 +9,7 @@ import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { MemoryVault } from '../storage/memoryVault';
 import { WorkspaceSession } from '../storage/session';
 import { VaultRepository } from '../storage/vaultRepository';
-import { askAi, cloudBlocked, deriveReminders, pageLevel, readAiConfig, retrieve, vaultIsSynthetic } from './ai';
+import { askAi, cloudBlocked, deriveReminders, effectiveLevel, pageLevel, questionLevel, quoteLevel, readAiConfig, retrieve, vaultIsSynthetic } from './ai';
 import { DISCLOSURE_FILE, DisclosureLog, verifyDisclosure } from './disclosure';
 
 const VAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../files/aldermere-vault');
@@ -168,7 +168,10 @@ describe('ai layer guardrails', () => {
   it('demo with a configured endpoint calls it and cites sources', async () => {
     const log = memoryLog();
     const synthetic: WorkspaceState = {
-      pages: { home: page('home', 'Home'), inv: page('inv', 'Invoice INV-1') },
+      pages: {
+        home: page('home', 'Home', { synthetic: true }),
+        inv: page('inv', 'Invoice INV-1', { synthetic: true }),
+      },
       docs: { home: doc('Synthetic data only.'), inv: doc('Invoice INV-1 is for GBP 500,000.') },
     };
     expect(vaultIsSynthetic(synthetic)).toBe(true);
@@ -196,6 +199,149 @@ describe('ai layer guardrails', () => {
   });
 });
 
+describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', () => {
+  const cloud = { ...readAiConfig({}), cloudEndpoint: 'https://demo.example/v1', cloudModel: 'demo-x' };
+  const answerFetch = async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: 'Answer [1].' } }] }), { status: 200 });
+
+  it('one synthetic page does not release the whole vault', async () => {
+    const state: WorkspaceState = {
+      pages: {
+        home: page('home', 'Home'),
+        template: page('template', 'Template', { synthetic: true }),
+        secret: page('secret', 'Settlement Note'),
+      },
+      docs: {
+        home: doc('Real case vault.'),
+        template: doc('Template settlement wording for demonstration.'),
+        secret: doc('The settlement reserve figure is GBP 410,000 and must not leave chambers.'),
+      },
+    };
+    expect(vaultIsSynthetic(state)).toBe(false);
+    expect(effectiveLevel(state.pages.template!)).toBe('L2');
+    expect(effectiveLevel(state.pages.secret!)).toBe('L3');
+    const log = memoryLog();
+    const result = await askAi({
+      state, question: 'What is the settlement reserve figure?', mode: 'demo', log, config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+    expect(result.answer).not.toContain('410,000');
+  });
+
+  it('Home merely saying "synthetic data only" does not make the vault synthetic', () => {
+    const state: WorkspaceState = {
+      pages: { home: page('home', 'Home'), secret: page('secret', 'Settlement Note') },
+      docs: {
+        home: doc('Procedural order: synthetic data only may be uploaded.'),
+        secret: doc('The settlement reserve figure is GBP 410,000.'),
+      },
+    };
+    expect(vaultIsSynthetic(state)).toBe(false);
+    expect(cloudBlocked('demo', retrieve(state, 'settlement reserve figure'))).not.toHaveLength(0);
+  });
+
+  it('explicit L3 stays L3 even on a synthetic page; synthetic unmarked is L2', () => {
+    expect(effectiveLevel(page('a', 'A', { synthetic: true, classification: 'L3' }))).toBe('L3');
+    expect(effectiveLevel(page('b', 'B', { synthetic: true }))).toBe('L2');
+    expect(effectiveLevel(page('c', 'C', { synthetic: true, classification: 'L1' }))).toBe('L1');
+    expect(effectiveLevel(page('d', 'D'))).toBe('L3');
+  });
+
+  it('a quote from an L3 page blocks demo even when retrieval misses that page', async () => {
+    // canvas pages are skipped by retrieve(), so only the quote
+    // classification can block this — the GLM P1-1 hole
+    const base = realState();
+    const state: WorkspaceState = {
+      pages: { ...base.pages, board: { ...page('board', 'Issue Map'), kind: 'canvas' } as PageMeta },
+      docs: { ...base.docs, board: doc('settlement reserve figure is GBP 410,000') },
+    };
+    const log = memoryLog();
+    const result = await askAi({
+      state,
+      question: 'What does the hearing listing say?',
+      quote: { text: 'settlement reserve figure is GBP 410,000', pageId: 'board', sourceTitle: 'Issue Map' },
+      mode: 'demo', log, config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+    expect((await log.entries())[1]!.summary).toContain('BLOCKED');
+  });
+
+  it('a quote of unknown origin is L3 and blocks demo', async () => {
+    expect(quoteLevel(realState(), { text: 'pasted passage' })).toBe('L3');
+    expect(quoteLevel(realState(), { text: 'x', pageId: 'gone' })).toBe('L3');
+    expect(quoteLevel(realState(), { text: 'x', pageId: 'pub' })).toBe('L1');
+    const log = memoryLog();
+    const result = await askAi({
+      state: realState(),
+      question: 'What does the hearing listing say?',
+      quote: { text: 'some pasted passage about the hearing' },
+      mode: 'demo', log, config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+  });
+
+  it('a question verbatim-quoting an L3 page is classified L3', async () => {
+    const state = realState();
+    expect(questionLevel(state, 'Is it true that the settlement reserve figure is GBP 410,000 and must not leave chambers?')).toBe('L3');
+    expect(questionLevel(state, 'When is the hearing?')).toBe('L1');
+    const log = memoryLog();
+    const result = await askAi({
+      state,
+      question: 'Explain: the settlement reserve figure is GBP 410,000 and must not leave chambers — hearing?',
+      mode: 'demo', log, config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+  });
+
+  it('real (non-synthetic) L2 needs confirmation and is blocked in demo', async () => {
+    const state: WorkspaceState = {
+      pages: { memo: page('memo', 'Counsel Memo', { classification: 'L2' }) },
+      docs: { memo: doc('Counsel memo on settlement strategy and quantum.') },
+    };
+    const log = memoryLog();
+    const result = await askAi({
+      state, question: 'What does the counsel memo say on quantum?', mode: 'demo', log, config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+    expect(result.provenance).toContain('L2');
+  });
+
+  it('all-synthetic L2 goes through the gateway as confirmed demo material', async () => {
+    const state: WorkspaceState = {
+      pages: { inv: page('inv', 'Invoice INV-1', { synthetic: true }) },
+      docs: { inv: doc('Invoice INV-1 is for GBP 500,000.') },
+    };
+    let redirect: unknown;
+    const log = memoryLog();
+    const result = await askAi({
+      state, question: 'What is invoice INV-1 for?', mode: 'demo', log, config: cloud,
+      fetchImpl: async (_u, init) => { redirect = init.redirect; return answerFetch(); },
+    });
+    expect(result.status).toBe('answered');
+    expect(redirect).toBe('error'); // gateway fetch never follows redirects
+    expect((await log.entries())[0]!.summary).toContain('level L2');
+  });
+
+  it('demo with no endpoint is a local extract even for L3, and never fetches', async () => {
+    const log = memoryLog();
+    const result = await askAi({
+      state: realState(), question: 'What is the settlement reserve figure?', mode: 'demo', log,
+      config: readAiConfig({}), fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('fallback');
+    expect(result.provenance).toContain('Nothing left this machine');
+  });
+
+  it('local mode refuses a non-loopback Ollama endpoint for L3 (gateway guard)', async () => {
+    const log = memoryLog();
+    const result = await askAi({
+      state: realState(), question: 'What is the settlement reserve figure?', mode: 'local', log,
+      config: { ...readAiConfig({}), ollamaEndpoint: 'http://192.168.1.10:11434' }, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+  });
+});
+
 describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 4 ask round-trip', () => {
   it('answers with sources, log +2 lines, chain verified; reminders derived', async () => {
     let counter = 0;
@@ -206,7 +352,11 @@ describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 4 ask round-trip', () 
     if (!opened.ok) throw new Error(opened.error);
     const session = opened.value;
     const state = session.getState();
-    expect(vaultIsSynthetic(state)).toBe(true);
+    // the on-disk demo vault carries no per-page synthetic flags (the
+    // bundled web seed adds them), so it is not synthetic as a whole and
+    // its unmarked pages are L3 — the no-endpoint fallback below is a
+    // local extract, so nothing leaves the machine either way
+    expect(vaultIsSynthetic(state)).toBe(false);
 
     const log = new DisclosureLog({
       read: () => session.readMeta(DISCLOSURE_FILE),
