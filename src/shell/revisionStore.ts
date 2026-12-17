@@ -14,6 +14,8 @@
 // "rejected, vault already says this" from "accepted, write it back"
 // without a second plaintext copy of the document.
 
+import { hasRevisions } from './trackchanges';
+
 export const REVISIONS_FILE = 'whoop-revisions.json';
 
 export interface PendingRevision {
@@ -82,7 +84,10 @@ function saneDocState(value: unknown): DocRevisionState | null {
   // a pending record without its markup (or markup claiming a pending
   // record that failed validation) is not trustworthy: drop the pair,
   // keep the tracking switch
-  const coherent = marked !== null && pending !== null;
+  // marked must actually carry revision markup: a clean text paired
+  // with a pending record (e.g. a refused write-back that stored the
+  // accepted text) would show as accepted while pending forever
+  const coherent = marked !== null && pending !== null && hasRevisions(marked);
   return {
     marked: coherent ? marked : null,
     pending: coherent ? pending : null,
@@ -113,6 +118,38 @@ export function parseRevisionStore(
   }
 }
 
+export class RevisionStoreCorruptError extends Error {}
+
+/**
+ * Strict parse for load/save: a missing sidecar is an empty store, but
+ * a present-yet-unreadable one (bad JSON, unsupported version) throws
+ * instead of silently reading as empty — otherwise the next save
+ * would overwrite every document's pending revisions without a trace.
+ */
+export function parseRevisionStoreStrict(
+  text: string | null,
+): Record<string, DocRevisionState> {
+  if (!text) return {};
+  let parsed: { version?: unknown; docs?: unknown };
+  try {
+    parsed = JSON.parse(text) as { version?: unknown; docs?: unknown };
+  } catch {
+    throw new RevisionStoreCorruptError(
+      'whoop-revisions.json is not valid JSON; pending revisions were left untouched',
+    );
+  }
+  if (parsed.version !== 1 || !parsed.docs || typeof parsed.docs !== 'object')
+    throw new RevisionStoreCorruptError(
+      `whoop-revisions.json has unsupported version ${String(parsed.version)}; pending revisions were left untouched`,
+    );
+  const out: Record<string, DocRevisionState> = {};
+  for (const [id, value] of Object.entries(parsed.docs)) {
+    const state = saneDocState(value);
+    if (state) out[id] = state;
+  }
+  return out;
+}
+
 export function serializeRevisionStore(
   docs: Record<string, DocRevisionState>,
 ): string {
@@ -125,30 +162,41 @@ export interface RevisionStoreAdapter {
 }
 
 /**
- * Read-modify-write over the whole sidecar, serialised through a
- * queue so two documents' saves cannot clobber each other.
+ * Read-modify-write over the whole sidecar. The queue is shared by
+ * ALL instances: Shell mounts a fresh store per document
+ * (key={open.id}), so a per-instance queue would let document A's
+ * in-flight save and document B's save read the same snapshot and
+ * clobber each other on write. Loads join the same queue so a load
+ * never reads a snapshot older than a save already issued.
  */
-export class RevisionStore {
-  private queue: Promise<unknown> = Promise.resolve();
+let sharedQueue: Promise<unknown> = Promise.resolve();
 
+function enqueue<T>(run: () => Promise<T>): Promise<T> {
+  const next = sharedQueue.then(run, run);
+  sharedQueue = next.catch(() => undefined);
+  return next;
+}
+
+export class RevisionStore {
   constructor(private readonly adapter: RevisionStoreAdapter) {}
 
-  async load(docId: string): Promise<DocRevisionState> {
-    const docs = parseRevisionStore(await this.adapter.read());
-    return docs[docId] ?? { ...DEFAULT_DOC_REVISIONS };
+  load(docId: string): Promise<DocRevisionState> {
+    return enqueue(async () => {
+      const docs = parseRevisionStoreStrict(await this.adapter.read());
+      return docs[docId] ?? { ...DEFAULT_DOC_REVISIONS };
+    });
   }
 
   save(docId: string, state: DocRevisionState): Promise<void> {
-    const run = async () => {
-      const docs = parseRevisionStore(await this.adapter.read());
+    return enqueue(async () => {
+      // strict: a corrupt/unsupported sidecar refuses the save rather
+      // than being silently overwritten with only this document
+      const docs = parseRevisionStoreStrict(await this.adapter.read());
       // prune fully-default entries so the sidecar does not grow forever
       if (state.marked === null && state.pending === null && state.tracking)
         delete docs[docId];
       else docs[docId] = state;
       await this.adapter.write(serializeRevisionStore(docs));
-    };
-    const next = this.queue.then(run, run);
-    this.queue = next.catch(() => undefined);
-    return next;
+    });
   }
 }

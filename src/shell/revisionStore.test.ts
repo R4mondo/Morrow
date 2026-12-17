@@ -94,6 +94,46 @@ describe('revisionStore', () => {
     expect(incoherent.a).toEqual({ marked: null, pending: null, tracking: false });
   });
 
+  it('concurrent saves from DIFFERENT store instances do not clobber (doc switch remount)', async () => {
+    // Shell mounts a fresh RevisionStore per document (key={open.id});
+    // the queue must be shared or A/B saves read one snapshot and the
+    // later write erases the other document's pending revision
+    let text: string | null = null;
+    const slowAdapter = {
+      read: async () => { await new Promise((r) => setTimeout(r, 5)); return text; },
+      write: async (next: string) => { await new Promise((r) => setTimeout(r, 5)); text = next; },
+    };
+    const storeA = new RevisionStore(slowAdapter);
+    const storeB = new RevisionStore(slowAdapter);
+    await Promise.all([storeA.save('doc-a', pendingState), storeB.save('doc-b', pendingState)]);
+    const docs = parseRevisionStore(text);
+    expect(docs['doc-a']?.pending?.revisionIds).toEqual(['r1']);
+    expect(docs['doc-b']?.pending?.revisionIds).toEqual(['r1']);
+  });
+
+  it('corrupt or future-version sidecar: load/save refuse, file untouched', async () => {
+    for (const bad of ['not json', JSON.stringify({ version: 2, docs: { a: pendingState } })]) {
+      let text: string | null = bad;
+      const adapter = {
+        read: async () => text,
+        write: async (next: string) => { text = next; },
+      };
+      const store = new RevisionStore(adapter);
+      await expect(store.load('doc-a')).rejects.toThrow(/left untouched/);
+      await expect(store.save('doc-a', pendingState)).rejects.toThrow(/left untouched/);
+      expect(text).toBe(bad);
+    }
+  });
+
+  it('clean text paired with pending is incoherent: pair dropped', () => {
+    const docs = parseRevisionStore(
+      serializeRevisionStore({
+        a: { marked: 'Vostrel purportedly requested payment', pending: pendingState.pending, tracking: true },
+      }),
+    );
+    expect(docs.a).toEqual({ marked: null, pending: null, tracking: true });
+  });
+
   it('hashText distinguishes base texts', () => {
     expect(hashText('Vostrel requested')).not.toBe(hashText('Vostrel purportedly requested'));
     expect(hashText('same')).toBe(hashText('same'));

@@ -455,8 +455,11 @@ function DocRevisions({ page, text, onEvent, onApply }: {
         setNotice('');
       } else {
         // keep the pending revision persisted so the arbitrator can
-        // retry or reject it; never drop it on a refused write-back
-        persist({ ...base, marked: next });
+        // retry or reject it; never drop it on a refused write-back.
+        // base.marked (with markup) must be kept: `next` is the clean
+        // accepted text, and storing it would fake acceptance in the
+        // UI while pending blocks any further decision
+        persist({ ...base });
         setNotice(result.reason ?? 'Revision was not applied. It remains pending.');
       }
     } finally {
