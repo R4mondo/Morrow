@@ -25,10 +25,10 @@ import {
   Search,
   Settings,
   Sparkles,
-  Vault,
   X,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
@@ -628,6 +628,7 @@ export function Shell({ webDemo }: ShellProps) {
   const railOverlay = leftRailOverlay(mode, railCollapsed) && overlayOpen.left;
   const effCollapsed = effectiveRailCollapsed(mode, railCollapsed) && !railOverlay;
   const rightOverlay = rightRailOverlay(mode, rightOpen) && overlayOpen.right;
+  const rightShown = rightOpen && (mode === 'wide' || overlayOpen.right);
   const toggleRailFrame = () => {
     if (mode === 'narrow') {
       if (overlayOpen.left) setOverlayOpen((o) => ({ ...o, left: false }));
@@ -638,7 +639,11 @@ export function Shell({ webDemo }: ShellProps) {
     } else toggleRail();
   };
   const toggleRightFrame = () => {
-    if (mode === 'wide') setRightOpen((o) => !o);
+    if (focus) {
+      setFocus(false);
+      setRightOpen(true);
+      if (mode !== 'wide') setOverlayOpen((o) => ({ ...o, right: true }));
+    } else if (mode === 'wide') setRightOpen((o) => !o);
     else if (overlayOpen.right) setOverlayOpen((o) => ({ ...o, right: false }));
     else {
       setRightOpen(true);
@@ -660,6 +665,28 @@ export function Shell({ webDemo }: ShellProps) {
   const [closedEvidenceGroups, setClosedEvidenceGroups] = useState<Set<string>>(new Set());
   const [canvasBoardId, setCanvasBoardId] = useState<string | null>(null);
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
+  // floaters portal to the .whoop root (not body) so the --w-*/--ap-*
+  // tokens still apply, while escaping the rail/main overflow clipping
+  // that cut them off at the sidebar edge (brief 72 A5)
+  const vaultBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [vaultMenuPos, setVaultMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const toggleVaultMenu = () => {
+    if (vaultMenuOpen) { setVaultMenuOpen(false); return; }
+    const r = vaultBtnRef.current?.getBoundingClientRect();
+    if (r) {
+      setVaultMenuPos({
+        left: Math.max(8, Math.min(r.left, window.innerWidth - 296)),
+        top: r.bottom + 8,
+      });
+    }
+    setVaultMenuOpen(true);
+  };
+  useEffect(() => {
+    if (!vaultMenuOpen) return;
+    const close = () => setVaultMenuOpen(false);
+    window.addEventListener('resize', close);
+    return () => window.removeEventListener('resize', close);
+  }, [vaultMenuOpen]);
   // sidebar accordion: Case / Files / Canvases, choices persist
   const [sections, setSections] = useState<{ case: boolean; files: boolean; canvases: boolean }>(() => {
     try {
@@ -1264,30 +1291,30 @@ export function Shell({ webDemo }: ShellProps) {
   return (
     <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen, rightWidth }) }}>
       {focus && <FocusHint onExit={() => setFocus(false)} />}
-      {!focus && (
-      <aside className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
+      <aside aria-hidden={focus || undefined} className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top" data-tauri-drag-region>
           {!effCollapsed && (
             <div className="whoop-vault-wrap">
               <button
+                ref={vaultBtnRef}
                 className="whoop-vault-btn"
                 aria-haspopup="menu"
                 aria-expanded={vaultMenuOpen}
-                title="Current vault — one vault is one case"
-                onClick={() => setVaultMenuOpen((o) => !o)}
+                title="Aldermere v. Vostrel — current vault, one vault is one case"
+                onClick={toggleVaultMenu}
                 onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
               >
-                <Vault size={16} aria-hidden />
                 <span className="whoop-vault-text">
                   <span className="whoop-vault">Aldermere v. Vostrel</span>
                   <span className="whoop-vault-sub">Synthetic demo · CC BY 4.0</span>
                 </span>
                 <ChevronDown size={13} aria-hidden />
               </button>
-              {vaultMenuOpen && (
+              {vaultMenuOpen && document.querySelector('.whoop') && createPortal(
                 <>
                   <div className="whoop-vault-backdrop" onClick={() => setVaultMenuOpen(false)} />
-                  <div className="whoop-vault-menu" role="menu" aria-label="Vault">
+                  <div className="whoop-vault-menu" role="menu" aria-label="Vault"
+                    style={vaultMenuPos ? { left: vaultMenuPos.left, top: vaultMenuPos.top } : undefined}>
                     <div className="whoop-vault-menu-head">Vault · one case per vault</div>
                     <div className="whoop-vault-menu-item on" role="menuitem" aria-current="true">
                       <Check size={14} aria-hidden />
@@ -1305,7 +1332,8 @@ export function Shell({ webDemo }: ShellProps) {
                       </span>
                     </button>
                   </div>
-                </>
+                </>,
+                document.querySelector('.whoop')!,
               )}
             </div>
           )}
@@ -1420,7 +1448,6 @@ export function Shell({ webDemo }: ShellProps) {
         </button>
         {!effCollapsed && !railOverlay && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
-      )}
       {!focus && (railOverlay || rightOverlay) && (
         <div
           className="ww-layout-backdrop"
@@ -1428,7 +1455,7 @@ export function Shell({ webDemo }: ShellProps) {
           onClick={() => setOverlayOpen({ left: false, right: false })}
         />
       )}
-      {!focus && <DotNav items={dotItems} />}
+      <DotNav items={dotItems} />
       {searchOpen && (
         <SearchOverlay
           pages={evidence.map((p) => ({ id: p.id, title: displayTitle(p), text: docText(state.docs[p.id]) }))}
@@ -1504,8 +1531,8 @@ export function Shell({ webDemo }: ShellProps) {
           <button
             className="whoop-icon-btn whoop-panel-toggle"
             aria-label="Toggle side panel"
-            aria-expanded={rightOpen}
-            title={rightOpen ? 'Hide AI panel' : 'Show AI panel'}
+            aria-expanded={rightShown && !focus}
+            title={focus ? 'Show AI panel (leaves focus)' : rightShown ? 'Hide AI panel' : 'Show AI panel'}
             onClick={toggleRightFrame}
           >
             <PanelRight size={17} aria-hidden />
@@ -1596,8 +1623,11 @@ export function Shell({ webDemo }: ShellProps) {
           </>
         )}
       </main>
-      {rightOpen && !focus && (mode === 'wide' || overlayOpen.right) && (
-        <div className="whoop-right-wrap whoop-right">
+      <div
+          className={`whoop-right-wrap whoop-right${rightShown && !focus ? '' : ' is-closed'}`}
+          aria-hidden={!rightShown || focus || undefined}
+          style={{ '--w-right-w': `${rightWidth}px` } as React.CSSProperties}
+        >
           {mode === 'wide' && (
             <div className="whoop-right-drag" role="separator" aria-label="Resize side panel" onPointerDown={dragRight} />
           )}
@@ -1631,8 +1661,7 @@ export function Shell({ webDemo }: ShellProps) {
             return { role: 'ai' as const, text: result.answer, result };
           }}
           />
-        </div>
-      )}
+      </div>
       {fileMenu && (
         <FileContextMenu x={fileMenu.x} y={fileMenu.y} title={displayTitle(fileMenu.page)}
           items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder })}

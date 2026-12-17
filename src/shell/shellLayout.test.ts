@@ -20,7 +20,8 @@ describe('shell layout breakpoints', () => {
 
   it('wide keeps both rails in the grid', () => {
     expect(gridColumns('wide', frame)).toBe('280px 24px 1fr 340px');
-    expect(gridColumns('wide', { ...frame, rightOpen: false })).toBe('280px 24px 1fr');
+    // closed right rail keeps a 0px track so open/close animates (brief 72 A3)
+    expect(gridColumns('wide', { ...frame, rightOpen: false })).toBe('280px 24px 1fr 0px');
     expect(gridColumns('wide', { ...frame, railCollapsed: true })).toBe('56px 24px 1fr 340px');
   });
 
@@ -40,9 +41,9 @@ describe('shell layout breakpoints', () => {
     expect(leftRailOverlay('wide', false)).toBe(false);
   });
 
-  it('focus is one column at any width', () => {
-    expect(gridColumns('wide', { ...frame, focus: true })).toBe('1fr');
-    expect(gridColumns('narrow', { ...frame, focus: true })).toBe('1fr');
+  it('focus collapses every rail track to 0 so it animates like the rails', () => {
+    expect(gridColumns('wide', { ...frame, focus: true })).toBe('0px 0px 1fr 0px');
+    expect(gridColumns('narrow', { ...frame, focus: true })).toBe('0px 0px 1fr 0px');
   });
 
   it('breakpoints do not mutate preferences: wide restores after narrow', () => {

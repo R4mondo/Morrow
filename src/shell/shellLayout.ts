@@ -51,8 +51,15 @@ export function rightRailOverlay(mode: LayoutMode, rightOpen: boolean): boolean 
 }
 
 export function gridColumns(mode: LayoutMode, frame: FrameState): string {
-  if (frame.focus) return '1fr';
+  // focus keeps all four tracks at 0/0/1fr/0 so entering and leaving it
+  // animates through the same grid-template-columns transition as the
+  // rails instead of jumping between track counts (brief 72 A3/A7)
+  if (frame.focus) return '0px 0px 1fr 0px';
   const rail = mode === 'narrow' || frame.railCollapsed ? COLLAPSED_RAIL_WIDTH : frame.railWidth;
-  const right = mode === 'wide' && frame.rightOpen ? ` ${frame.rightWidth ?? RIGHT_RAIL_WIDTH}px` : '';
+  // wide always reserves the right track (0px when closed): the panel
+  // stays mounted and slides/clips with the track, mirroring how the
+  // left rail animates between railWidth and the collapsed width
+  const right =
+    mode === 'wide' ? ` ${frame.rightOpen ? (frame.rightWidth ?? RIGHT_RAIL_WIDTH) : 0}px` : '';
   return `${rail}px ${DOT_GUTTER_WIDTH}px 1fr${right}`;
 }
