@@ -247,3 +247,57 @@
     --rp-muted:#bdc3cc;--rp-line:#3d4046;--rp-hover:#2c2f34;--rp-navy:#a9cfff;--rp-tint:#35465a;
     --rp-amber:#ffdc88;--rp-amber-bg:#40351f;--rp-red:#ffb3bb;--rp-red-bg:#42272f;--rp-green-bg:#203c2d}
 }
+
+/* polish3 M2c (brief 72 §25-27): no side markers — coloured lines
+   only; big Today heading with animated expand; composer as one
+   floating box (input over an in-box tool row, ChatGPT/Claude form);
+   footbar as a floating pill; fewer words at rest. */
+.rp-card{border-left:0;padding:12px}
+.rp-today-head{align-items:center;margin:4px 0 10px;gap:10px}
+.rp-today-toggle{display:flex;align-items:center;gap:6px;text-align:left;min-width:0}
+.rp-today-toggle h3{font-size:23px;font-weight:680;letter-spacing:-.015em;line-height:1.2;margin:0}
+.rp-today-toggle svg{flex:none;color:var(--rp-muted);transition:transform .2s ease}
+.rp-today-toggle svg.open{transform:rotate(180deg)}
+.rp-source-tag{margin-left:auto;flex:none}
+.rp-today-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s cubic-bezier(.2,0,0,1)}
+.rp-today-body.open{grid-template-rows:1fr}
+.rp-today-inner{overflow:hidden;min-height:0}
+.rp-card-main{flex:1;min-width:0}
+.rp-card-label{width:100%}
+.rp-card-detail{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.2,0,0,1)}
+.rp-card-detail.open{grid-template-rows:1fr}
+.rp-card-detail-inner{overflow:hidden;min-height:0;display:flex;gap:6px;flex-wrap:wrap}
+.rp-card-detail.open .rp-card-detail-inner{padding-top:9px}
+.rp-card-action{font-size:12px;font-weight:600;color:var(--rp-navy);
+  border:1px solid var(--rp-line);border-radius:999px;padding:4px 11px;background:var(--rp-float)}
+.rp-card-action:hover{border-color:var(--rp-navy)}
+.rp-icon-btn svg{transition:transform .2s ease}
+.rp-icon-btn svg.open{transform:rotate(180deg)}
+/* suggestion hints only on hover/focus — one line at rest */
+.rp-suggest-main small{display:none}
+.rp-suggest:hover .rp-suggest-main small,.rp-suggest:focus-within .rp-suggest-main small{display:block}
+.rp-suggest-head h3{font-size:15px;text-transform:none;letter-spacing:0;color:var(--rp-ink)}
+/* composer: one floating rounded box, coloured focus line */
+.rp-composer{padding:10px 12px 14px}
+.rp-ask-box{flex-direction:column;align-items:stretch;gap:2px;
+  border:1px solid #c4cdd8;border-radius:22px;padding:10px 10px 8px 16px;
+  background:var(--rp-float);
+  box-shadow:0 10px 30px rgba(32,33,36,.10),0 2px 8px rgba(32,33,36,.06)}
+.rp-ask-box:focus-within{border-color:var(--rp-navy);
+  box-shadow:0 0 0 3px var(--rp-tint),0 12px 34px rgba(32,33,36,.12)}
+.rp-ask-input{padding:4px 2px;font-size:14px}
+.rp-composer-foot{margin-top:4px;gap:8px;flex-wrap:nowrap}
+.rp-mode-note{margin-left:auto}
+.rp-send{width:34px;height:34px}
+.rp-skills-btn{padding:5px 12px}
+/* footbar: floating pill with a coloured hairline */
+.rp-footbar{margin:8px 12px 12px;padding:7px 8px 7px 14px;border:1px solid #c4cdd8;
+  border-radius:999px;background:var(--rp-float);
+  box-shadow:0 6px 20px rgba(32,33,36,.08)}
+.rp-save{border-radius:999px;padding:6px 14px}
+@media (prefers-reduced-motion:reduce){
+  .rp-today-body,.rp-card-detail,.rp-today-toggle svg,.rp-icon-btn svg{transition:none}
+}
+.rp-today-head{flex-wrap:wrap}
+.rp-today-toggle h3{white-space:nowrap}
+.rp-source-tag{margin-left:0}

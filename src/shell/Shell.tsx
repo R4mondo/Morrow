@@ -1220,9 +1220,18 @@ export function Shell({ webDemo }: ShellProps) {
         onSelect: () => {
           if (railCollapsed) toggleRail();
           if (!sections.files) toggleSection('files');
-          requestAnimationFrame(() =>
-            document.querySelector('.whoop-files')?.scrollTo({ top: 0, behavior: 'smooth' }),
-          );
+          // visible answer to the click even when Files is already open:
+          // scroll the tree into view and pulse it once (brief 72 §14)
+          requestAnimationFrame(() => {
+            const tree = document.querySelector('.whoop-files');
+            if (!tree) return;
+            tree.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            tree.scrollTo({ top: 0, behavior: 'smooth' });
+            tree.classList.remove('dn-flash');
+            void (tree as HTMLElement).offsetWidth;
+            tree.classList.add('dn-flash');
+            window.setTimeout(() => tree.classList.remove('dn-flash'), 1200);
+          });
         },
       },
       {
@@ -1716,6 +1725,7 @@ export function Shell({ webDemo }: ShellProps) {
         }}
         onOpenRow={openDoc}
         onOpenSource={openByTitle}
+        detailText={(r) => docText(state.docs[r.id])}
         renderSelect={(r, propKey) => (
           <Select row={r} parent={parent} propKey={propKey} screenName="Chronology" />
         )}

@@ -6,9 +6,11 @@
  * elongated pill. Self-contained dn- styles, like canvasTabs.
  */
 const DN_CSS = `
-.dn-rail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+/* z-index above the sidebar resize handle (z 6, overlaps this gutter by
+   ~4px) so every dot — Files included — actually receives its click */
+.dn-rail{position:relative;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
   min-height:0;padding:12px 0;background:var(--w-dot,#f0f0ee)}
-.dn-dot{position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:24px;
+.dn-dot{position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:28px;
   border:0;background:none;padding:0;cursor:pointer;border-radius:999px}
 .dn-dot i{display:block;width:6px;height:6px;border-radius:999px;background:var(--w-faint,#707780);opacity:.55;
   transition:width .15s ease,height .15s ease,background .15s ease}
@@ -23,7 +25,11 @@ const DN_CSS = `
 .dn-dot:hover .dn-tip,.dn-dot:focus-visible .dn-tip{opacity:1;transform:translateY(-50%) translateX(0)}
 .dn-tip b{display:block;font-size:13px;font-weight:650;color:var(--w-ink,#202124);line-height:1.3}
 .dn-tip span{display:block;font-size:12px;color:var(--w-muted,#54585f);line-height:1.45;margin-top:1px}
-@media (prefers-reduced-motion:reduce){.dn-dot i,.dn-tip{transition:none}}
+/* Files dot feedback: the sidebar tree pulses once so the click is
+   visibly answered even when Files was already open (brief 72 §14) */
+@keyframes dn-flash{0%{box-shadow:inset 0 0 0 2px var(--w-accent,#25466a)}100%{box-shadow:inset 0 0 0 2px transparent}}
+.whoop-files.dn-flash{animation:dn-flash 1.1s ease-out}
+@media (prefers-reduced-motion:reduce){.dn-dot i,.dn-tip{transition:none}.whoop-files.dn-flash{animation:none}}
 `;
 
 export interface DotItem {
