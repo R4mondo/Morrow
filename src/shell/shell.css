@@ -577,3 +577,23 @@ html[data-desktop="darwin"] .whoop.ap-root.ap-focus .whoop-main{padding-top:6px}
    above the capsule, floaters above both */
 .whoop-top{z-index:62}
 .whoop-search-backdrop{z-index:80}
+
+/* Kimi polish3 P0-1: scrolled text showed through the gaps between the
+   floating capsule / Reset / Demo-Local / panel-toggle pieces (and
+   faintly through the frosted capsule itself). A centre-coloured mask
+   behind the whole sticky bar hides content as it scrolls under the
+   bar; it is the same colour as the centre column, so at rest nothing
+   changes, and the short bottom fade keeps the cut from looking hard.
+   The capsule keeps its frosted glass, just nearer opaque. */
+.whoop-top::before{content:"";position:absolute;z-index:-1;
+  inset:-12px -14px -6px -28px;
+  background:linear-gradient(to bottom,var(--w-center) 0,var(--w-center) calc(100% - 6px),transparent)}
+.whoop.is-narrow .whoop-top::before{inset:-10px -12px -6px -16px}
+@media (max-width:640px){
+  .whoop.is-narrow .whoop-top::before{inset:-10px -8px -6px -12px}
+}
+.whoop-top-capsule{background:color-mix(in srgb,var(--w-surface) 94%,transparent)}
+.whoop-panel-toggle{background:color-mix(in srgb,var(--w-surface) 94%,transparent)}
+/* medium (900-1199) has room for the Demo/Local words; only the compact
+   (<900) bar drops them. A bare switch at 1024 read as unlabelled. */
+.whoop.is-narrow:not(.is-compact) .w-ai-switch-label{display:inline}

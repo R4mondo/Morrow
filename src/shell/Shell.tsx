@@ -599,18 +599,19 @@ export function Shell({ webDemo }: ShellProps) {
     return () => window.removeEventListener('resize', onResize);
   }, []);
   const mode = layoutMode(windowWidth);
-  // medium: AI rail resident as an overlay by default; narrow: overlays
-  // start closed so the page owns the screen. Entering a breakpoint
-  // re-applies that default; preferences themselves never change.
-  const [overlayOpen, setOverlayOpen] = useState(() => ({
-    left: false,
-    right: layoutMode(typeof window === 'undefined' ? 1440 : window.innerWidth) === 'medium',
-  }));
+  // medium/narrow: overlays start closed so the page owns the screen
+  // (Kimi polish3 P0-2: a default-open medium drawer covered the main
+  // column's right half and the capsule's Aa/Demo/panel controls at
+  // 1024px, with the toggle itself unreachable under the drawer). The
+  // panel toggle opens it on demand; entering a breakpoint re-applies
+  // the closed default, and the wide-mode rightOpen preference itself
+  // never changes, so returning to wide restores the rail.
+  const [overlayOpen, setOverlayOpen] = useState({ left: false, right: false });
   const prevMode = useRef(mode);
   useEffect(() => {
     if (prevMode.current === mode) return;
     prevMode.current = mode;
-    setOverlayOpen({ left: false, right: mode === 'medium' });
+    setOverlayOpen({ left: false, right: false });
   }, [mode]);
   const railOverlay = leftRailOverlay(mode, railCollapsed) && overlayOpen.left;
   const effCollapsed = effectiveRailCollapsed(mode, railCollapsed) && !railOverlay;

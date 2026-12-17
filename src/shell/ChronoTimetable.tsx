@@ -118,6 +118,22 @@ export function WorkTimeChip({ work }: { work: WorkTime }) {
 
 // -------------------------------------------------------------- Chronology
 
+/**
+ * Detail body for display only (the vault text is untouched): seed
+ * bodies end with "Source: [[…]]", and docText drops the wikilink node,
+ * leaving a dangling "Source:" line under the source chips that already
+ * show the link (Kimi polish3 P1-1). Drop a bare Source: line; a line
+ * that still carries text after the colon is real content and stays.
+ */
+export function detailBodyText(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !/^\s*Source:\s*$/.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 type StatusFilter = 'all' | 'Disputed' | 'To check' | 'Agreed';
 
 export function ChronologyView({
@@ -546,8 +562,8 @@ export function ChronologyView({
                 ))}
               </div>
             )}
-            {detailText?.(detail).trim() && (
-              <p className="ct-detail-body">{detailText(detail).trim()}</p>
+            {detailText && detailBodyText(detailText(detail)) && (
+              <p className="ct-detail-body">{detailBodyText(detailText(detail))}</p>
             )}
             <div className="ct-detail-foot">
               <button className="whoop-add-btn ct-detail-open" onClick={() => onOpenRow(detail)}>

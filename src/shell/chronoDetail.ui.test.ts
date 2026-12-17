@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ChronologyView } from './ChronoTimetable';
+import { ChronologyView, detailBodyText } from './ChronoTimetable';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const meta = (id: string, title: string, properties: Record<string, unknown>) => ({
   id, parentId: 'p', title, icon: null, kind: 'page', order: 0, createdAt: 0, updatedAt: 0,
@@ -30,7 +30,7 @@ describe('m2c chrono', () => {
     await act(async () => root.render(createElement(ChronologyView, {
       rows, parent, suggestion: null, work: { totalSeconds: 0, sessions: 1 },
       onAdd: vi.fn(), onOpenRow, onOpenSource: vi.fn(),
-      detailText: () => 'Body text here.',
+      detailText: () => 'Body text here.\n\nSource:',
       renderSelect: (_r: never, k: string) => createElement('span', null, `${k}`),
       renderDate: (_r: never, v: string) => createElement('span', null, v),
     } as never)));
@@ -41,6 +41,8 @@ describe('m2c chrono', () => {
     expect(host.querySelector('.ct-detail')).toBeTruthy();
     expect(host.querySelector('.ct-detail-title')?.textContent).toContain('Framework agreement signed');
     expect(host.textContent).toContain('Body text here.');
+    // dangling "Source:" (wikilink dropped by docText) never renders
+    expect(host.querySelector('.ct-detail-body')?.textContent).toBe('Body text here.');
     const next = host.querySelector('[aria-label="Next event"]')!;
     await act(async () => next.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     expect(host.querySelector('.ct-detail-title')?.textContent).toContain('Payment diverted');
@@ -49,5 +51,14 @@ describe('m2c chrono', () => {
     expect(onOpenRow).toHaveBeenCalled();
     await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })));
     expect(host.querySelector('.ct-detail')).toBeNull();
+  });
+
+  it('detailBodyText drops only the bare Source: line', () => {
+    expect(detailBodyText('A\n\nSource:')).toBe('A');
+    expect(detailBodyText('Source:\n\nB')).toBe('B');
+    expect(detailBodyText('Source: C-1 Framework Supply Agreement')).toBe(
+      'Source: C-1 Framework Supply Agreement',
+    );
+    expect(detailBodyText('')).toBe('');
   });
 });

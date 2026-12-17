@@ -347,3 +347,8 @@
 /* party column wide enough for "Impersonator" + select chevron (was
    truncating to "Impersonato" at 112px in the polish3 sweep) */
 .ct-event { grid-template-columns: 100px 1fr 128px 100px 92px; }
+/* <=1100 the amount column is hidden (above), so the grid must not keep
+   reserving its 92px as an empty track that squeezes the title at
+   1024; same columns minus amount, party keeps its full width */
+@media (max-width: 1100px) { .ct-event { grid-template-columns: 100px 1fr 128px 100px; } }
+@media (max-width: 760px) { .ct-event { grid-template-columns: 84px 1fr; } }
