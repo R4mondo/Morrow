@@ -59,6 +59,7 @@ import {
 } from './data';
 import type { FileNode, Screen } from './data';
 import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown } from './disclosure';
+import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
 import { askAi } from './ai';
 import type { AiMode, AskResult } from './ai';
@@ -543,7 +544,7 @@ function SearchOverlay({
                 e.preventDefault();
                 setActive((a) => Math.max(a - 1, 0));
               }
-              if (e.key === 'Enter' && results[active]) onOpen(results[active].id);
+              if (isSubmitEnter(e) && results[active]) onOpen(results[active].id);
             }}
           />
         </div>
@@ -1124,7 +1125,7 @@ export function Shell({ webDemo }: ShellProps) {
         value={createName}
         onChange={(e) => { setCreateName(e.target.value); setCreateError(''); }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') confirmCreate();
+          if (isSubmitEnter(e)) confirmCreate();
           if (e.key === 'Escape') { setCreating(null); setCreateError(''); }
         }}
         onBlur={() => { if (!createName.trim()) { setCreating(null); setCreateError(''); } }}

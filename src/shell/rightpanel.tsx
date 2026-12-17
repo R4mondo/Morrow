@@ -73,6 +73,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AiMode, AskResult, Reminder } from './ai';
+import { isSubmitEnter } from './ime';
 import './polish-rail.css';
 import type { DisclosureEntry } from './disclosure';
 
@@ -1745,7 +1746,7 @@ function AiTabView({
             value={draft}
             onChange={(e) => onDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (isSubmitEnter(e) && !e.shiftKey) {
                 e.preventDefault();
                 submit();
               }
@@ -1831,7 +1832,7 @@ function BrowserTabView({ tab, policy }: { tab: RpTab; policy: RpBrowserPolicy }
             spellCheck={false}
             onChange={(e) => setAddress(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') check();
+              if (isSubmitEnter(e)) check();
             }}
           />
           <button className="rp-go" aria-label="Check address" onClick={check}>

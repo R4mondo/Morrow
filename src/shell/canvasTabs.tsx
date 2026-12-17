@@ -51,6 +51,7 @@ import { FileText, LayoutDashboard, Pencil, Plus, Sparkles, StickyNote } from 'l
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { canvasDoc, canvasFromDoc, emptyCanvas, writeCanvas } from '../core/canvas';
+import { isSubmitEnter } from './ime';
 import type { CanvasData, CanvasNode } from '../core/canvas';
 import type { DocNode } from '../core/model';
 
@@ -503,7 +504,7 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={commitRename}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitRename();
+                  if (isSubmitEnter(e)) commitRename();
                   else if (e.key === 'Escape') cancelRename();
                   e.stopPropagation();
                 }}
