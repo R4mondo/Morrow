@@ -1,14 +1,16 @@
-// morrow's native side: the window, the vault on disk, sync, the assistant's network calls and updates.
+// morrow's native side: the window, the vault on disk, sync and updates.
+// the old shell's assistant (ai_turn), the MCP server commands and the
+// calendar fetcher are deliberately not registered in the Whoop build:
+// model egress goes through the shell gateway only, and no external
+// agent gets vault access.
 // the interface reaches it only through the commands below, the same calls the electron versions answered
 // a phone leaves out the window, tray and keychain parts, which leaves a few helpers unused there
 #![cfg_attr(mobile, allow(dead_code, unused_mut))]
 
-mod ai;
 mod background;
 mod cloud;
 #[cfg(target_os = "android")]
 mod device;
-mod mcp;
 mod native;
 mod paths;
 mod spell;
@@ -378,44 +380,6 @@ async fn copy_rich<R: Runtime>(app: AppHandle<R>, text: String, html: String) ->
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     }
     false
-}
-
-// a calendar subscribed to by its address, such as the secret .ics link google calendar or outlook give.
-// fetched here rather than in the page, which those servers refuse. webcal:// is the same as https://
-#[tauri::command]
-async fn fetch_calendar(url: String) -> Res<String> {
-    let lower = url.to_ascii_lowercase();
-    let url = if lower.starts_with("webcal://") {
-        format!("https://{}", &url["webcal://".len()..])
-    } else if lower.starts_with("https://") || lower.starts_with("http://") {
-        url
-    } else {
-        return Err("Not allowed.".into());
-    };
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Morrow/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("The calendar answered {}.", response.status()));
-    }
-    if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    if !text.trim_start().starts_with("BEGIN:VCALENDAR") {
-        return Err("Not a calendar.".into());
-    }
-    Ok(text)
 }
 
 // a picture another app put on the clipboard as a file on this computer, the way word, outlook and
@@ -1062,7 +1026,7 @@ async fn sync_mark(peer_id: String) -> Res<()> {
     blocking(move || sync::mark(&peer_id)).await
 }
 
-// ---- updates, the assistant and mcp
+// ---- updates
 
 #[tauri::command]
 async fn update_check() -> Value {
@@ -1083,46 +1047,6 @@ async fn update_install<R: Runtime>(app: AppHandle<R>) -> Value {
         Ok(()) => json!({ "ok": true }),
         Err(error) => json!({ "ok": false, "error": error }),
     }
-}
-
-#[tauri::command]
-async fn ai_settings() -> Res<Value> {
-    blocking(ai::settings).await
-}
-
-#[tauri::command]
-async fn ai_configure(patch: Value) -> Res<Value> {
-    blocking(move || ai::configure(patch)).await?
-}
-
-#[tauri::command]
-async fn ai_models() -> Value {
-    ai::models().await
-}
-
-#[tauri::command]
-async fn ai_turn(request: Value) -> Value {
-    ai::turn(request).await
-}
-
-#[tauri::command]
-fn ai_cancel(id: String) {
-    ai::cancel(&id);
-}
-
-#[tauri::command]
-fn mcp_launch<R: Runtime>(app: AppHandle<R>) -> Value {
-    mcp::launch(&app)
-}
-
-#[tauri::command]
-fn mcp_set_enabled(enabled: bool) -> bool {
-    mcp::set_enabled(enabled)
-}
-
-#[tauri::command]
-fn mcp_is_enabled() -> bool {
-    mcp::is_enabled()
 }
 
 // ---- files in the vault and on the computer, for pictures, sound and video in pages
@@ -1409,7 +1333,6 @@ pub fn run() {
             clipboard_files,
             read_clipboard_file,
             read_pasted_picture,
-            fetch_calendar,
             capture_submit,
             capture_open,
             capture_hide,
@@ -1466,14 +1389,6 @@ pub fn run() {
             sync_mark,
             update_check,
             update_install,
-            ai_settings,
-            ai_configure,
-            ai_models,
-            ai_turn,
-            ai_cancel,
-            mcp_launch,
-            mcp_set_enabled,
-            mcp_is_enabled,
         ])
         .build(tauri::generate_context!())
         .expect("Morrow could not start")

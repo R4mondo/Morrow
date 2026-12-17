@@ -190,7 +190,6 @@ export function tauriBridge(): DesktopBridge | null {
     // the webview checks spelling itself, a page without spellcheck turns it off
     setSpellcheck: () => undefined,
     readPastedPicture: (src) => bytesOrNull('read_pasted_picture', { src }),
-    fetchCalendar: (url) => invoke<string>('fetch_calendar', { url }),
     spellLanguages: () => invoke('spell_languages'),
     setSpellLanguages: (languages) => invoke<boolean>('set_spell_languages', { languages }),
     // only windows needs morrow to check spelling itself, other systems check every language picked
@@ -231,18 +230,6 @@ export function tauriBridge(): DesktopBridge | null {
       check: () => invoke('update_check'),
       install: () => invoke('update_install'),
       onProgress: (listener) => subscribe<number>('update:progress', listener),
-    },
-    assistant: {
-      settings: () => invoke('ai_settings'),
-      configure: (patch) => invoke('ai_configure', { patch }),
-      models: () => invoke('ai_models'),
-      turn: (request) => invoke('ai_turn', { request }),
-      cancel: (id) => invoke('ai_cancel', { id }),
-    },
-    mcp: {
-      launch: () => invoke('mcp_launch'),
-      setEnabled: (enabled) => invoke('mcp_set_enabled', { enabled }),
-      isEnabled: () => invoke('mcp_is_enabled'),
     },
     vault: {
       state: () => invoke('vault_state'),
