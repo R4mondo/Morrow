@@ -712,11 +712,11 @@ async fn vault_choose<R: Runtime>(app: AppHandle<R>, start: Option<String>) -> O
     dialog.pick_folder(move |path| {
         let _ = send.send(path.and_then(|path| path.into_path().ok()));
     });
-    receive
-        .await
-        .ok()
-        .flatten()
-        .map(|path| path.to_string_lossy().into_owned())
+    let picked = receive.await.ok().flatten();
+    // arm the one-shot slot: only this folder may be selected/copied into
+    // next, whatever path script in the webview asks for afterwards
+    vault::note_choose(picked.clone());
+    picked.map(|path| path.to_string_lossy().into_owned())
 }
 
 // what another app shared with morrow on android, nothing anywhere else
@@ -763,7 +763,11 @@ async fn vault_choose<R: Runtime>(app: AppHandle<R>, start: Option<String>) -> R
     if !device::storage_access(&app, true).await? {
         return Err("Morrow needs access to all files to open a folder on this phone.".into());
     }
-    device::pick_folder(&app).await
+    let picked = device::pick_folder(&app).await;
+    if let Ok(path) = &picked {
+        vault::note_choose(path.clone().map(PathBuf::from));
+    }
+    picked
 }
 
 #[cfg(all(mobile, not(target_os = "android")))]
@@ -789,11 +793,20 @@ async fn vault_create_default<R: Runtime>(app: AppHandle<R>) -> Res<String> {
     #[cfg(target_os = "android")]
     if device::storage_access(&app, true).await.unwrap_or(false) {
         if let Some(documents) = device::documents_folder(&app).await {
-            return blocking(move || vault::create_default_in(&documents)).await?;
+            let created = blocking(move || vault::create_default_in(&documents)).await?;
+            // the app made this folder itself, so it may be selected next
+            if let Ok(path) = &created {
+                vault::note_choose(Some(PathBuf::from(path)));
+            }
+            return created;
         }
     }
     let _ = &app;
-    blocking(vault::create_default).await?
+    let created = blocking(vault::create_default).await?;
+    if let Ok(path) = &created {
+        vault::note_choose(Some(PathBuf::from(path)));
+    }
+    created
 }
 
 #[tauri::command]

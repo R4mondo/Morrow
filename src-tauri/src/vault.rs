@@ -25,6 +25,48 @@ struct Open {
 }
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+// one-shot slot for the folder the person just picked in the native folder
+// dialog (or that the app itself just created for them). vault_select,
+// vault_copy_into and vault_prepare_copy only accept a path that is in this
+// slot (or, for select, already in the recent list), so script running in
+// the webview cannot redirect the vault root to an arbitrary directory such
+// as ~/Library or ~/.ssh by invoking the command with a made-up path. The
+// slot is cleared when a select succeeds and replaced when a copy lands.
+static PENDING_CHOOSE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// records the outcome of the native folder dialog; cancelling clears any
+/// previously armed path
+pub fn note_choose(path: Option<PathBuf>) {
+    if let Ok(mut slot) = PENDING_CHOOSE.lock() {
+        *slot = path.map(|path| normalize(&path));
+    }
+}
+
+fn clear_slot() {
+    if let Ok(mut slot) = PENDING_CHOOSE.lock() {
+        *slot = None;
+    }
+}
+
+fn path_eq(a: &Path, b: &Path) -> bool {
+    normalize(a) == normalize(b)
+}
+
+fn authorized_by_slot(resolved: &Path) -> bool {
+    PENDING_CHOOSE
+        .lock()
+        .map(|slot| slot.as_deref().is_some_and(|path| path_eq(path, resolved)))
+        .unwrap_or(false)
+}
+
+// a select is allowed for the folder just picked, or one already in the
+// recent list (which can only have got there through this same gate)
+fn select_authorized(resolved: &Path, recent: &[(String, f64)]) -> bool {
+    authorized_by_slot(resolved)
+        || recent
+            .iter()
+            .any(|(path, _)| path_eq(Path::new(path), resolved))
+}
 // size, modified time and hash of each file, so an unchanged file is not read again
 type HashCache = HashMap<PathBuf, (u64, f64, String)>;
 static HASHES: Mutex<Option<HashCache>> = Mutex::new(None);
@@ -140,14 +182,25 @@ pub fn select(dir: &str) -> Value {
             "error": "Choose a folder of its own for your notes, not your whole drive or home folder."
         });
     }
-    let text = resolved.to_string_lossy().into_owned();
     let mut list = read_list();
+    if !select_authorized(&resolved, &list.recent) {
+        return json!({
+            "ok": false,
+            "error": "Choose the folder in the folder picker first."
+        });
+    }
+    let text = resolved.to_string_lossy().into_owned();
     list.current = Some(text.clone());
     list.recent.retain(|(path, _)| *path != text);
     list.recent.insert(0, (text, paths::now_ms() as f64));
     list.recent.truncate(20);
     match write_list(&list) {
-        Ok(()) => json!({ "ok": true }),
+        Ok(()) => {
+            // one-shot: a successful select spends the dialog slot, so the
+            // picked path cannot be replayed into a later copy or select
+            clear_slot();
+            json!({ "ok": true })
+        }
         Err(error) => json!({ "ok": false, "error": error }),
     }
 }
@@ -229,6 +282,12 @@ pub fn copy_into(parent: &str) -> Value {
         return json!({ "ok": false, "error": "That folder does not exist." });
     }
     let into = normalize(into);
+    if !authorized_by_slot(&into) {
+        return json!({
+            "ok": false,
+            "error": "Choose the destination folder in the folder picker first."
+        });
+    }
     if paths::is_inside(&into, &root) {
         return json!({ "ok": false, "error": "Choose a folder outside this vault." });
     }
@@ -243,6 +302,10 @@ pub fn copy_into(parent: &str) -> Value {
         let _ = fs::remove_dir_all(&target);
         return json!({ "ok": false, "error": format!("The vault could not be copied: {error}") });
     }
+    // the copy is opened next (select on the new folder, which the person
+    // never picked directly): arm the slot with the folder just made inside
+    // the picked destination, replacing the destination itself
+    note_choose(Some(target.clone()));
     json!({ "ok": true, "path": target.to_string_lossy() })
 }
 
@@ -1018,6 +1081,15 @@ pub fn prepare_copy(dir: &str, vault_id: &str) -> Value {
     if !path.is_absolute() || !valid_id(vault_id) {
         return json!({ "ok": false, "error": "Invalid folder." });
     }
+    // only the folder just picked (or just created by the app) may be
+    // prepared; the slot is not spent here because select on the same
+    // folder follows and spends it
+    if !authorized_by_slot(&normalize(path)) {
+        return json!({
+            "ok": false,
+            "error": "Choose the folder in the folder picker first."
+        });
+    }
     let Ok(entries) = fs::read_dir(path) else {
         return json!({ "ok": false, "error": "That folder does not exist." });
     };
@@ -1326,6 +1398,35 @@ mod tests {
         assert!(is_synced_path(".morrow/calendars.json"));
         assert!(is_synced_path(".morrow/emoji/party_cat.png"));
         assert!(is_synced_path("Notes/Page.md"));
+    }
+
+    // one test for the dialog slot: it is process-global, so the cases run
+    // in sequence here rather than racing other tests for it
+    #[test]
+    fn select_needs_the_dialog_slot_or_a_recent_entry() {
+        let recent = vec![("/notes/real-vault".to_string(), 1.0)];
+        // nothing picked, not recent: refused, however plausible the path
+        note_choose(None);
+        assert!(!select_authorized(Path::new("/home/user/.ssh"), &recent));
+        assert!(!select_authorized(Path::new("/home/user/Library"), &recent));
+        assert!(!authorized_by_slot(Path::new("/home/user/Library")));
+        // recent entries stay switchable without the dialog
+        assert!(select_authorized(Path::new("/notes/real-vault"), &recent));
+        assert!(select_authorized(Path::new("/notes/real-vault/"), &recent));
+        // the picked folder is authorized, other folders are not, and
+        // peeking (prepare_copy) does not spend the slot
+        note_choose(Some(PathBuf::from("/notes/picked")));
+        assert!(authorized_by_slot(Path::new("/notes/picked")));
+        assert!(authorized_by_slot(Path::new("/notes/picked/")));
+        assert!(select_authorized(Path::new("/notes/picked"), &recent));
+        assert!(!select_authorized(Path::new("/notes/other"), &recent));
+        assert!(!authorized_by_slot(Path::new("/notes/picked/../other")));
+        // spent on a successful select, and cleared by cancelling the dialog
+        clear_slot();
+        assert!(!select_authorized(Path::new("/notes/picked"), &recent));
+        note_choose(Some(PathBuf::from("/notes/picked")));
+        note_choose(None);
+        assert!(!authorized_by_slot(Path::new("/notes/picked")));
     }
 
     #[test]
