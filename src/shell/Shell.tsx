@@ -814,14 +814,10 @@ export function Shell({ webDemo }: ShellProps) {
   // one disclosure line per shell action; AI actions (Day 4) use the same path.
   // The vault write lands first (flush), then the line: the log must never
   // claim an edit that a closed tab silently dropped. Identical lines in
-  // quick succession (canvas save fires twice per drag) collapse to one.
-  const lastRecord = { key: '', at: 0 };
+  // quick succession (canvas save fires twice per drag) collapse to one
+  // inside DisclosureLog.append, where the window starts on success; a
+  // shell-side pre-filter here would swallow the retry after a failure.
   const recordAs = (actor: DisclosureActor, kind: string, summary: string) => {
-    const key = `${actor}:${kind}:${summary}`;
-    const now = Date.now();
-    if (lastRecord.key === key && now - lastRecord.at < 3000) return;
-    lastRecord.key = key;
-    lastRecord.at = now;
     void getSession()
       .flush()
       .then(() => log.append(actor, kind, summary))

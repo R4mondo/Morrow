@@ -146,12 +146,13 @@ export function disclosureMarkdown(
 
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
-  // identical 'edit' lines in quick succession collapse to one (canvas
-  // save fires twice per drag). The dedup state lives here, on the log
+  // identical edit/create/export lines in quick succession collapse to
+  // one (canvas save fires twice per drag; a double-clicked Add or
+  // export is one action). The dedup state lives here, on the log
   // instance that survives renders, not in a render-local variable in
   // the shell; the window starts when the append succeeds, so a failed
   // append never occupies it and an identical retry still lands.
-  // Different summaries are never collapsed, and non-edit kinds
+  // Different summaries are never collapsed, and AI kinds
   // (ai.ask/ai.result above all) are never deduped: every AI call is
   // recorded, however similar to the last.
   private readonly recentEdits = new Map<
@@ -184,7 +185,9 @@ export class DisclosureLog {
   }
 
   append(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
-    if (kind !== 'edit') return this.appendNow(actor, kind, summary);
+    if (kind !== 'edit' && kind !== 'create' && kind !== 'export') {
+      return this.appendNow(actor, kind, summary);
+    }
     const key = `${actor}:${kind}:${summary}`;
     const recent = this.recentEdits.get(key);
     if (recent && 'pending' in recent) return recent.pending;

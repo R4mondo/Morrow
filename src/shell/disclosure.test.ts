@@ -137,11 +137,16 @@ describe('disclosure log', () => {
     // AI lines are never deduped, however identical
     await log.append('ai', 'ai.ask', 'same question');
     await log.append('ai', 'ai.ask', 'same question');
+    // create/export collapse like edit (double-clicked Add/export is one
+    // action), so the shell needs no pre-filter of its own
+    const created = await log.append('user', 'create', 'Canvas: "Map" created');
+    const createdAgain = await log.append('user', 'create', 'Canvas: "Map" created');
+    expect(createdAgain.seq).toBe(created.seq);
     // after the window the identical edit records again
     now += 3_000;
     const later = await log.append('user', 'edit', 'Canvas: "Map" layout updated');
-    expect(later.seq).toBe(5);
-    expect(await log.entries()).toHaveLength(5);
+    expect(later.seq).toBe(6);
+    expect(await log.entries()).toHaveLength(6);
     expect(await log.verify()).toBe(true);
   });
 
