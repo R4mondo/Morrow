@@ -44,6 +44,7 @@ import {
   Calculator,
   Cloud,
   Check,
+  ChevronDown,
   Columns2,
   Copy,
   EyeOff,
@@ -1353,6 +1354,8 @@ function AiTabView({
   const [skillFilter, setSkillFilter] = useState('');
   const [drag, setDrag] = useState<{ list: 'today' | 'suggest'; id: string; overId: string | null } | null>(null);
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const [todayOpen, setTodayOpen] = useState(true);
+  const [expandedCard, setExpandedCard] = useState<string | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -1437,7 +1440,15 @@ function AiTabView({
         {showReminders && reminders.length > 0 && (
           <section aria-label="Today">
             <div className="rp-today-head">
-              <h3>Today · {reminders.length} to review</h3>
+              <button
+                className="rp-today-toggle"
+                aria-expanded={todayOpen}
+                aria-label={`Today · ${reminders.length} to review`}
+                onClick={() => setTodayOpen((o) => !o)}
+              >
+                <h3>Today · {reminders.length} to review</h3>
+                <ChevronDown size={18} aria-hidden className={todayOpen ? 'open' : ''} />
+              </button>
               <span
                 className={`rp-source-tag${remindersSource === 'model' ? ' model' : ''}`}
                 title={
@@ -1449,6 +1460,8 @@ function AiTabView({
                 {remindersSource === 'rules' ? 'Rules · vault data' : 'Model-generated'}
               </span>
             </div>
+            <div className={`rp-today-body${todayOpen ? ' open' : ''}`}>
+              <div className="rp-today-inner">
             {reminders.map((r, i) => (
               <div key={r.label} className={cardClass('rp-card', 'today', r.label)} {...cardDragProps('today', r.label)}>
                 <ReorderGrip
@@ -1457,12 +1470,37 @@ function AiTabView({
                   onDragEnd={() => setDrag(null)}
                   onMove={(delta) => moveReminder(i, delta)}
                 />
+                <div className="rp-card-main">
+                  <button
+                    className="rp-card-label"
+                    title="Open the related screen"
+                    onClick={() => onReminder?.(r.screen)}
+                  >
+                    {r.label}
+                  </button>
+                  <div className={`rp-card-detail${expandedCard === r.label ? ' open' : ''}`}>
+                    <div className="rp-card-detail-inner">
+                      <button className="rp-card-action" onClick={() => onReminder?.(r.screen)}>
+                        Open {r.screen === 'chronology' ? 'Chronology' : r.screen === 'timetable' ? 'Timetable' : 'Disclosure'}
+                      </button>
+                      <button
+                        className="rp-card-action"
+                        disabled={busy}
+                        onClick={() => onSubmit(`Explain this and what I should check: ${r.label}`)}
+                      >
+                        Ask AI to explain
+                      </button>
+                    </div>
+                  </div>
+                </div>
                 <button
-                  className="rp-card-label"
-                  title="Open the related screen"
-                  onClick={() => onReminder?.(r.screen)}
+                  className="rp-icon-btn"
+                  aria-label={`${expandedCard === r.label ? 'Collapse' : 'Expand'}: ${r.label}`}
+                  aria-expanded={expandedCard === r.label}
+                  title="Details"
+                  onClick={() => setExpandedCard((c) => (c === r.label ? null : r.label))}
                 >
-                  {r.label}
+                  <ChevronDown size={14} aria-hidden className={expandedCard === r.label ? 'open' : ''} />
                 </button>
                 <button
                   className="rp-icon-btn"
@@ -1483,6 +1521,8 @@ function AiTabView({
                 </button>
               </div>
             ))}
+              </div>
+            </div>
           </section>
         )}
         {showSuggestions && (
@@ -1711,11 +1751,7 @@ function AiTabView({
               }
             }}
           />
-          <button className="rp-send" aria-label="Ask" title="Ask (Enter)" disabled={(!draft.trim() && !quote) || busy} onClick={submit}>
-            <ArrowUp size={16} aria-hidden />
-          </button>
-        </div>
-        <div className="rp-composer-foot">
+          <div className="rp-composer-foot">
           <button
             className={`rp-skills-btn${skillMenuOpen ? ' on' : ''}`}
             aria-label="Skills"
@@ -1736,6 +1772,10 @@ function AiTabView({
             {aiMode === 'demo' ? <Cloud size={13} aria-hidden /> : <Monitor size={13} aria-hidden />}
             {aiMode === 'demo' ? 'Cloud · Demo · logged' : 'Local · logged'}
           </span>
+          <button className="rp-send" aria-label="Ask" title="Ask (Enter)" disabled={(!draft.trim() && !quote) || busy} onClick={submit}>
+            <ArrowUp size={16} aria-hidden />
+          </button>
+          </div>
         </div>
       </div>
     </>

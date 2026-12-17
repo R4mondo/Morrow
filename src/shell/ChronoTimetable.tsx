@@ -1,7 +1,7 @@
 // Lane C views: Chronology as a phase-grouped timeline and Timetable as
 // a Gantt board (list view one toggle away). Editing still goes through
 // the Shell's engine callbacks — these components only present.
-import { Clock, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock, ExternalLink, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { displayTitle } from '../core/model';
@@ -128,6 +128,7 @@ export function ChronologyView({
   onAdd,
   onOpenRow,
   onOpenSource,
+  detailText,
   renderSelect,
   renderDate,
 }: {
@@ -145,6 +146,8 @@ export function ChronologyView({
   }) => void;
   onOpenRow: (row: PageMeta) => void;
   onOpenSource: (title: string) => void;
+  /** body text of a row's own page, for the large detail panel */
+  detailText?: (row: PageMeta) => string;
   renderSelect: (row: PageMeta, propKey: string) => ReactNode;
   renderDate: (row: PageMeta, value: string, label: string) => ReactNode;
 }) {
@@ -179,6 +182,50 @@ export function ChronologyView({
   const summary = useMemo(() => chronologySummary(rows, parent), [rows, parent]);
   const phases = useMemo(() => chronologyPhases(rows, parent), [rows, parent]);
   const maxAmount = summary.maxAmount ?? 0;
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [activePhase, setActivePhase] = useState<string | null>(null);
+  const visiblePhases = phases
+    .map((phase) => ({
+      phase,
+      visible:
+        filter === 'all'
+          ? phase.rows
+          : phase.rows.filter((r) => propLabel(r, parent, 'status') === filter),
+    }))
+    .filter(({ visible }) => visible.length > 0);
+  const flatVisible = visiblePhases.flatMap(({ visible }) => visible);
+  const detailIndex = detailId ? flatVisible.findIndex((r) => r.id === detailId) : -1;
+  const detail = detailIndex >= 0 ? flatVisible[detailIndex] : undefined;
+  // right-hand phase ticks follow the scroll position (brief 72 §15)
+  useEffect(() => {
+    const heads = visiblePhases
+      .map(({ phase }) => document.getElementById(`ct-phase-${phase.id}`))
+      .filter((el): el is HTMLElement => !!el);
+    if (!heads.length || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries)
+          if (e.isIntersecting) setActivePhase(e.target.id.replace('ct-phase-', ''));
+      },
+      { rootMargin: '-25% 0px -65% 0px' },
+    );
+    heads.forEach((h) => io.observe(h));
+    return () => io.disconnect();
+    // re-observe when the visible phase set changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visiblePhases.map(({ phase }) => phase.id).join(',')]);
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetailId(null);
+      if (e.key === 'ArrowRight' && detailIndex < flatVisible.length - 1)
+        setDetailId(flatVisible[detailIndex + 1]!.id);
+      if (e.key === 'ArrowLeft' && detailIndex > 0)
+        setDetailId(flatVisible[detailIndex - 1]!.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detail, detailIndex, flatVisible]);
   const chips: { id: StatusFilter; label: string; count: number }[] = [
     { id: 'all', label: 'All events', count: summary.total },
     { id: 'Disputed', label: 'Disputed', count: summary.disputed },
@@ -293,14 +340,39 @@ export function ChronologyView({
           ))}
         </span>
       </div>
-      {phases.map((phase) => {
-        const visible =
-          filter === 'all'
-            ? phase.rows
-            : phase.rows.filter((r) => propLabel(r, parent, 'status') === filter);
-        if (!visible.length) return null;
+      {visiblePhases.length > 1 && (
+        <nav className="ct-phase-dots" aria-label="Chronology sections">
+          {visiblePhases.map(({ phase, visible }) => (
+            <button
+              key={phase.id}
+              type="button"
+              className={`ct-phase-dot${(activePhase ?? visiblePhases[0]!.phase.id) === phase.id ? ' on' : ''}`}
+              aria-label={`${phase.label}: ${visible.length} events`}
+              aria-current={
+                (activePhase ?? visiblePhases[0]!.phase.id) === phase.id ? 'true' : undefined
+              }
+              onClick={() =>
+                document
+                  .getElementById(`ct-phase-${phase.id}`)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              <i aria-hidden />
+              <span className="ct-phase-tip" aria-hidden>
+                <b>{phase.label}</b>
+                <span>
+                  {visible.length} events
+                  {phase.disputed > 0 && ` · ${phase.disputed} disputed`}
+                  {phase.toCheck > 0 && ` · ${phase.toCheck} to check`}
+                </span>
+              </span>
+            </button>
+          ))}
+        </nav>
+      )}
+      {visiblePhases.map(({ phase, visible }) => {
         return (
-          <div key={phase.id} className={`ct-phase ct-phase-${phase.id}`}>
+          <div key={phase.id} id={`ct-phase-${phase.id}`} className={`ct-phase ct-phase-${phase.id}`}>
             <div className="ct-phase-head">
               <h2>{phase.label}</h2>
               <span className="ct-phase-range">
@@ -330,9 +402,16 @@ export function ChronologyView({
                       {renderDate(r, String(r.properties.date ?? ''), `${displayTitle(r)} date`)}
                     </div>
                     <div className="ct-event-main">
-                      <button className="whoop-link ct-event-title" onClick={() => onOpenRow(r)}>
+                      <button
+                        className="whoop-link ct-event-title"
+                        aria-haspopup="dialog"
+                        onClick={() => setDetailId(r.id)}
+                      >
                         {stripDatePrefix(displayTitle(r))}
                       </button>
+                      {propLabel(r, parent, 'party') === 'Both' && status === 'Agreed' && (
+                        <span className="ct-both-agreed">[ Both agreed ]</span>
+                      )}
                       <div className="whoop-sources">
                         {sourceLinks(r).map((title) => (
                           <button
@@ -381,6 +460,102 @@ export function ChronologyView({
             Add the first event
           </button>
         </p>
+      )}
+      {detail && (
+        <div className="ct-detail-backdrop" onClick={() => setDetailId(null)}>
+          <div
+            className="ct-detail"
+            role="dialog"
+            aria-modal="true"
+            aria-label={stripDatePrefix(displayTitle(detail))}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ct-detail-top">
+              <span className="ct-detail-count">
+                {detailIndex + 1} / {flatVisible.length}
+              </span>
+              <span className="ct-detail-nav">
+                <button
+                  className="whoop-icon-btn"
+                  aria-label="Previous event"
+                  disabled={detailIndex <= 0}
+                  onClick={() => setDetailId(flatVisible[detailIndex - 1]!.id)}
+                >
+                  <ArrowLeft size={16} aria-hidden />
+                </button>
+                <button
+                  className="whoop-icon-btn"
+                  aria-label="Next event"
+                  disabled={detailIndex >= flatVisible.length - 1}
+                  onClick={() => setDetailId(flatVisible[detailIndex + 1]!.id)}
+                >
+                  <ArrowRight size={16} aria-hidden />
+                </button>
+                <button
+                  className="whoop-icon-btn"
+                  aria-label="Close event detail"
+                  autoFocus
+                  onClick={() => setDetailId(null)}
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </span>
+            </div>
+            <h2 className="ct-detail-title">{stripDatePrefix(displayTitle(detail))}</h2>
+            {propLabel(detail, parent, 'party') === 'Both' &&
+              propLabel(detail, parent, 'status') === 'Agreed' && (
+                <span className="ct-both-agreed ct-both-agreed-lg">[ Both agreed ]</span>
+              )}
+            <dl className="ct-detail-fields">
+              <div>
+                <dt>Date</dt>
+                <dd>
+                  {renderDate(
+                    detail,
+                    String(detail.properties.date ?? ''),
+                    `${displayTitle(detail)} date`,
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Party</dt>
+                <dd>{renderSelect(detail, 'party')}</dd>
+              </div>
+              <div>
+                <dt>Status</dt>
+                <dd>{renderSelect(detail, 'status')}</dd>
+              </div>
+              {typeof detail.properties.amount === 'number' && (
+                <div>
+                  <dt>Amount</dt>
+                  <dd className="ct-detail-amount">{fmtAmount(detail.properties.amount)}</dd>
+                </div>
+              )}
+            </dl>
+            {sourceLinks(detail).length > 0 && (
+              <div className="ct-detail-sources">
+                <span>Source</span>
+                {sourceLinks(detail).map((title) => (
+                  <button
+                    key={title}
+                    className="whoop-source ct-detail-source"
+                    onClick={() => onOpenSource(title)}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+            )}
+            {detailText?.(detail).trim() && (
+              <p className="ct-detail-body">{detailText(detail).trim()}</p>
+            )}
+            <div className="ct-detail-foot">
+              <button className="whoop-add-btn ct-detail-open" onClick={() => onOpenRow(detail)}>
+                Open document <ExternalLink size={13} aria-hidden />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );
