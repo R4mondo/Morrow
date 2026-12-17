@@ -360,7 +360,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const rail = host.querySelector('.whoop-rail')!;
     expect(rail.querySelector('.whoop-nav')!.textContent).not.toContain('Settings');
     const order = [...rail.children].map((c) => c.className);
-    expect(order.indexOf('whoop-files')).toBeLessThan(order.findIndex((c) => c.includes('whoop-nav-settings')));
+    expect(order.findIndex((c) => c.includes('fc-files-wrap'))).toBeLessThan(order.findIndex((c) => c.includes('whoop-nav-settings')));
     // Evidence renders as a folder with its documents nested inside
     expect(byLabel('Collapse Evidence')).toBeTruthy();
     expect(text()).toContain('Framework Supply Agreement'); // B: ref lives in the badge, name shows whole
@@ -406,8 +406,42 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(log).toContain('Created folder');
     expect(log).toContain('Created file');
 
-    // collapse hides the nested file; settings still opens its screen
+    // file centre (brief 72 §12/13): Evidence folder -> bundle groups
+    // in the centre column, group -> documents, icon view, open a file,
+    // Back returns into the centre, breadcrumb returns to the groups
+    const evidenceRow = host.querySelector('.whoop-files .whoop-tree-row.is-folder .whoop-tree-name')!;
+    await click(evidenceRow);
+    expect(host.querySelector('.fc-root')).toBeTruthy();
+    expect([...host.querySelectorAll('.fc-crumb')].map((c) => c.textContent)).toEqual(['Files', 'Evidence']);
+    expect(host.querySelectorAll('.fc-row')).toHaveLength(4);
+    const claimantRow = [...host.querySelectorAll('.fc-row')].find((r) => r.textContent?.includes('C — Claimant'))!;
+    await click(claimantRow);
+    expect(host.querySelector('.fc-head h1')!.textContent).toBe('C — Claimant');
+    expect(host.querySelectorAll('.fc-row')).toHaveLength(8);
+    expect(host.querySelector('.fc-row .fc-ref')!.textContent).toBe('C-1');
+    await click(byLabel('Icon view'));
+    expect(host.querySelectorAll('.fc-tile')).toHaveLength(8);
+    const frameworkTile = [...host.querySelectorAll('.fc-tile')].find((t) =>
+      t.textContent?.includes('Framework Supply Agreement'),
+    )!;
+    await click(frameworkTile);
+    for (let i = 0; i < 50 && host.querySelector('.fc-root'); i++) {
+      await act(async () => sleep(20));
+    }
+    expect(host.querySelector('.fc-root')).toBeNull();
+    expect(text()).toContain('Framework Supply Agreement');
+    await click(byLabel('Back'));
+    expect(host.querySelector('.fc-head h1')!.textContent).toBe('C — Claimant');
+    const evidenceCrumb = [...host.querySelectorAll('.fc-crumb')].find((c) => c.textContent === 'Evidence')!;
+    await click(evidenceCrumb);
+    expect(host.querySelectorAll('.fc-tile')).toHaveLength(4); // icon view persists
+    await click(byLabel('List view'));
+    expect(host.querySelectorAll('.fc-row')).toHaveLength(4);
+
+    // collapse hides the nested file (after the close animation,
+    // brief 72 §9); settings still opens its screen
     await click(byLabel('Collapse Evidence'));
+    await act(async () => sleep(340));
     expect(host.querySelector('.whoop-files')!.textContent).not.toContain('Skeleton Argument');
     await click(byLabel('Settings'));
     expect(text()).toContain('Settings');

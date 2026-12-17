@@ -1,0 +1,191 @@
+/* =====================================================================
+   M2b (brief 72 §8–13): lighter search, Case/Files presentation redo
+   with open/close animation, Evidence left-shift + count removal,
+   weakened fixed-width evidence numbers, and the file centre.
+   Loaded after shell.css/polish-nav.css (via filecenter.tsx import in
+   Shell); selectors that must beat the runtime-injected ap- styles
+   carry the extra .whoop-rail step.
+   ===================================================================== */
+
+/* --- §8 Search: shallower fill, hairline border, roomier padding --- */
+.whoop .whoop-search-btn{
+  height:36px;margin:10px 4px 6px;padding:0 13px;border-radius:10px;
+  background:color-mix(in srgb,var(--w-surface) 42%,transparent);
+  border:1px solid color-mix(in srgb,var(--w-ink) 5%,transparent);
+  color:var(--w-faint);font-size:13px;gap:9px;
+}
+.whoop .whoop-search-btn:hover{
+  background:color-mix(in srgb,var(--w-surface) 72%,transparent);
+  border-color:color-mix(in srgb,var(--w-ink) 10%,transparent);color:var(--w-muted);
+}
+.whoop .whoop-search-btn kbd{
+  background:transparent;border:1px solid color-mix(in srgb,var(--w-ink) 9%,transparent);
+  border-radius:5px;padding:0 5px;color:var(--w-faint);font-size:10.5px;line-height:1.7;
+}
+.whoop-rail.collapsed .whoop-search-btn{margin:10px 0 6px;height:34px;padding:0}
+/* the ⌘K overlay breathes the same way */
+.whoop-search-backdrop{background:rgba(32,33,36,.22)}
+.whoop-search-box{padding:16px 18px;border-bottom:1px solid color-mix(in srgb,var(--w-ink) 6%,transparent)}
+.whoop-search-results{padding:8px}
+.whoop-search-results button{padding:9px 12px;border-radius:9px}
+
+/* --- §9 Case / Files / Canvases: clearer hierarchy, less cramped --- */
+.whoop .whoop-section-head{
+  padding:12px 8px 7px;font-size:11.5px;font-weight:650;letter-spacing:.07em;
+  color:var(--w-muted);gap:5px;border-radius:8px;
+}
+.whoop .whoop-section-head:hover{color:var(--w-ink)}
+.whoop .whoop-files-head{padding:2px 2px 2px}
+.whoop .whoop-files-head .whoop-section-head{padding:10px 8px 7px}
+.fc-chev{flex:none;transition:transform var(--w-motion) var(--w-ease);color:var(--w-faint)}
+.fc-chev.is-open{transform:rotate(90deg)}
+.fc-collapse{overflow:hidden}
+.fc-collapse.is-closing{pointer-events:none}
+.fc-files-wrap{display:flex;flex-direction:column;flex:1;min-height:0}
+.fc-files-wrap>.whoop-files{flex:1;min-height:0}
+
+/* Case nav rows: taller, icon quieter than the label */
+.whoop.ap-root .whoop-rail .whoop-nav button{
+  font-size:14px;padding:9px 12px;border-radius:10px;gap:11px;
+}
+.whoop .whoop-nav{margin:0 0 6px;gap:2px}
+.whoop .whoop-nav button svg{color:var(--w-faint);flex:none}
+.whoop .whoop-nav button.on svg{color:var(--w-accent)}
+.whoop .whoop-canvases{padding:0 2px;gap:2px}
+.whoop .whoop-canvas-row{padding:8px 12px;border-radius:10px;font-size:13.5px;gap:10px}
+.whoop .whoop-canvas-row svg{color:var(--w-faint);flex:none}
+
+/* Files inset: paler wash, larger radius, more air inside */
+.whoop.ap-root .whoop-rail .whoop-files{
+  background:color-mix(in srgb,var(--w-rail-inset) 58%,transparent);
+  border-radius:16px;padding:8px 6px 10px;font-size:13px;
+}
+.whoop .whoop-tree-row{border-radius:9px;padding-right:4px}
+.whoop .whoop-tree-name{padding:6px 6px 6px 2px;gap:7px}
+.whoop .whoop-tree-row.is-folder .whoop-tree-name{font-weight:600}
+.whoop .whoop-tree-row.is-folder .whoop-tree-name svg{color:#6d8cae;flex:none}
+.whoop.ap-theme-dark .whoop-tree-row.is-folder .whoop-tree-name svg{color:#8fb0d4}
+.whoop .whoop-tree-chevron{width:18px;justify-content:center;padding:4px 0}
+.whoop .whoop-tree-children{
+  margin-left:9px;padding-left:2px;
+  border-left:1px solid color-mix(in srgb,var(--w-ink) 9%,transparent);
+}
+
+/* Evidence bundle group heads: readable label, quiet count, and a
+   hover affordance that the label opens the file centre (§12/13) */
+.fc-group-head{display:flex;align-items:center;gap:1px;margin-top:7px}
+.fc-group-head:first-child{margin-top:2px}
+.fc-group-chev{
+  display:flex;border:0;background:none;padding:5px 1px;border-radius:6px;
+  cursor:pointer;color:var(--w-faint);flex:none;
+}
+.fc-group-chev:hover{color:var(--w-ink)}
+.whoop .whoop-evidence-group{
+  display:flex;align-items:center;gap:7px;flex:1;min-width:0;border:0;background:none;
+  font:inherit;font-size:12.5px;font-weight:650;letter-spacing:.01em;text-transform:none;
+  color:var(--w-ink);cursor:pointer;padding:6px 8px 6px 3px;border-radius:8px;text-align:left;
+}
+.whoop .whoop-evidence-group:hover{background:var(--w-hover)}
+.whoop .whoop-evidence-group .whoop-tree-count{margin-left:auto;font-weight:500}
+.fc-group-open{flex:none;color:var(--w-faint);opacity:0;transition:opacity var(--w-motion-fast) ease}
+.whoop .whoop-evidence-group:hover .fc-group-open{opacity:1}
+
+/* --- §11 evidence numbers: kept (hearing citation needs them at a
+   glance) but demoted — no filled chip, faint mono in a fixed 38px
+   column so C-1 and C-10 titles still start on one vertical line --- */
+.whoop .whoop-tree-name>.fo-ref-badge,
+.whoop .whoop-search-results .fo-ref-badge{
+  width:38px;min-width:38px;padding:0;justify-content:flex-start;
+  background:transparent;color:var(--w-faint);
+  font-size:10.5px;font-weight:500;letter-spacing:.02em;
+}
+.whoop .whoop-tree-row.on .fo-ref-badge{background:transparent;color:var(--w-accent)}
+.whoop .whoop-tree-name>.fo-ref-badge.fo-ref-conflict{
+  background:var(--w-amber-bg);color:var(--w-amber);justify-content:center;border-radius:5px;
+}
+.whoop .whoop-tree-name>.whoop-ref-spacer{width:38px;flex:none}
+
+/* =====================================================================
+   §12/13 File centre
+   ===================================================================== */
+.fc-root{width:100%;max-width:980px;margin:14px auto 0;padding:8px 4px 44px;animation:fc-enter .26s var(--w-ease) both}
+@keyframes fc-enter{from{opacity:0;transform:translateY(8px)}}
+.fc-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:1px;color:var(--w-faint);font-size:13px}
+.fc-crumb-wrap{display:inline-flex;align-items:center;gap:1px}
+.fc-crumb{
+  border:0;background:none;font:inherit;color:var(--w-muted);cursor:pointer;
+  padding:4px 7px;border-radius:7px;
+}
+.fc-crumb:hover{background:var(--w-center-hover);color:var(--w-ink)}
+.fc-crumb[aria-current="page"]{color:var(--w-ink);font-weight:600}
+.fc-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:10px 0 20px}
+.fc-head h1{margin:0;font-size:30px;letter-spacing:-.02em}
+.fc-meta{margin:5px 0 0;color:var(--w-muted);font-size:13px}
+.fc-note-link{
+  border:0;background:none;font:inherit;color:var(--w-accent);cursor:pointer;padding:0;
+  text-decoration:underline;text-underline-offset:3px;
+}
+.fc-view-toggle{
+  display:flex;gap:2px;flex:none;padding:3px;border-radius:11px;
+  background:var(--w-insight-card);border:1px solid color-mix(in srgb,var(--w-ink) 6%,transparent);
+}
+.fc-view-toggle button{
+  display:flex;align-items:center;justify-content:center;width:34px;height:27px;
+  border:0;border-radius:8px;background:none;color:var(--w-faint);cursor:pointer;
+}
+.fc-view-toggle button:hover{color:var(--w-ink)}
+.fc-view-toggle button.on{background:var(--w-surface);color:var(--w-ink);box-shadow:var(--w-shadow-card)}
+.fc-empty{color:var(--w-muted);font-size:14px;padding:44px 0;text-align:center;animation:fc-enter .26s var(--w-ease) both}
+
+/* list view */
+.fc-list{
+  background:var(--w-surface);border:1px solid var(--w-line);border-radius:16px;
+  box-shadow:var(--w-shadow-card);overflow:hidden;
+}
+.fc-row{
+  display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;
+  font:inherit;text-align:left;cursor:pointer;color:inherit;padding:10px 16px 10px 14px;
+  animation:fc-item-in .3s var(--w-ease) both;
+}
+.fc-row+.fc-row{border-top:1px solid color-mix(in srgb,var(--w-ink) 5%,transparent)}
+.fc-row:hover{background:var(--w-center-hover)}
+.fc-row.on{background:var(--w-accent-soft)}
+.fc-row-art{width:44px;flex:none;display:flex;align-items:center;justify-content:center}
+.fc-ref{
+  width:40px;flex:none;font-family:var(--w-mono);font-size:11px;font-weight:500;
+  color:var(--w-faint);font-variant-numeric:tabular-nums;
+}
+.fc-row-title{flex:1;min-width:0;font-size:14.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-row.is-folder .fc-row-title{font-weight:650}
+.fc-row-meta{flex:none;color:var(--w-faint);font-size:12.5px;font-variant-numeric:tabular-nums}
+.fc-row-go{flex:none;color:var(--w-faint)}
+@keyframes fc-item-in{from{opacity:0;transform:translateY(5px)}}
+
+/* icon view: large folders, Finder-style grid */
+.fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:12px 8px}
+.fc-tile{
+  display:flex;flex-direction:column;align-items:center;gap:2px;
+  border:1px solid transparent;border-radius:16px;background:none;font:inherit;
+  color:inherit;cursor:pointer;padding:18px 10px 14px;
+  animation:fc-item-in .3s var(--w-ease) both;
+  transition:background var(--w-motion-fast) ease,border-color var(--w-motion-fast) ease,box-shadow var(--w-motion-fast) ease;
+}
+.fc-tile:hover{background:var(--w-surface);border-color:var(--w-line);box-shadow:var(--w-shadow-card)}
+.fc-tile.on{background:var(--w-accent-soft);border-color:color-mix(in srgb,var(--w-accent) 35%,transparent)}
+.fc-tile-art{height:80px;display:flex;align-items:flex-end;justify-content:center}
+.fc-tile .fc-art-folder{filter:drop-shadow(0 7px 11px rgba(37,70,106,.22))}
+.fc-tile .fc-art-doc{filter:drop-shadow(0 5px 9px rgba(32,33,36,.13))}
+.fc-row .fc-art-folder{filter:drop-shadow(0 3px 5px rgba(37,70,106,.18))}
+.fc-tile-ref{font-family:var(--w-mono);font-size:10.5px;font-weight:500;color:var(--w-faint);margin-top:7px}
+.fc-tile-title{
+  font-size:13.5px;font-weight:550;line-height:1.35;text-align:center;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  min-height:2.7em;max-width:100%;overflow-wrap:anywhere;
+}
+.fc-tile-meta{font-size:12px;color:var(--w-faint)}
+
+.whoop.is-narrow .fc-head h1{font-size:24px}
+.whoop.is-narrow .fc-grid{grid-template-columns:repeat(auto-fill,minmax(126px,1fr))}
+.whoop.is-narrow .fc-row-meta{display:none}
+.whoop .whoop-evidence-group.on{background:var(--w-selected)}
+.whoop .whoop-search-box input:focus-visible{outline:none}

@@ -7,6 +7,7 @@ import {
   PanelLeftOpen,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -87,6 +88,8 @@ import './shell.css';
 import './polish-tokens.css';
 import './polish-layout.css';
 import './polish-nav.css';
+import { Collapse, FileCenter, ROOT_TARGET, evidenceGroups } from './filecenter';
+import type { CenterTarget } from './filecenter';
 import {
   effectiveRailCollapsed,
   gridColumns,
@@ -111,25 +114,6 @@ const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
 const CHAT_KEY = 'whoop-chat';
 const EXPANDED_KEY = 'whoop-files-expanded';
 const SECTIONS_KEY = 'whoop-rail-sections';
-
-// Evidence bundle families in hearing order; unnumbered documents and
-// subfolders collect under Other. Grouping is presentation only — the
-// vault tree itself stays one flat Evidence folder.
-const EVIDENCE_GROUPS: { id: string; label: string; prefix: string | null }[] = [
-  { id: 'c', label: 'C — Claimant', prefix: 'C' },
-  { id: 'r', label: 'R — Respondent', prefix: 'R' },
-  { id: 'x', label: 'X — Other evidence', prefix: 'X' },
-  { id: 'other', label: 'Other documents', prefix: null },
-];
-function evidenceGroups(children: FileNode[]) {
-  return EVIDENCE_GROUPS.map((g) => ({
-    ...g,
-    children: children.filter((child) => {
-      const ref = child.folder ? null : evidenceRef(displayTitle(child.page));
-      return g.prefix ? ref?.prefix === g.prefix : !ref || !['C', 'R', 'X'].includes(ref.prefix);
-    }),
-  })).filter((g) => g.children.length > 0);
-}
 
 const NAV_ICONS: Record<string, typeof Sparkles> = {
   insight: Sparkles,
@@ -588,9 +572,10 @@ export function Shell({ webDemo }: ShellProps) {
   const [focus, setFocus] = useFocusMode();
   const restoredRef = { current: false };
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set());
-  const [history, setHistory] = useState<{ screen: Screen; openId: string | null }[]>([
-    { screen: 'chronology', openId: null },
-  ]);
+  const [centerTarget, setCenterTarget] = useState<CenterTarget | null>(null);
+  const [history, setHistory] = useState<
+    { screen: Screen; openId: string | null; center: CenterTarget | null }[]
+  >([{ screen: 'chronology', openId: null, center: null }]);
   const [historyAt, setHistoryAt] = useState(0);
   const [asking, setAsking] = useState(false);
   const [demoClock, setDemoClock] = useState(readDemoClock);
@@ -911,26 +896,36 @@ export function Shell({ webDemo }: ShellProps) {
     const d = decideRestore(readSession(), pages);
     setScreen(d.screen as Screen);
     setOpenId(d.openId);
-    setHistory([{ screen: d.screen as Screen, openId: d.openId }]);
+    setHistory([{ screen: d.screen as Screen, openId: d.openId, center: null }]);
     setHistoryAt(0);
     if (d.scrollTop > 0) requestAnimationFrame(() => document.querySelector('.whoop-main')?.scrollTo(0, d.scrollTop));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages.length]);
-  const navigate = (next: Screen, docId: string | null) => {
-    writeSession({ screen: next === 'insight' ? 'chronology' : next, lastDocId: docId ?? openId, scrollTop: document.querySelector('.whoop-main')?.scrollTop ?? 0 });
+  const navigate = (next: Screen, docId: string | null, center: CenterTarget | null = null) => {
+    // the file centre is a browsing position, not a landing screen:
+    // a reopen returns to the last document, never into a folder grid
+    writeSession({ screen: next === 'insight' || next === 'files' ? 'chronology' : next, lastDocId: docId ?? openId, scrollTop: document.querySelector('.whoop-main')?.scrollTop ?? 0 });
     void getSession().flush();
     setScreen(next);
     setOpenId(docId);
+    setCenterTarget(center);
+    const sameCenter = (a: CenterTarget | null) =>
+      (a?.folderId ?? null) === (center?.folderId ?? null) && (a?.groupId ?? null) === (center?.groupId ?? null);
     setHistory((h) => {
       const trimmed = h.slice(0, historyAt + 1);
       const last = trimmed[trimmed.length - 1];
-      if (last && last.screen === next && last.openId === docId) return h;
-      return [...trimmed, { screen: next, openId: docId }];
+      if (last && last.screen === next && last.openId === docId && sameCenter(last.center)) return h;
+      return [...trimmed, { screen: next, openId: docId, center }];
     });
     setHistoryAt((at) => {
       const last = history[at];
-      return last && last.screen === next && last.openId === docId ? at : at + 1;
+      return last && last.screen === next && last.openId === docId && sameCenter(last.center) ? at : at + 1;
     });
+  };
+  // brief 72 §12/13: a folder/group click lands in the centre column
+  const openCenter = (target: CenterTarget) => {
+    setSelectedFolder(target.folderId);
+    navigate('files', openId, target);
   };
   const goScreen = (next: Screen) => navigate(next, openId);
   const stepHistory = (delta: number) => {
@@ -941,6 +936,7 @@ export function Shell({ webDemo }: ShellProps) {
     setHistoryAt(at);
     setScreen(entry.screen);
     setOpenId(entry.openId);
+    setCenterTarget(entry.center);
   };
 
   const toggleAiMode = () => {
@@ -1041,8 +1037,8 @@ export function Shell({ webDemo }: ShellProps) {
     return (
       <div key={page.id} className="whoop-tree-node">
         <div
-          className={`whoop-tree-row${openId === page.id ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
-          style={{ paddingLeft: 4 + depth * 12 }}
+          className={`whoop-tree-row${node.folder ? ' is-folder' : ''}${openId === page.id || (screen === 'files' && node.folder && centerTarget?.folderId === page.id && !centerTarget.groupId) ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
+          style={{ paddingLeft: depth * 10 }}
           draggable
           onDragStart={(e) => e.dataTransfer.setData('text/plain', page.id)}
           onDragOver={(e) => { if (node.folder) e.preventDefault(); }}
@@ -1060,19 +1056,18 @@ export function Shell({ webDemo }: ShellProps) {
           onContextMenu={(e) => { e.preventDefault(); setFileMenu({ x: e.clientX, y: e.clientY, page, folder: node.folder }); }}
         >
           {node.folder ? (
-            <button className="whoop-tree-chevron" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`} onClick={() => toggleFolder(page.id)}>
-              {isOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            <button className="whoop-tree-chevron" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`} aria-expanded={isOpen} onClick={() => toggleFolder(page.id)}>
+              <ChevronRight size={13} aria-hidden className={`fc-chev${isOpen ? ' is-open' : ''}`} />
             </button>
           ) : (
             <span className="whoop-tree-spacer" />
           )}
           <button
             className="whoop-tree-name"
-            title={node.folder ? `${title} — click to select, double-click to open its note` : title}
+            title={node.folder ? `${title} — open in file centre; double-click opens its note` : title}
             onClick={() => {
               if (node.folder) {
-                setSelectedFolder(page.id);
-                if (!isOpen) toggleFolder(page.id);
+                openCenter({ folderId: page.id, groupId: null });
               } else {
                 setSelectedFolder(page.parentId && state.pages[page.parentId]?.kind === 'page' ? page.parentId : null);
                 openDoc(page);
@@ -1085,9 +1080,6 @@ export function Shell({ webDemo }: ShellProps) {
             {!node.folder && !evidenceRef(title) && <span className="whoop-ref-spacer" aria-hidden />}
             <EvidenceBadge title={title} />
             <span>{stripEvidenceRef(title)}</span>
-            {node.folder && node.children.length > 0 && (
-              <span className="whoop-tree-count">{node.children.length}</span>
-            )}
           </button>
           {node.folder && (
             <span className="whoop-tree-actions">
@@ -1100,7 +1092,8 @@ export function Shell({ webDemo }: ShellProps) {
             </span>
           )}
         </div>
-        {node.folder && isOpen && (
+        {node.folder && (
+          <Collapse open={isOpen}>
           <div className="whoop-tree-children">
             {creating?.parentId === page.id && createRow(depth + 1)}
             {title === 'Evidence'
@@ -1108,29 +1101,41 @@ export function Shell({ webDemo }: ShellProps) {
                   const closed = closedEvidenceGroups.has(group.id);
                   return (
                     <div key={group.id} className="whoop-evidence-group-wrap">
-                      <button
-                        className="whoop-evidence-group"
-                        aria-expanded={!closed}
-                        aria-label={`${closed ? 'Expand' : 'Collapse'} ${group.label} group`}
-                        onClick={() =>
-                          setClosedEvidenceGroups((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(group.id)) next.delete(group.id);
-                            else next.add(group.id);
-                            return next;
-                          })
-                        }
-                      >
-                        {closed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
-                        <span>{group.label}</span>
-                        <span className="whoop-tree-count">{group.children.length}</span>
-                      </button>
-                      {!closed && group.children.map((child) => renderNode(child, depth + 1))}
+                      <div className="fc-group-head">
+                        <button
+                          className="fc-group-chev"
+                          aria-expanded={!closed}
+                          aria-label={`${closed ? 'Expand' : 'Collapse'} ${group.label} group`}
+                          onClick={() =>
+                            setClosedEvidenceGroups((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(group.id)) next.delete(group.id);
+                              else next.add(group.id);
+                              return next;
+                            })
+                          }
+                        >
+                          <ChevronRight size={12} aria-hidden className={`fc-chev${closed ? '' : ' is-open'}`} />
+                        </button>
+                        <button
+                          className={`whoop-evidence-group${screen === 'files' && centerTarget?.folderId === page.id && centerTarget.groupId === group.id ? ' on' : ''}`}
+                          title={`${group.label} — open in file centre`}
+                          onClick={() => openCenter({ folderId: page.id, groupId: group.id })}
+                        >
+                          <span>{group.label}</span>
+                          <span className="whoop-tree-count">{group.children.length}</span>
+                          <ArrowUpRight size={12} aria-hidden className="fc-group-open" />
+                        </button>
+                      </div>
+                      <Collapse open={!closed}>
+                        {group.children.map((child) => renderNode(child, depth + 1))}
+                      </Collapse>
                     </div>
                   );
                 })
               : node.children.map((child) => renderNode(child, depth + 1))}
           </div>
+          </Collapse>
         )}
       </div>
     );
@@ -1269,7 +1274,7 @@ export function Shell({ webDemo }: ShellProps) {
       aria-label={`${sections[key] ? 'Collapse' : 'Expand'} ${label} section`}
       onClick={() => toggleSection(key)}
     >
-      {sections[key] ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+      <ChevronRight size={12} aria-hidden className={`fc-chev${sections[key] ? ' is-open' : ''}`} />
       <span>{label}</span>
       {count !== undefined && <span className="whoop-section-count">{count}</span>}
     </button>
@@ -1347,7 +1352,7 @@ export function Shell({ webDemo }: ShellProps) {
           {!effCollapsed && <kbd>⌘K</kbd>}
         </button>
         {!effCollapsed && sectionHead('case', 'Case')}
-        {(effCollapsed || sections.case) && (
+        <Collapse open={effCollapsed || sections.case}>
         <nav className="whoop-nav">
           {SCREENS.map((s) => {
             const Icon = NAV_ICONS[s.id] ?? Sparkles;
@@ -1359,7 +1364,7 @@ export function Shell({ webDemo }: ShellProps) {
             );
           })}
         </nav>
-        )}
+        </Collapse>
         {effCollapsed && (
           <>
             <button className="whoop-icon-btn" aria-label="Files" title="Files"
@@ -1374,7 +1379,7 @@ export function Shell({ webDemo }: ShellProps) {
         )}
         {!effCollapsed && (
           <div className="whoop-files-head">
-            {sectionHead('files', 'Files', treeCounts.files)}
+            {sectionHead('files', 'Files')}
             {selectedFolder && state.pages[selectedFolder] && (
               <button
                 className="whoop-folder-chip"
@@ -1387,6 +1392,13 @@ export function Shell({ webDemo }: ShellProps) {
               </button>
             )}
             <span className="whoop-files-actions">
+              <button
+                aria-label="Open file centre"
+                title="Open file centre"
+                onClick={() => openCenter(ROOT_TARGET)}
+              >
+                <ArrowUpRight size={14} aria-hidden />
+              </button>
               <button
                 aria-label={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file at vault root'}
                 title={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file'}
@@ -1404,11 +1416,13 @@ export function Shell({ webDemo }: ShellProps) {
             </span>
           </div>
         )}
-        {!effCollapsed && sections.files && (
-          <div className="whoop-files">
-            {creating?.parentId === null && createRow(0)}
-            {tree.map((node) => renderNode(node, 0))}
-          </div>
+        {!effCollapsed && (
+          <Collapse open={sections.files} fill className="fc-files-wrap">
+            <div className="whoop-files">
+              {creating?.parentId === null && createRow(0)}
+              {tree.map((node) => renderNode(node, 0))}
+            </div>
+          </Collapse>
         )}
         {!effCollapsed && (
           <div className="whoop-files-head">
@@ -1420,7 +1434,8 @@ export function Shell({ webDemo }: ShellProps) {
             </span>
           </div>
         )}
-        {!effCollapsed && sections.canvases && (
+        {!effCollapsed && (
+          <Collapse open={sections.canvases}>
           <div className="whoop-canvases">
             {boards.length === 0 && <div className="whoop-canvases-empty">No canvas yet</div>}
             {boards.map((b) => (
@@ -1436,6 +1451,7 @@ export function Shell({ webDemo }: ShellProps) {
               </button>
             ))}
           </div>
+          </Collapse>
         )}
         <button
           className={`whoop-nav-settings${screen === 'settings' ? ' on' : ''}`}
@@ -1572,6 +1588,15 @@ export function Shell({ webDemo }: ShellProps) {
               const target = state.pages[id];
               if (target) openDoc(target);
             }}
+          />
+        )}
+        {screen === 'files' && (
+          <FileCenter
+            tree={tree}
+            target={centerTarget ?? ROOT_TARGET}
+            openId={openId}
+            onNavigate={openCenter}
+            onOpenDoc={openDoc}
           />
         )}
         {screen === 'timetable' && Timetable()}

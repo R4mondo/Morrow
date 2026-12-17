@@ -1,7 +1,7 @@
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 
-export type Screen = 'insight' | 'chronology' | 'canvas' | 'timetable' | 'disclosure' | 'doc' | 'settings';
+export type Screen = 'insight' | 'chronology' | 'canvas' | 'timetable' | 'disclosure' | 'doc' | 'settings' | 'files';
 export const SCREENS: { id: Screen; label: string }[] = [
   { id: 'chronology', label: 'Chronology' },
   { id: 'canvas', label: 'Canvas' },
