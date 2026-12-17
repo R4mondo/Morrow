@@ -422,3 +422,17 @@ describe('applyPlainTextChangeToDoc (revision write-back)', () => {
     expect(applyPlainTextChangeToDoc(doc, 'not in the doc at all', 'changed entirely')).toBeNull();
   });
 });
+
+describe('duplicate revision ids', () => {
+  it('uniquifies later duplicates so accept targets the clicked revision', () => {
+    const text =
+      'A {--[id=dup]one--}{++[id=dup]1++} B {--[id=dup]two--}{++[id=dup]2++} C';
+    const revs = parseRevisions(text);
+    expect(revs.map((r) => r.id)).toEqual(['dup', 'dup#2']);
+    const out = acceptRevision(text, 'dup#2');
+    expect(out.revision?.deleted).toBe('two');
+    // first revision untouched and still pending; second accepted
+    expect(parseRevisions(out.text).map((r) => r.id)).toEqual(['dup']);
+    expect(plainText(out.text, 'original')).toBe('A one B 2 C');
+  });
+});

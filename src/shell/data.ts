@@ -1,5 +1,6 @@
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
+import { plainText as revisionPlainText } from './trackchanges';
 
 export type Screen = 'insight' | 'chronology' | 'canvas' | 'timetable' | 'disclosure' | 'doc' | 'settings' | 'files';
 export const SCREENS: { id: Screen; label: string }[] = [
@@ -32,6 +33,15 @@ export function propLabel(page: PageMeta, parent: PageMeta | undefined, key: str
   return Array.isArray(v) ? v.map(one).join(', ') : one(String(v));
 }
 
+/**
+ * The single clean-text read path for a document: export, retrieval,
+ * AI context, search and compare all consume this, so revision markup
+ * that ever reaches the vault text (hand-written, pasted, imported)
+ * cannot leak deleted wording into those consumers (GLM revision
+ * audit P1-3). 'final' = Word No Markup: insertions kept, deletions
+ * dropped. The review UI reads marked text from the revision sidecar,
+ * never from here.
+ */
 export function docText(node: DocNode | undefined): string {
   if (!node) return '';
   const parts: string[] = [];
@@ -41,7 +51,7 @@ export function docText(node: DocNode | undefined): string {
     n.content?.forEach(walk);
   };
   walk(node);
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+  return revisionPlainText(parts.join('')).replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** canvas pages in the vault, rendered by the engine CanvasView */

@@ -260,6 +260,7 @@ export function parseSegments(text: string): Segment[] {
 export function parseRevisions(text: string): Revision[] {
   const segments = parseSegments(text);
   const revisions: Revision[] = [];
+  const seenIds = new Map<string, number>();
   for (let s = 0; s < segments.length; s++) {
     const seg = segments[s]!;
     if (seg.type === 'plain') continue;
@@ -274,8 +275,14 @@ export function parseRevisions(text: string): Revision[] {
     const del = seg.type === 'del' ? seg : paired && next.type === 'del' ? next : undefined;
     const ins = seg.type === 'ins' ? seg : paired && next.type === 'ins' ? next : undefined;
     const end = paired ? next.end : seg.end;
+    // duplicate ids in hand-written/pasted markup must not resolve to
+    // the first match: later duplicates get a unique suffixed id so
+    // accept/reject targets the revision the user actually clicked
+    const rawId = seg.revisionId || `rev-${revisions.length + 1}`;
+    const seen = seenIds.get(rawId) ?? 0;
+    seenIds.set(rawId, seen + 1);
     revisions.push({
-      id: seg.revisionId || `rev-${revisions.length + 1}`,
+      id: seen === 0 ? rawId : `${rawId}#${seen + 1}`,
       idSynthetic: seg.revisionId === '',
       kind: del && ins ? 'replace' : del ? 'delete' : 'insert',
       deleted: del?.text,

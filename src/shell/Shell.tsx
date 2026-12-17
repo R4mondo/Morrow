@@ -77,7 +77,10 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { applySuggestion, hasRevisions, plainText as revisionPlainText } from './trackchanges';
+import type { RevisionEvent } from './trackchanges';
+import { REVISIONS_FILE, RevisionStore, hashText } from './revisionStore';
+import type { DocRevisionState } from './revisionStore';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, stripEvidenceRef } from './fileops';
 import { AiModeSwitch, SaveStatusIcon } from './controls';
@@ -338,63 +341,153 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
 ];
 function DocRevisions({ page, text, onEvent, onApply }: {
   page: PageMeta; text: string;
-  onEvent: (summary: string, actor: DisclosureActor) => void;
+  /** disclosure line: real revision kind + redacted summary (ids, no
+   *  deleted wording — the log must not become a plaintext copy) */
+  onEvent: (kind: string, summary: string, actor: DisclosureActor) => void;
   /** E transaction (S52) behind A's disclosure gate (S11): resolves
    *  refused when stale/unsafe or the log does not verify */
   onApply: (request: RevisionRequest) => Promise<{ status: string; reason?: string }>;
 }) {
-  const [marked, setMarked] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ baseVersion: number; baseText: string; from: string; to: string } | null>(null);
+  // Pending revisions are persisted per document in the vault meta
+  // sidecar (revisionStore.ts): switching away, refreshing or closing
+  // the tab keeps them, and key={open.id} at the call site plus the
+  // keyed store make cross-document carry-over impossible (P0-1/P0-2).
+  const store = useMemo(
+    () =>
+      new RevisionStore({
+        read: () => getSession().readMeta(REVISIONS_FILE),
+        write: (next) => getSession().writeMeta(REVISIONS_FILE, next),
+      }),
+    [],
+  );
+  const [state, setState] = useState<DocRevisionState | null>(null);
   const [notice, setNotice] = useState('');
-  const current = marked ?? text;
+  const resolving = useRef(false);
+  useEffect(() => {
+    let live = true;
+    store
+      .load(page.id)
+      .then((loaded) => {
+        if (live) setState(loaded);
+      })
+      .catch((error: unknown) => {
+        if (!live) return;
+        setState({ marked: null, pending: null, tracking: true });
+        setNotice(
+          `Pending revisions could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    return () => {
+      live = false;
+    };
+    // page.id is stable for this mount (key={open.id})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
+  const persist = (next: DocRevisionState) => {
+    setState(next);
+    void store.save(page.id, next).catch((error: unknown) => {
+      setNotice(
+        `Revision state could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  };
+  const logEvent = (event: RevisionEvent) => {
+    const ids = event.revisionIds.length ? ` [${event.revisionIds.join(', ')}]` : '';
+    onEvent(event.kind, `${event.kind} in "${displayTitle(page)}"${ids}`, event.actor);
+  };
+  const current = state?.marked ?? text;
   const suggest = () => {
+    if (!state) return;
+    if (!state.tracking) {
+      setNotice('Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.');
+      return;
+    }
+    if (state.pending) {
+      // never silently overwrite an undecided revision (P1-1)
+      setNotice('A revision is already pending — accept or reject it before asking for another.');
+      return;
+    }
     const candidate = REVISION_CANDIDATES.find((c) => current.includes(c.from));
     const r = candidate
       ? applySuggestion(current, candidate.from, candidate.to, 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' })
-      : { ok: false as const, text: current };
-    if (r.ok && candidate) {
-      setMarked(r.text);
-      setPending({ baseVersion: page.updatedAt, baseText: revisionPlainText(current), from: candidate.from, to: candidate.to });
+      : null;
+    if (r?.ok && candidate) {
+      persist({
+        marked: r.text,
+        pending: {
+          revisionIds: r.revisions.map((rev) => rev.id),
+          baseVersion: page.updatedAt,
+          baseHash: hashText(revisionPlainText(current)),
+          from: candidate.from,
+          to: candidate.to,
+          suggestedAt: new Date().toISOString(),
+        },
+        tracking: state.tracking,
+      });
       setNotice('');
-      onEvent(`AI revision suggested in "${displayTitle(page)}": attribution wording`, 'ai');
+      logEvent(r.event);
     } else {
       setNotice('Nothing to suggest here — the attribution wording was not found.');
     }
   };
-  const resolve = async (next: string) => {
-    if (!pending) return;
-    const plain = revisionPlainText(next);
-    if (plain === pending.baseText) {
-      // rejected: the vault document already says this; write nothing
-      setMarked(null);
-      setPending(null);
-      return;
+  const resolve = async (next: string, base: DocRevisionState) => {
+    const pending = base.pending;
+    if (!pending || resolving.current) return;
+    resolving.current = true;
+    try {
+      const plain = revisionPlainText(next);
+      if (hashText(plain) === pending.baseHash) {
+        // rejected: the vault document already says this; write nothing
+        persist({ marked: null, pending: null, tracking: base.tracking });
+        return;
+      }
+      const result = await onApply({
+        requestId: `rev-${page.id}-${pending.revisionIds.join('-')}-${Date.now()}`,
+        documentId: page.id,
+        baseVersion: pending.baseVersion,
+        actor: 'ai',
+        from: pending.from,
+        to: pending.to,
+      });
+      if (result.status === 'applied') {
+        persist({ marked: null, pending: null, tracking: base.tracking });
+        setNotice('');
+      } else {
+        // keep the pending revision persisted so the arbitrator can
+        // retry or reject it; never drop it on a refused write-back
+        persist({ ...base, marked: next });
+        setNotice(result.reason ?? 'Revision was not applied. It remains pending.');
+      }
+    } finally {
+      resolving.current = false;
     }
-    const result = await onApply({
-      requestId: `rev-${page.id}-${pending.baseVersion}`,
-      documentId: page.id,
-      baseVersion: pending.baseVersion,
-      actor: 'ai',
-      from: pending.from,
-      to: pending.to,
-    });
-    setMarked(null);
-    setPending(null);
-    setNotice(result.status === 'applied' ? '' : (result.reason ?? 'Revision was not applied.'));
   };
   return (
     <div style={{ marginTop: 16 }}>
-      <button className="whoop-capsule" onClick={suggest} title="AI checks attribution wording and proposes a tracked revision">
+      <button className="whoop-capsule" onClick={suggest} disabled={!state}
+        title="AI checks attribution wording and proposes a tracked revision">
         AI · Check attribution
       </button>
       {notice && <p className="whoop-error" role="alert">{notice}</p>}
       <RevisionBar text={current} title="Revisions"
-        onChange={(next, event) => {
-          setMarked(next);
-          onEvent(event.summary, event.actor);
-          if (!next.includes('{--') && !next.includes('{++')) void resolve(next);
+        tracking={state?.tracking ?? true}
+        onTrackingChange={(tracking) => {
+          if (state) persist({ ...state, tracking });
         }}
-        onRevisionEvent={(event) => onEvent(event.summary, event.actor)} />
+        onChange={(next, event) => {
+          if (!state) return;
+          // 'accepted' is logged once by the write-back path, after the
+          // vault write actually lands; a blocked accept logs
+          // revision.blocked instead of a false acceptance
+          if (!event.kind.includes('accepted')) logEvent(event);
+          if (!hasRevisions(next)) void resolve(next, state);
+          else persist({ ...state, marked: next });
+        }}
+        onRevisionEvent={(event) => {
+          // accept/reject already logged via onChange; only the
+          // tracking toggle arrives solely through this hook
+          if (event.kind.startsWith('revision.tracking')) logEvent(event);
+        }} />
     </div>
   );
 }
@@ -1646,8 +1739,8 @@ export function Shell({ webDemo }: ShellProps) {
             }}
             onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
           />
-          <DocRevisions page={open} text={docText(state.docs[open.id])}
-            onEvent={(summary, actor) => recordAs(actor, 'edit', summary)}
+          <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
+            onEvent={(kind, summary, actor) => recordAs(actor, kind, summary)}
             onApply={async (request) => {
               // A gate first: a broken disclosure log blocks the write-back
               if (!(await logWritable()))
@@ -1655,12 +1748,12 @@ export function Shell({ webDemo }: ShellProps) {
               const latest = stateRef.current;
               const result = applyRevision(latest.docs[open.id], latest.pages[open.id]?.updatedAt ?? open.updatedAt, request, open.id);
               if (result.status !== 'applied') {
-                recordAs('system', 'edit', `Revision blocked in "${displayTitle(open)}": ${result.reason}`);
+                recordAs('system', 'revision.blocked', `Revision blocked in "${displayTitle(open)}": ${result.reason}`);
                 return result;
               }
               const r = run({ type: 'page.setDoc', id: open.id, doc: result.doc as never, now: Date.now() });
               if (!r.ok) return { status: 'conflict', reason: r.error };
-              record('edit', `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`);
+              record('revision.accepted', `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`);
               return result;
             }} />
           </>

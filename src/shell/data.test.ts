@@ -64,3 +64,27 @@ describe('files tree', () => {
     expect(checkNewName(pages, 'ev', 'Skeleton Argument')).toBeNull();
   });
 });
+
+describe('docText revision safety', () => {
+  it('never carries deleted wording or markup to consumers', async () => {
+    const { docText } = await import('./data');
+    const doc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            {
+              type: 'text',
+              text: 'Vostrel {--[id=r1]requested--}{++[id=r1]purportedly requested++} payment.',
+            },
+          ],
+        },
+      ],
+    } as never;
+    const out = docText(doc);
+    expect(out).toBe('Vostrel purportedly requested payment.');
+    expect(out).not.toContain('{--');
+    expect(out).not.toContain('Vostrel requested');
+  });
+});
