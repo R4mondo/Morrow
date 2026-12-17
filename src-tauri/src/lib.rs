@@ -1106,11 +1106,12 @@ fn serve_file(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<
     let mime = mime_guess::from_path(&file)
         .first_or_octet_stream()
         .to_string();
+    // no Access-Control-Allow-Origin: vault files are for this app's own
+    // webview, not readable cross-origin by any page that asks
     let mut builder = tauri::http::Response::builder()
         .header("Content-Type", &mime)
         .header("Accept-Ranges", "bytes")
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Access-Control-Allow-Origin", "*");
+        .header("X-Content-Type-Options", "nosniff");
     // svg images can carry scripts, they are only ever shown as images, pdfs open in the built in viewer
     if mime != "application/pdf" {
         builder = builder.header(

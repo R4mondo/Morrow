@@ -30,6 +30,8 @@ describe('whoop native surface stays stripped', () => {
       expect(lib).not.toMatch(new RegExp(`^\\s+${name},$`, 'm')); // handler entry
       expect(lib).not.toMatch(new RegExp(`fn ${name}\\b`)); // command body
     }
+    // morrow-file responses carry no CORS wildcard
+    expect(lib).not.toContain('.header("Access-Control-Allow-Origin"');
     expect(lib).not.toMatch(/^mod ai;$/m);
     expect(lib).not.toMatch(/^mod mcp;$/m);
   });

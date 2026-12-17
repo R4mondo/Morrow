@@ -363,7 +363,8 @@ fn resolve_in(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(absolute)
 }
 
-// writes must not follow a link out of the vault
+// writes must not follow a link out of the vault: the nearest existing
+// ancestor of the target's parent, canonicalised, must stay inside
 fn check_real(absolute: &Path) -> Result<()> {
     let (_, real_root) = roots()?;
     let mut dir = absolute.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -378,6 +379,18 @@ fn check_real(absolute: &Path) -> Result<()> {
         return Err("That path is outside the vault.".into());
     }
     Ok(())
+}
+
+// the path itself, canonicalised, must stay inside the vault: for reads
+// and directory removal, where following a final-component link is the
+// escape (check_real only vets the parent chain)
+fn check_real_self(absolute: &Path) -> Result<PathBuf> {
+    let (_, real_root) = roots()?;
+    let real = dunce::canonicalize(absolute).map_err(err)?;
+    if real != real_root && !real.starts_with(&real_root) {
+        return Err("That path is outside the vault.".into());
+    }
+    Ok(real)
 }
 
 fn to_relative(root: &Path, absolute: &Path) -> String {
@@ -485,7 +498,16 @@ pub fn scan() -> Result<Value> {
             Err(relative) => others.push(relative),
         }
     }
-    let json_at = |relative: &str| paths::read_json(&root.join(relative)).unwrap_or(Value::Null);
+    let morrow_linked = fs::symlink_metadata(root.join(".morrow"))
+        .map(|info| info.file_type().is_symlink())
+        .unwrap_or(false);
+    let json_at = |relative: &str| {
+        if morrow_linked {
+            Value::Null
+        } else {
+            paths::read_json(&root.join(relative)).unwrap_or(Value::Null)
+        }
+    };
     Ok(json!({
         "files": files,
         "folders": folders,
@@ -565,6 +587,7 @@ fn apply_one(op: VaultOp) -> Result<Value> {
     match op {
         VaultOp::Write { path, text, expect } => {
             let absolute = resolve(&path)?;
+            check_real(&absolute)?;
             if let Some(expect) = expect {
                 let current = read_text_or_none(&absolute)?;
                 if current != expect {
@@ -623,6 +646,7 @@ fn apply_one(op: VaultOp) -> Result<Value> {
                     paths::now_ms(),
                     base_name(&absolute)
                 ));
+                check_real(&keep)?;
                 fs::create_dir_all(keep.parent().unwrap_or(&root)).map_err(err)?;
                 fs::rename(&absolute, &keep).map_err(err)?;
             }
@@ -633,6 +657,7 @@ fn apply_one(op: VaultOp) -> Result<Value> {
                 return Ok(failed("error", "Only Morrow files can be deleted."));
             }
             let absolute = resolve(&path)?;
+            check_real(&absolute)?;
             match fs::remove_file(&absolute) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(err(error))
@@ -644,6 +669,9 @@ fn apply_one(op: VaultOp) -> Result<Value> {
             // folders that still hold something stay. what finder and explorer leave behind in a folder
             // they have shown doesn't count, a mac otherwise never empties one
             let absolute = resolve(&path)?;
+            if fs::metadata(&absolute).is_ok() {
+                check_real_self(&absolute)?;
+            }
             if let Ok(items) = fs::read_dir(&absolute) {
                 let names: Vec<String> = items
                     .flatten()
@@ -688,11 +716,17 @@ pub fn apply(ops: Value) -> Vec<Value> {
 }
 
 pub fn read_text(relative: &str) -> Result<Option<String>> {
-    read_text_or_none(&resolve(relative)?)
+    let absolute = resolve(relative)?;
+    if fs::metadata(&absolute).is_err() {
+        return Ok(None);
+    }
+    check_real_self(&absolute)?;
+    read_text_or_none(&absolute)
 }
 
 pub fn read_bytes(relative: &str) -> Option<Vec<u8>> {
     let absolute = resolve(relative).ok()?;
+    check_real_self(&absolute).ok()?;
     let info = fs::metadata(&absolute).ok()?;
     if !info.is_file() || info.len() > MAX_FILE_BYTES {
         return None;
@@ -725,6 +759,10 @@ pub fn path_exists(relative: &str) -> Result<bool> {
 pub fn list(relative: &str) -> Result<Vec<Value>> {
     let (root, _) = roots()?;
     let dir = resolve_in(&root, relative)?;
+    if fs::metadata(&dir).is_err() {
+        return Ok(Vec::new());
+    }
+    check_real_self(&dir)?;
     let mut result = Vec::new();
     let mut stack = vec![(dir, 0usize)];
     while let Some((current, depth)) = stack.pop() {
@@ -1009,6 +1047,7 @@ pub fn write_synced(relative: &str, data: &str, expect: Option<String>) -> Resul
         return Ok(failed("error", "Invalid file."));
     }
     let absolute = resolve(relative)?;
+    check_real(&absolute)?;
     let current = fs::read(&absolute)
         .ok()
         .map(|bytes| hex(&Sha256::digest(&bytes)));
@@ -1096,6 +1135,12 @@ pub fn prepare_copy(dir: &str, vault_id: &str) -> Value {
     if entries
         .flatten()
         .any(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+    {
+        return json!({ "ok": false, "error": "Choose an empty folder for the copy." });
+    }
+    if fs::symlink_metadata(path.join(".morrow"))
+        .map(|info| info.file_type().is_symlink())
+        .unwrap_or(false)
     {
         return json!({ "ok": false, "error": "Choose an empty folder for the copy." });
     }
@@ -1252,9 +1297,11 @@ pub fn local_link(href: &str, page_path: Option<&str>) -> Option<LinkAction> {
     }
 }
 
-// the absolute path of a vault file for the file protocol, None when it is outside the vault
+// the absolute path of a vault file for the file protocol, None when it is
+// outside the vault. canonicalised, so a link inside the vault cannot
+// serve a file outside it
 pub fn file_path(relative: &str) -> Option<PathBuf> {
-    resolve(relative).ok()
+    check_real_self(&resolve(relative).ok()?).ok()
 }
 
 // changes are gathered for a moment, then each path is looked at once
@@ -1427,6 +1474,55 @@ mod tests {
         note_choose(Some(PathBuf::from("/notes/picked")));
         note_choose(None);
         assert!(!authorized_by_slot(Path::new("/notes/picked")));
+    }
+
+    // a planted link inside the vault must not read, write, delete or
+    // serve anything outside it, while ordinary vault files keep working
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_vault_are_refused() {
+        let base = std::env::temp_dir().join(format!("morrow-vault-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let vault = base.join("vault");
+        let outside = base.join("outside");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.md"), "outside secret").unwrap();
+        fs::write(outside.join(".DS_Store"), "junk").unwrap();
+        fs::write(vault.join("note.md"), "inside").unwrap();
+        std::os::unix::fs::symlink(&outside, vault.join("link")).unwrap();
+        std::os::unix::fs::symlink(&outside, vault.join(".morrow")).unwrap();
+
+        open(&vault.to_string_lossy(), |_| {}).unwrap();
+        // reads and the file protocol refuse the link
+        assert!(read_text("link/secret.md").is_err());
+        assert!(read_bytes("link/secret.md").is_none());
+        assert!(file_path("link/secret.md").is_none());
+        assert!(list("link").is_err());
+        assert_eq!(read_text("note.md").unwrap().as_deref(), Some("inside"));
+        assert!(file_path("note.md").is_some());
+        // write through the link fails without leaking current contents
+        let write = apply(json!([
+            { "op": "write", "path": "link/secret.md", "text": "pwned", "expect": null }
+        ]));
+        assert_eq!(write[0]["ok"], json!(false));
+        assert!(write[0].get("current").is_none());
+        // delete through a planted .morrow link and rmdir of the link
+        // itself are refused; the outside files survive
+        let delete = apply(json!([{ "op": "delete", "path": ".morrow/secret.md" }]));
+        assert_eq!(delete[0]["ok"], json!(false));
+        let rmdir = apply(json!([{ "op": "rmdir", "path": "link" }]));
+        assert_eq!(rmdir[0]["ok"], json!(false));
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.md")).unwrap(),
+            "outside secret"
+        );
+        assert!(outside.join(".DS_Store").exists());
+        // ordinary writes still land
+        let ok = apply(json!([{ "op": "write", "path": "new.md", "text": "hi" }]));
+        assert_eq!(ok[0]["ok"], json!(true));
+        close();
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
