@@ -65,7 +65,8 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DEFAULT_APPEARANCE,
   DEFAULT_TYPOGRAPHY,
@@ -115,14 +116,13 @@ const AP_CSS = `
 .whoop.ap-root .whoop-editor .ProseMirror p{margin-bottom:var(--whoop-para-spacing,.6em)}
 .whoop.ap-root .whoop-answer,.whoop.ap-root .whoop-msg{font-size:var(--whoop-side-font-size,15px);line-height:var(--whoop-line-height,1.65)}
 .whoop.ap-root.ap-reduce-motion *{transition:none!important;animation:none!important}
-.whoop.ap-root.ap-focus{grid-template-columns:1fr!important}
-.whoop.ap-root.ap-focus .whoop-rail,.whoop.ap-root.ap-focus .whoop-right{display:none}
+.whoop.ap-root.ap-focus .whoop-rail,.whoop.ap-root.ap-focus .whoop-right,.whoop.ap-root.ap-focus .dn-rail{visibility:hidden;transition:visibility 0s linear var(--w-motion-slow,240ms)}
 .whoop.ap-root.ap-focus .whoop-main{padding:24px clamp(20px,6vw,96px)}
 .ap-aa-wrap{position:relative;display:inline-flex}
 .ap-capsule{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--ap-line,#e5e5e2);border-radius:999px;padding:5px 13px;font:inherit;font-size:12.5px;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);cursor:pointer;white-space:nowrap}
 .ap-capsule:hover{border-color:var(--ap-muted,#999)}
 .ap-capsule .ap-aa-glyph{font-family:Georgia,'Times New Roman',serif;font-weight:650}
-.ap-pop{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:330px;max-width:92vw;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;box-shadow:0 12px 36px rgba(32,33,36,.16),0 2px 8px rgba(32,33,36,.08);padding:16px;display:flex;flex-direction:column;gap:13px}
+.ap-pop{position:fixed;z-index:90;width:330px;max-width:92vw;max-height:calc(100vh - 16px);overflow:auto;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;box-shadow:0 12px 36px rgba(32,33,36,.16),0 2px 8px rgba(32,33,36,.08);padding:16px;display:flex;flex-direction:column;gap:13px}
 .ap-pop-head{display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px}
 .ap-pop-head .ap-spacer{flex:1}
 .ap-icon-btn{display:flex;border:0;background:none;padding:5px;border-radius:7px;cursor:pointer;color:var(--ap-muted,#666)}
@@ -492,7 +492,30 @@ export interface AaPopoverProps {
 export function AaPopover({ typography, onChange }: AaPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const t = clampTypography(typography);
+
+  // place the fixed popover under the capsule, clamped inside the
+  // viewport on both axes (flip above when it would run off the bottom)
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const anchor = wrapRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const width = Math.min(330, window.innerWidth * 0.92);
+      const height = popRef.current?.offsetHeight ?? 440;
+      const left = Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8));
+      const below = anchor.bottom + 8;
+      const top = below + height <= window.innerHeight - 8 || anchor.top - height - 8 < 8
+        ? Math.min(below, Math.max(8, window.innerHeight - height - 8))
+        : anchor.top - height - 8;
+      setPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open, t]);
 
   useEffect(() => {
     ensureAppearanceStyles();
@@ -501,7 +524,9 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
@@ -531,8 +556,9 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
         <span className="ap-aa-glyph">Aa</span>
         <span>{t.fontSize}</span>
       </button>
-      {open && (
-        <div className="ap-pop" role="dialog" aria-label="Typography">
+      {open && document.querySelector('.whoop') && createPortal(
+        <div className="ap-pop" role="dialog" aria-label="Typography" ref={popRef}
+          style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}>
           <div className="ap-pop-head">
             <Type size={15} aria-hidden /> Typography
             <span className="ap-spacer" />
@@ -552,7 +578,8 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
           >
             18. An email purporting to be from Vostrel requested a change of bank details.
           </p>
-        </div>
+        </div>,
+        document.querySelector('.whoop')!,
       )}
     </span>
   );

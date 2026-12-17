@@ -503,3 +503,77 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
   -webkit-backdrop-filter:blur(22px) saturate(1.25);backdrop-filter:blur(22px) saturate(1.25);
   border:1px solid color-mix(in srgb,var(--w-ink) 9%,transparent)}
 .whoop .whoop-disclosure-table{min-width:0}
+
+/* =====================================================================
+   polish3 M2a frame (2026-12-17, brief 72 A + §22/24): traffic lights
+   share the rail's top row, right rail loses its frame and gains the
+   left rail's open/close animation, floaters escape rail clipping,
+   Settings pins to the rail foot, capsule gets breathing room.
+   ===================================================================== */
+/* A1: desktop macOS — the rail top row sits on the traffic-light row
+   (lights at 16,21, centre y≈27) instead of below a 54px blank strip.
+   The case name starts right of the lights; web keeps plain padding
+   and never draws fake lights. The collapsed 56px icon rail is
+   narrower than the lights themselves, so it keeps the safe area. */
+.whoop-rail-top{align-items:center;min-height:38px}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed){padding-top:8px}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-rail-top{padding-left:66px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:8px}
+html[data-desktop="darwin"] .whoop.ap-root.ap-focus .whoop-main{padding-top:6px}
+/* A4: no icon before the case name; the name gets the full row width
+   and ellipsizes with a tooltip only when the rail is dragged narrow */
+.whoop .whoop-vault-btn{gap:6px}
+.whoop .whoop-vault{font-size:15px}
+/* A2: right rail has no outer frame — depth comes from the grey step
+   alone. No left border, no tab-bar rule, no inset paper rectangle;
+   the overlay drawer keeps only its shadow for separation. */
+.whoop .whoop-right-wrap{border-left:0}
+.whoop-right-wrap .rp-root{border-left:0;background:transparent}
+.whoop-right-wrap .rp-tabbar{border-bottom:0}
+.whoop-right-wrap .rp-tab.on{border-color:transparent;box-shadow:none;background:color-mix(in srgb,var(--w-surface) 55%,transparent)}
+.whoop-right-wrap .rp-body{background:transparent}
+/* A3: right rail open/close animation, mirroring the left rail. Wide:
+   the grid track animates to 0px (shellLayout) while the panel keeps
+   its full width inside the clipping wrap, so it slides out instead
+   of squashing. Overlay: translateX drawer (is-narrow rules above).
+   Visibility flips after the slide so the closed panel leaves the
+   tab order without vanishing mid-animation. */
+.whoop-right-wrap{transition:visibility 0s linear 0s}
+.whoop-right-wrap .rp-root{width:var(--w-right-w,340px);max-width:none}
+.whoop.is-narrow .whoop-right-wrap .rp-root{width:100%}
+.whoop-right-wrap.is-closed{visibility:hidden;transition:visibility 0s linear var(--w-motion-slow)}
+.whoop.is-narrow .whoop-right-wrap{transition:transform var(--w-motion-slow) var(--w-ease),visibility 0s linear 0s}
+.whoop.is-narrow .whoop-right-wrap.is-closed{transition:transform var(--w-motion-slow) var(--w-ease),visibility 0s linear var(--w-motion-slow)}
+/* focus enter/leave rides the same track transition; rails stay
+   mounted and only lose visibility once the tracks have collapsed */
+.whoop-rail{transition:visibility 0s linear 0s}
+.whoop.ap-focus .whoop-rail{transition:visibility 0s linear var(--w-motion-slow)}
+.whoop>.dn-rail{position:relative;z-index:45;transition:opacity var(--w-motion) ease,visibility 0s linear 0s}
+.whoop.ap-focus>.dn-rail{opacity:0;visibility:hidden;transition:opacity var(--w-motion) ease,visibility 0s linear var(--w-motion-slow)}
+/* A5/24: portalled floaters (vault menu, Aa typography) are fixed and
+   clamped to the viewport, above drawers/backdrops, never clipped by
+   the rail or centre-column overflow */
+.whoop>.whoop-vault-backdrop{position:fixed;inset:0;z-index:89}
+.whoop>.whoop-vault-menu{position:fixed;z-index:90}
+/* A6: Settings pinned to the rail foot whatever the sections above do
+   (collapsed, expanded, long canvas list): the files tree and canvas
+   list absorb the slack and scroll, Settings never drifts or clips */
+.whoop .whoop-rail-top,.whoop .whoop-search-btn,.whoop .whoop-section-head,
+.whoop .whoop-nav,.whoop .whoop-files-head{flex:none}
+.whoop .whoop-files{flex:1 1 auto;min-height:0}
+.whoop .whoop-canvases{flex:0 1 auto;min-height:0;overflow:auto}
+.whoop .whoop-nav-settings{margin-top:auto;flex:none}
+/* §22: centre capsule keeps clear of its neighbours — wider gaps to
+   the mode pill / panel toggle and to the content below */
+.whoop-top{gap:14px;margin-bottom:10px}
+.whoop-top-capsule{gap:8px;padding:0 14px}
+.whoop.is-narrow .whoop-top{gap:8px}
+/* focus: the rail's own padding would hold its 0px track open at 29px */
+.whoop-rail{transition:visibility 0s linear 0s,padding var(--w-motion-slow) var(--w-ease)}
+.whoop.ap-focus .whoop-rail{padding-left:0;padding-right:0;border-right:0;
+  transition:visibility 0s linear var(--w-motion-slow),padding var(--w-motion-slow) var(--w-ease)}
+/* overlay drawers: the capsule bar stays above the layout backdrop so
+   the panel toggle can close the drawer it opened; search stays modal
+   above the capsule, floaters above both */
+.whoop-top{z-index:62}
+.whoop-search-backdrop{z-index:80}

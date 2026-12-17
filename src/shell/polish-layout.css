@@ -40,7 +40,10 @@
 .ww-layout-backdrop{position:fixed;inset:0;z-index:58;background:rgba(28,28,30,.18)}
 @media (max-width:1199px){
   .whoop-right{position:fixed;top:0;right:0;bottom:0;width:min(340px,92vw);z-index:60;
-    box-shadow:-12px 0 32px rgba(28,28,30,.16)}
+    box-shadow:-12px 0 32px rgba(28,28,30,.16);
+    transition:transform var(--w-motion-slow,240ms) var(--w-ease,cubic-bezier(.2,0,0,1)),visibility 0s linear 0s}
+  .whoop-right.is-closed{transform:translateX(105%);visibility:hidden;
+    transition:transform var(--w-motion-slow,240ms) var(--w-ease,cubic-bezier(.2,0,0,1)),visibility 0s linear var(--w-motion-slow,240ms)}
   .whoop-synthetic{display:none}
 }
 @media (max-width:899px){
@@ -58,4 +61,3 @@
 .dn-rail{grid-column:2}
 .whoop-main{grid-column:3}
 .whoop-right{grid-column:4}
-.whoop.ap-focus .whoop-main{grid-column:1}
