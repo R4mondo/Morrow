@@ -112,7 +112,7 @@ describe('revisionStore', () => {
   });
 
   it('corrupt or future-version sidecar: load/save refuse, file untouched', async () => {
-    for (const bad of ['not json', JSON.stringify({ version: 2, docs: { a: pendingState } })]) {
+    for (const bad of ['', 'not json', JSON.stringify({ version: 2, docs: { a: pendingState } }), JSON.stringify({ version: 1, docs: [] }), JSON.stringify([])]) {
       let text: string | null = bad;
       const adapter = {
         read: async () => text,

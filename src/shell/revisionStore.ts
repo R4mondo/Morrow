@@ -105,7 +105,11 @@ export function parseRevisionStore(
   if (!text) return {};
   try {
     const parsed = JSON.parse(text) as { version?: unknown; docs?: unknown };
-    if (parsed.version !== 1 || !parsed.docs || typeof parsed.docs !== 'object')
+    if (
+    !parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+    parsed.version !== 1 || !parsed.docs || typeof parsed.docs !== 'object' ||
+    Array.isArray(parsed.docs)
+  )
       return {};
     const out: Record<string, DocRevisionState> = {};
     for (const [id, value] of Object.entries(parsed.docs)) {
@@ -129,7 +133,11 @@ export class RevisionStoreCorruptError extends Error {}
 export function parseRevisionStoreStrict(
   text: string | null,
 ): Record<string, DocRevisionState> {
-  if (!text) return {};
+  if (text === null) return {};
+  if (text === '')
+    throw new RevisionStoreCorruptError(
+      'whoop-revisions.json is empty; pending revisions were left untouched',
+    );
   let parsed: { version?: unknown; docs?: unknown };
   try {
     parsed = JSON.parse(text) as { version?: unknown; docs?: unknown };
@@ -138,7 +146,11 @@ export function parseRevisionStoreStrict(
       'whoop-revisions.json is not valid JSON; pending revisions were left untouched',
     );
   }
-  if (parsed.version !== 1 || !parsed.docs || typeof parsed.docs !== 'object')
+  if (
+    !parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+    parsed.version !== 1 || !parsed.docs || typeof parsed.docs !== 'object' ||
+    Array.isArray(parsed.docs)
+  )
     throw new RevisionStoreCorruptError(
       `whoop-revisions.json has unsupported version ${String(parsed.version)}; pending revisions were left untouched`,
     );
