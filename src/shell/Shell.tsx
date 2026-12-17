@@ -551,7 +551,9 @@ export function Shell({ webDemo }: ShellProps) {
   // latest state for async callbacks (revision write-back re-reads the
   // document after the disclosure gate, never a pre-await snapshot)
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const workTime = useCaseWorkTime();
   const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('chronology');
@@ -570,7 +572,7 @@ export function Shell({ webDemo }: ShellProps) {
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number; page: PageMeta; folder: boolean } | null>(null);
   const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
   const [focus, setFocus] = useFocusMode();
-  const restoredRef = { current: false };
+  const restoredRef = useRef(false);
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set());
   const [centerTarget, setCenterTarget] = useState<CenterTarget | null>(null);
   const [history, setHistory] = useState<
@@ -792,6 +794,9 @@ export function Shell({ webDemo }: ShellProps) {
     const ids: string[] = [];
     const walk = (nodes: FileNode[]) => nodes.forEach((n) => { if (n.folder) { ids.push(n.page.id); walk(n.children); } });
     walk(tree);
+    // one-time sync: first visit has no stored preference, so open all
+    // folders once the tree exists; later choices persist via toggleFolder
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (ids.length) setExpanded(new Set(ids));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.length > 0]);
@@ -819,6 +824,9 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   useEffect(() => {
+    // initial load from the vault (external system); state updates land
+    // after the await inside refreshLog, not synchronously in the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshLog();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

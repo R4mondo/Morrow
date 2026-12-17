@@ -441,7 +441,11 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     // collapse hides the nested file (after the close animation,
     // brief 72 §9); settings still opens its screen
     await click(byLabel('Collapse Evidence'));
-    await act(async () => sleep(340));
+    // poll instead of a fixed sleep: under parallel-suite load the close
+    // animation's unmount can land after 340ms (flaky in full runs)
+    for (let i = 0; i < 100 && host.querySelector('.whoop-files')!.textContent?.includes('Skeleton Argument'); i++) {
+      await act(async () => sleep(20));
+    }
     expect(host.querySelector('.whoop-files')!.textContent).not.toContain('Skeleton Argument');
     await click(byLabel('Settings'));
     expect(text()).toContain('Settings');
