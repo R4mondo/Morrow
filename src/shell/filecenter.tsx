@@ -8,12 +8,14 @@
 // filecenter.test.ts; no vault writes happen here — opening a document
 // is navigation, creating/editing stays in Shell behind guardedEdit.
 import { ChevronRight, LayoutGrid, List } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { displayTitle } from '../core/model';
 import type { PageMeta } from '../core/model';
 import { fmtDate } from './data';
 import type { FileNode } from './data';
 import { compareFileTitles, evidenceRef, stripEvidenceRef } from './fileops';
+import { FileArt, fileKindOf } from './fileicons';
+import type { FileKind } from './fileicons';
 import './filecenter.css';
 
 /* ------------------------------------------------------------------ */
@@ -297,72 +299,22 @@ export function Collapse({
 /* ------------------------------------------------------------------ */
 
 export function FolderArt({ size = 92 }: { size?: number }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  return (
-    <svg
-      className="fc-art fc-art-folder"
-      width={size}
-      height={Math.round(size * 0.78)}
-      viewBox="0 0 96 75"
-      aria-hidden
-      focusable="false"
-    >
-      <defs>
-        <linearGradient id={`fc-back-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#7ea8d8" />
-          <stop offset="1" stopColor="#5d8cc4" />
-        </linearGradient>
-        <linearGradient id={`fc-front-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#b7d4f2" />
-          <stop offset="1" stopColor="#84b1e2" />
-        </linearGradient>
-      </defs>
-      {/* back panel with the tab */}
-      <path
-        d="M8 66 V18 a6 6 0 0 1 6-6 h18 l7 8 h43 a6 6 0 0 1 6 6 v40 a6 6 0 0 1-6 6 H14 a6 6 0 0 1-6-6 Z"
-        fill={`url(#fc-back-${uid})`}
-      />
-      {/* a sheet peeking out of the folder */}
-      <rect x="17" y="17" width="62" height="34" rx="3" fill="#f4f8fc" opacity="0.92" />
-      {/* front panel */}
-      <path
-        d="M5 34 a7 7 0 0 1 7-7 h72 a7 7 0 0 1 7 7 v30 a7 7 0 0 1-7 7 H12 a7 7 0 0 1-7-7 Z"
-        fill={`url(#fc-front-${uid})`}
-      />
-      <path d="M5 38 a7 7 0 0 1 7-7 h72 a7 7 0 0 1 7 7" fill="none" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.6" />
-    </svg>
-  );
+  return <FileArt kind="folder" size={size} />;
 }
 
-export function DocArt({ size = 64, refLabel }: { size?: number; refLabel?: string | null }) {
-  return (
-    <svg
-      className="fc-art fc-art-doc"
-      width={Math.round(size * 0.78)}
-      height={size}
-      viewBox="0 0 62 80"
-      aria-hidden
-      focusable="false"
-    >
-      <path
-        d="M8 3 h32 l14 14 v56 a4 4 0 0 1-4 4 H8 a4 4 0 0 1-4-4 V7 a4 4 0 0 1 4-4 Z"
-        fill="#ffffff"
-        stroke="#b4bfcc"
-        strokeWidth="1.4"
-      />
-      <path d="M40 3 v12 a2 2 0 0 0 2 2 h12 Z" fill="#dde5ee" stroke="#b4bfcc" strokeWidth="1.2" />
-      <g stroke="#9fb0c2" strokeWidth="2.4" strokeLinecap="round">
-        <path d="M13 30 h36" />
-        <path d="M13 39 h36" />
-        <path d="M13 48 h26" />
-      </g>
-      {refLabel ? (
-        <text x="13" y="68" fontFamily="ui-monospace,Menlo,monospace" fontSize="9.5" fontWeight="600" fill="#7c8a9c">
-          {refLabel}
-        </text>
-      ) : null}
-    </svg>
-  );
+/** file kind for an entry: source-file / filename hints win, vault
+ *  pages default to Markdown */
+export function entryKind(entry: CenterEntry): FileKind {
+  if (entry.kind !== 'file') return 'folder';
+  const hint =
+    (typeof entry.page?.extra['source-file'] === 'string' && entry.page.extra['source-file']) ||
+    (typeof entry.page?.extra.filename === 'string' && entry.page.extra.filename) ||
+    entry.title;
+  return fileKindOf(hint as string);
+}
+
+export function DocArt({ size = 64, kind = 'markdown' }: { size?: number; kind?: FileKind; refLabel?: string | null }) {
+  return <FileArt kind={kind} size={size} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -491,7 +443,7 @@ export function FileCenter({
               onClick={() => activate(entry)}
             >
               <span className="fc-row-art">
-                {entry.kind === 'file' ? <DocArt size={30} /> : <FolderArt size={38} />}
+                {entry.kind === 'file' ? <DocArt size={34} kind={entryKind(entry)} /> : <FolderArt size={42} />}
               </span>
               <span className="fc-ref">{entry.ref ?? ''}</span>
               <span className="fc-row-title">{entry.title}</span>
@@ -511,7 +463,7 @@ export function FileCenter({
               onClick={() => activate(entry)}
             >
               <span className="fc-tile-art">
-                {entry.kind === 'file' ? <DocArt size={72} /> : <FolderArt size={96} />}
+                {entry.kind === 'file' ? <DocArt size={80} kind={entryKind(entry)} /> : <FolderArt size={96} />}
               </span>
               {entry.ref && <span className="fc-tile-ref">{entry.ref}</span>}
               <span className="fc-tile-title">{entry.title}</span>
