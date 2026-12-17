@@ -293,9 +293,8 @@ export function Collapse({
 }
 
 /* ------------------------------------------------------------------ */
-/* Folder / document artwork (inline SVG; form borrowed from the       */
-/* macOS Finder folder — tabbed back panel, lighter front panel —     */
-/* drawn from scratch, no copied assets, no emoji)                     */
+/* Folder / document artwork: Gemini A fine-line set, sliced PNGs     */
+/* (see fileicons.tsx)                                                  */
 /* ------------------------------------------------------------------ */
 
 export function FolderArt({ size = 92 }: { size?: number }) {

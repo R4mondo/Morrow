@@ -173,9 +173,8 @@
 .fc-tile:hover{background:var(--w-surface);border-color:var(--w-line);box-shadow:var(--w-shadow-card)}
 .fc-tile.on{background:var(--w-accent-soft);border-color:color-mix(in srgb,var(--w-accent) 35%,transparent)}
 .fc-tile-art{height:80px;display:flex;align-items:flex-end;justify-content:center}
-.fc-tile .fc-art-folder{filter:drop-shadow(0 7px 11px rgba(37,70,106,.22))}
-.fc-tile .fc-art-doc{filter:drop-shadow(0 5px 9px rgba(32,33,36,.13))}
-.fc-row .fc-art-folder{filter:drop-shadow(0 3px 5px rgba(37,70,106,.18))}
+.fc-art{object-fit:contain;user-select:none}
+.fc-tile .fc-art{filter:drop-shadow(0 4px 7px rgba(74,66,56,.10))}
 .fc-tile-ref{font-family:var(--w-mono);font-size:10.5px;font-weight:500;color:var(--w-faint);margin-top:7px}
 .fc-tile-title{
   font-size:13.5px;font-weight:550;line-height:1.35;text-align:center;

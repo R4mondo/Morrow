@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILE_KINDS, fileIconSvg, fileKindOf } from './fileicons';
+import { FILE_ICON_SRC, FILE_KINDS, fileKindOf } from './fileicons';
 
 describe('fileKindOf', () => {
   it('maps office/pdf/media extensions', () => {
@@ -18,8 +18,10 @@ describe('fileKindOf', () => {
   });
 });
 
-describe('fileIconSvg', () => {
-  it('every kind renders non-empty svg markup', () => {
-    for (const kind of FILE_KINDS) expect(fileIconSvg(kind).length).toBeGreaterThan(80);
+describe('FILE_ICON_SRC', () => {
+  it('every kind has a distinct sliced PNG asset', () => {
+    const srcs = FILE_KINDS.map((kind) => FILE_ICON_SRC[kind]);
+    for (const src of srcs) expect(src.length).toBeGreaterThan(0);
+    expect(new Set(srcs).size).toBe(FILE_KINDS.length);
   });
 });
