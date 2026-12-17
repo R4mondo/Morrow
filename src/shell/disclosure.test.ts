@@ -124,6 +124,54 @@ describe('disclosure log', () => {
     expect(await log.verify()).toBe(true);
   });
 
+  it('identical edit lines collapse in the window; different edits and AI lines never do', async () => {
+    let now = 1_000;
+    const log = new DisclosureLog(memoryAdapter(), { now: () => now });
+    const first = await log.append('user', 'edit', 'Canvas: "Map" layout updated');
+    now += 1_000;
+    const again = await log.append('user', 'edit', 'Canvas: "Map" layout updated');
+    expect(again.seq).toBe(first.seq);
+    // a different edit inside the same window is a real second line
+    const other = await log.append('user', 'edit', 'Chronology: "X" status Disputed -> Agreed');
+    expect(other.seq).toBe(first.seq + 1);
+    // AI lines are never deduped, however identical
+    await log.append('ai', 'ai.ask', 'same question');
+    await log.append('ai', 'ai.ask', 'same question');
+    // after the window the identical edit records again
+    now += 3_000;
+    const later = await log.append('user', 'edit', 'Canvas: "Map" layout updated');
+    expect(later.seq).toBe(5);
+    expect(await log.entries()).toHaveLength(5);
+    expect(await log.verify()).toBe(true);
+  });
+
+  it('concurrent identical edits land once', async () => {
+    const log = new DisclosureLog(memoryAdapter());
+    const [a, b] = await Promise.all([
+      log.append('user', 'edit', 'Canvas: "Map" layout updated'),
+      log.append('user', 'edit', 'Canvas: "Map" layout updated'),
+    ]);
+    expect(a.seq).toBe(b.seq);
+    expect(await log.entries()).toHaveLength(1);
+  });
+
+  it('a failed append does not occupy the dedup window; the retry lands', async () => {
+    let text: string | null = null;
+    let failWrites = true;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (next) => {
+        if (failWrites) throw new Error('disk full');
+        text = next;
+      },
+    });
+    await expect(log.append('user', 'edit', 'Document: "X" edited')).rejects.toThrow('disk full');
+    failWrites = false;
+    const entry = await log.append('user', 'edit', 'Document: "X" edited');
+    expect(entry.seq).toBe(1);
+    expect(await log.entries()).toHaveLength(1);
+  });
+
   it('exposes no update or delete operation', () => {
     const log = new DisclosureLog(memoryAdapter()) as unknown as Record<string, unknown>;
     for (const name of ['update', 'delete', 'remove', 'edit', 'clear', 'truncate']) {

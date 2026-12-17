@@ -146,8 +146,28 @@ export function disclosureMarkdown(
 
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
+  // identical 'edit' lines in quick succession collapse to one (canvas
+  // save fires twice per drag). The dedup state lives here, on the log
+  // instance that survives renders, not in a render-local variable in
+  // the shell; the window starts when the append succeeds, so a failed
+  // append never occupies it and an identical retry still lands.
+  // Different summaries are never collapsed, and non-edit kinds
+  // (ai.ask/ai.result above all) are never deduped: every AI call is
+  // recorded, however similar to the last.
+  private readonly recentEdits = new Map<
+    string,
+    { pending: Promise<DisclosureEntry> } | { at: number; entry: DisclosureEntry }
+  >();
+  private readonly now: () => number;
+  private readonly dedupWindowMs: number;
 
-  constructor(private readonly adapter: DisclosureAdapter) {}
+  constructor(
+    private readonly adapter: DisclosureAdapter,
+    opts: { now?: () => number; dedupWindowMs?: number } = {},
+  ) {
+    this.now = opts.now ?? Date.now;
+    this.dedupWindowMs = opts.dedupWindowMs ?? 3000;
+  }
 
   async entries(): Promise<DisclosureEntry[]> {
     return parseDisclosure(await this.adapter.read());
@@ -163,8 +183,36 @@ export class DisclosureLog {
     return verifyDisclosure(entries, anchor);
   }
 
-  // appends are serialised so concurrent edits cannot fork the chain
   append(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
+    if (kind !== 'edit') return this.appendNow(actor, kind, summary);
+    const key = `${actor}:${kind}:${summary}`;
+    const recent = this.recentEdits.get(key);
+    if (recent && 'pending' in recent) return recent.pending;
+    if (recent && this.now() - recent.at < this.dedupWindowMs) {
+      return Promise.resolve(recent.entry);
+    }
+    const pending = this.appendNow(actor, kind, summary).then(
+      (entry) => {
+        this.recentEdits.set(key, { at: this.now(), entry });
+        return entry;
+      },
+      (error: unknown) => {
+        // failure leaves no dedup trace: the same edit can be retried
+        this.recentEdits.delete(key);
+        throw error;
+      },
+    );
+    this.recentEdits.set(key, { pending });
+    if (this.recentEdits.size > 64) {
+      for (const [k, v] of this.recentEdits) {
+        if (!('pending' in v) && this.now() - v.at >= this.dedupWindowMs) this.recentEdits.delete(k);
+      }
+    }
+    return pending;
+  }
+
+  // appends are serialised so concurrent edits cannot fork the chain
+  private appendNow(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
     const task = this.queue.then(async () => {
       const existing = await this.adapter.read();
       const entries = parseDisclosure(existing);
