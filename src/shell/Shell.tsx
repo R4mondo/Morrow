@@ -15,6 +15,7 @@ import {
   FolderOpen,
   FolderPlus,
   LayoutDashboard,
+  Lock,
   Plus,
   FolderTree,
   SaveAll,
@@ -63,7 +64,7 @@ import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
-import { CanvasTabs, CanvasEmptyGuide, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
+import { CanvasTabs, CanvasEmptyGuide, addCardToCanvas, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
 import {
   DotNav,
   canvasSummary,
@@ -77,7 +78,7 @@ import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
 import { applySuggestion, plainText as revisionPlainText } from './trackchanges';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
-import { fileMenuItems, canDrop, checkRename, stripEvidenceRef } from './fileops';
+import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, stripEvidenceRef } from './fileops';
 import { AiModeSwitch, SaveStatusIcon } from './controls';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
@@ -110,6 +111,25 @@ const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
 const CHAT_KEY = 'whoop-chat';
 const EXPANDED_KEY = 'whoop-files-expanded';
 const SECTIONS_KEY = 'whoop-rail-sections';
+
+// Evidence bundle families in hearing order; unnumbered documents and
+// subfolders collect under Other. Grouping is presentation only — the
+// vault tree itself stays one flat Evidence folder.
+const EVIDENCE_GROUPS: { id: string; label: string; prefix: string | null }[] = [
+  { id: 'c', label: 'C — Claimant', prefix: 'C' },
+  { id: 'r', label: 'R — Respondent', prefix: 'R' },
+  { id: 'x', label: 'X — Other evidence', prefix: 'X' },
+  { id: 'other', label: 'Other documents', prefix: null },
+];
+function evidenceGroups(children: FileNode[]) {
+  return EVIDENCE_GROUPS.map((g) => ({
+    ...g,
+    children: children.filter((child) => {
+      const ref = child.folder ? null : evidenceRef(displayTitle(child.page));
+      return g.prefix ? ref?.prefix === g.prefix : !ref || !['C', 'R', 'X'].includes(ref.prefix);
+    }),
+  })).filter((g) => g.children.length > 0);
+}
 
 const NAV_ICONS: Record<string, typeof Sparkles> = {
   insight: Sparkles,
@@ -187,6 +207,7 @@ function CanvasScreen({
   onOpenPage,
   onCreate,
   onRename,
+  onAddCard,
 }: {
   suggestion?: React.ReactNode;
   state: WorkspaceState;
@@ -196,6 +217,7 @@ function CanvasScreen({
   onOpenPage: (id: string) => void;
   onCreate: (title: string) => string | null;
   onRename: (id: string, title: string) => void;
+  onAddCard: (boardId: string) => void;
 }) {
   const boards = canvasPages(state);
   const activeId = boardId;
@@ -204,7 +226,19 @@ function CanvasScreen({
   const cardCount = (id: string) => canvasFromDoc(state.docs[id]).nodes.length;
   return (
     <section className="whoop-canvas-screen">
-      <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
+      <div className="whoop-canvas-head">
+        <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
+        {active && (
+          <button
+            className="whoop-add-entry"
+            aria-label="Add card to canvas"
+            title="Add a card by hand — no AI involved"
+            onClick={() => onAddCard(active.id)}
+          >
+            <Plus size={14} aria-hidden /> Add card
+          </button>
+        )}
+      </div>
       {suggestion}
       <CanvasTabs
         canvases={boards.map((b) => ({ id: b.id, title: displayTitle(b), cardCount: cardCount(b.id) }))}
@@ -219,9 +253,9 @@ function CanvasScreen({
             <CanvasView pageId={active.id} doc={state.docs[active.id]} editable
               onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} />
           </Suspense>
-          {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay />}
+          {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
         </div>
-      ) : <p className="whoop-muted">No canvas yet — use + to create one.</p>}
+      ) : <p className="whoop-muted">No canvases yet — create one to spread the case out.</p>}
     </section>
   );
 }
@@ -398,7 +432,11 @@ function SearchOverlay({
     ? pages
         .map((p) => ({
           ...p,
-          score: (p.title.toLowerCase().includes(q) ? 2 : 0) + (p.text.toLowerCase().includes(q) ? 1 : 0),
+          // an exact exhibit number (C-10, c10) outranks any text match
+          score:
+            (matchesEvidenceQuery(p.title, query) ? 100 : 0) +
+            (p.title.toLowerCase().includes(q) ? 2 : 0) +
+            (p.text.toLowerCase().includes(q) ? 1 : 0),
         }))
         .filter((p) => p.score > 0)
         .sort((a, b) => b.score - a.score || naturalTitle(a.title, b.title))
@@ -435,10 +473,13 @@ function SearchOverlay({
         <div className="whoop-search-results">
           {results.map((r, i) => (
             <button key={r.id} className={i === active ? 'on' : ''} onMouseEnter={() => setActive(i)} onClick={() => onOpen(r.id)}>
-              {r.title}
+              <EvidenceBadge title={r.title} />
+              <span>{stripEvidenceRef(r.title)}</span>
             </button>
           ))}
-          {results.length === 0 && <p className="whoop-muted">No match in this vault.</p>}
+          {results.length === 0 && (
+            <p className="whoop-muted">No matching files — try an exhibit number like C-10.</p>
+          )}
         </div>
       </div>
     </div>
@@ -616,6 +657,7 @@ export function Shell({ webDemo }: ShellProps) {
     }
   });
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [closedEvidenceGroups, setClosedEvidenceGroups] = useState<Set<string>>(new Set());
   const [canvasBoardId, setCanvasBoardId] = useState<string | null>(null);
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
   // sidebar accordion: Case / Files / Canvases, choices persist
@@ -1017,6 +1059,7 @@ export function Shell({ webDemo }: ShellProps) {
           >
             {node.folder &&
               (isOpen ? <FolderOpen size={14} aria-hidden /> : <Folder size={14} aria-hidden />)}
+            {!node.folder && !evidenceRef(title) && <span className="whoop-ref-spacer" aria-hidden />}
             <EvidenceBadge title={title} />
             <span>{stripEvidenceRef(title)}</span>
             {node.folder && node.children.length > 0 && (
@@ -1037,7 +1080,33 @@ export function Shell({ webDemo }: ShellProps) {
         {node.folder && isOpen && (
           <div className="whoop-tree-children">
             {creating?.parentId === page.id && createRow(depth + 1)}
-            {node.children.map((child) => renderNode(child, depth + 1))}
+            {title === 'Evidence'
+              ? evidenceGroups(node.children).map((group) => {
+                  const closed = closedEvidenceGroups.has(group.id);
+                  return (
+                    <div key={group.id} className="whoop-evidence-group-wrap">
+                      <button
+                        className="whoop-evidence-group"
+                        aria-expanded={!closed}
+                        aria-label={`${closed ? 'Expand' : 'Collapse'} ${group.label} group`}
+                        onClick={() =>
+                          setClosedEvidenceGroups((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(group.id)) next.delete(group.id);
+                            else next.add(group.id);
+                            return next;
+                          })
+                        }
+                      >
+                        {closed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+                        <span>{group.label}</span>
+                        <span className="whoop-tree-count">{group.children.length}</span>
+                      </button>
+                      {!closed && group.children.map((child) => renderNode(child, depth + 1))}
+                    </div>
+                  );
+                })
+              : node.children.map((child) => renderNode(child, depth + 1))}
           </div>
         )}
       </div>
@@ -1377,6 +1446,7 @@ export function Shell({ webDemo }: ShellProps) {
       )}
       <main className="whoop-main">
         <header className="whoop-top" data-tauri-drag-region>
+          <div className="whoop-top-capsule" data-tauri-drag-region>
           <span className="whoop-history">
             <button className="whoop-icon-btn" aria-label="Back" title="Back" disabled={historyAt === 0} onClick={() => stepHistory(-1)}>
               <ArrowLeft size={16} aria-hidden />
@@ -1391,7 +1461,7 @@ export function Shell({ webDemo }: ShellProps) {
               <ArrowRight size={16} aria-hidden />
             </button>
           </span>
-          <span className="whoop-top-spacer" />
+            <span className="whoop-top-spacer" />
           <SaveStatusIcon state={saveStatus.state} />
           <button
             className="whoop-icon-btn"
@@ -1408,20 +1478,12 @@ export function Shell({ webDemo }: ShellProps) {
           </button>
           <AaPopover typography={appearance.typography} onChange={updateTypography} />
           <FocusToggle focus={focus} onChange={setFocus} />
-          <AiModeSwitch mode={aiMode} onToggle={toggleAiMode} />
+          </div>
           {webDemo && !webDemo.persistent && (
             <span className="whoop-capsule whoop-clock-badge" role="status">
               Browser storage unavailable — edits last until this tab closes
             </span>
           )}
-          <button
-            className="whoop-icon-btn"
-            aria-label="Toggle side panel"
-            title="Side panel: AI · Notes · Disclosure"
-            onClick={toggleRightFrame}
-          >
-            <PanelRight size={16} aria-hidden />
-          </button>
           {webDemo && (
             <button
               className="whoop-capsule whoop-reset-btn"
@@ -1438,6 +1500,20 @@ export function Shell({ webDemo }: ShellProps) {
               Reset demo
             </button>
           )}
+          {/* the one operable AI-mode switch in the app (Settings keeps
+              its own); the right rail shows a read-only mode note */}
+          <span className={`whoop-mode-pill${aiMode === 'local' ? ' is-local' : ''}`}>
+            <AiModeSwitch mode={aiMode} onToggle={toggleAiMode} />
+          </span>
+          <button
+            className="whoop-icon-btn whoop-panel-toggle"
+            aria-label="Toggle side panel"
+            aria-expanded={rightOpen}
+            title={rightOpen ? 'Hide AI panel' : 'Show AI panel'}
+            onClick={toggleRightFrame}
+          >
+            <PanelRight size={17} aria-hidden />
+          </button>
         </header>
         {logError && screen !== 'disclosure' && (
           <p className="whoop-error" role="alert">{logError}</p>
@@ -1454,6 +1530,21 @@ export function Shell({ webDemo }: ShellProps) {
             onCreate={(title) => createCanvas(title)}
             onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); })}
             onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
+            onAddCard={(boardId) =>
+              guardedEdit(() => {
+                const board = state.pages[boardId];
+                const doc = addCardToCanvas(state.docs[boardId], {
+                  kind: 'text',
+                  text: 'New card — double-click to edit',
+                });
+                const r = run({ type: 'page.setDoc', id: boardId, doc: doc as never, now: Date.now() });
+                if (r.ok)
+                  record(
+                    'create',
+                    `Canvas: card manually added to "${board ? displayTitle(board) : 'canvas'}" (Manual · no AI invoked)`,
+                  );
+              })
+            }
             onOpenPage={(id) => {
               const target = state.pages[id];
               if (target) openDoc(target);
@@ -1515,7 +1606,7 @@ export function Shell({ webDemo }: ShellProps) {
             <div className="whoop-right-drag" role="separator" aria-label="Resize side panel" onPointerDown={dragRight} />
           )}
           <RightPanelTabs
-          chat={chat} busy={asking} aiMode={aiMode} onToggleAiMode={toggleAiMode}
+          chat={chat} busy={asking} aiMode={aiMode}
           reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
           remindersSource="rules"
           onReminder={(scr) => goScreen(scr)}
@@ -1609,6 +1700,24 @@ export function Shell({ webDemo }: ShellProps) {
         parent={parent}
         suggestion={suggestionFor('chronology')}
         work={workTime}
+        onAdd={({ title, date, party, status, source, amount }) => {
+          if (!parent) return;
+          guardedEdit(() => {
+            const properties: Record<string, PropValue> = { date, party, status };
+            if (source) properties.source = source.startsWith('[[') ? source : `[[${source}]]`;
+            if (amount !== null) properties.amount = amount;
+            const result = run({
+              type: 'page.create',
+              id: newId(),
+              parentId: parent.id,
+              now: Date.now(),
+              title: `${date} ${title}`,
+              properties,
+            });
+            if (result.ok)
+              record('create', `Chronology: manually added "${title}" on ${date} (Manual · no AI invoked)`);
+          });
+        }}
         onOpenRow={openDoc}
         onOpenSource={openByTitle}
         renderSelect={(r, propKey) => (
@@ -1648,7 +1757,8 @@ export function Shell({ webDemo }: ShellProps) {
             title,
             properties: { due, stage, owner, status: 'todo', milestone: false },
           });
-          if (result.ok) record('create', `Timetable: added "${title}" due ${due}`);
+          if (result.ok)
+            record('create', `Timetable: manually added "${title}" due ${due} (Manual · no AI invoked)`);
           });
         }}
         renderSelect={(r, propKey) => (
@@ -1685,7 +1795,13 @@ export function Shell({ webDemo }: ShellProps) {
     };
     return (
       <section>
-        <h1>Disclosure</h1>
+        <div className="whoop-disc-head">
+          <Lock size={20} aria-hidden />
+          <h1>Disclosure</h1>
+          <span className="whoop-readonly-badge" title="Append-only audit record — entries cannot be added, edited or deleted here">
+            <Lock size={12} aria-hidden /> Read-only
+          </span>
+        </div>
         {suggestionFor('disclosure')}
         <div className="whoop-card">
           <p className="whoop-muted">
@@ -1697,7 +1813,7 @@ export function Shell({ webDemo }: ShellProps) {
           </p>
           {logError && <p className="whoop-error">{logError}</p>}
           {entries.length === 0 ? (
-            <p className="whoop-muted">No entries yet.</p>
+            <p className="whoop-muted">No disclosure entries yet — this log is read-only.</p>
           ) : (
             <div className="whoop-table-wrap">
             <table className="whoop-table whoop-disclosure-table">

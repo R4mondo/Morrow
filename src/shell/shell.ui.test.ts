@@ -64,6 +64,9 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label^="AI mode"]')!;
     expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Demo');
     expect(aiSwitch().getAttribute('aria-checked')).toBe('false');
+    // one operable switch in the top bar; the rail only notes the mode
+    expect(host.querySelectorAll('button[role="switch"][aria-label^="AI mode"]')).toHaveLength(1);
+    expect(text()).toContain('Cloud · Demo · logged');
     expect(text()).toContain('Synthetic demo · CC BY 4.0');
     expect(text()).not.toContain('Demo date');
     expect(host.querySelector('[aria-label^="Save status"]')).toBeTruthy();
@@ -134,6 +137,26 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     }
     expect(row.properties.status).toBe('agreed');
 
+    // manual add: inline form, lands in the vault, logged as Manual
+    await click(host.querySelector('button[aria-label="New chronology event"]')!);
+    const setInput = async (label: string, value: string) => {
+      const el = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new window.Event('input', { bubbles: true }));
+        await sleep(10);
+      });
+    };
+    await setInput('New chronology event title', 'Extension requested by respondent');
+    await setInput('New chronology event date', '2025-04-20');
+    await setInput('New chronology event source', 'C-10');
+    await click(host.querySelector('button[aria-label="Add chronology event"]')!);
+    for (let i = 0; i < 50 && host.querySelectorAll('.ct-event').length < 20; i++) {
+      await act(async () => sleep(20));
+    }
+    expect(host.querySelectorAll('.ct-event')).toHaveLength(20);
+    expect(text()).toContain('Extension requested by respondent');
+
     // source jump opens the evidence document in the editable engine editor
     await click(button('R-2 Email Directing Change of Bank Account'));
     expect(text()).toContain('R-2 Email Directing Change of Bank Account');
@@ -167,6 +190,13 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await pointer(canvasEl, 'pointermove', 220, 140);
     await pointer(canvasEl, 'pointerup', 220, 140);
     await act(async () => sleep(600)); // canvas save debounce is 400ms
+
+    // explicit Add card button (guardedEdit + addCardToCanvas)
+    await click(host.querySelector('button[aria-label="Add card to canvas"]')!);
+    for (let i = 0; i < 50 && host.querySelectorAll('.canvas-node').length < 15; i++) {
+      await act(async () => sleep(20));
+    }
+    expect(host.querySelectorAll('.canvas-node')).toHaveLength(15);
 
     // double-clicking a page node opens it in the shell DocScreen, not the
     // Morrow router (happy-dom has no layout, so elementFromPoint is stubbed)
@@ -215,6 +245,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await click(button('Timetable'));
     expect(text()).toContain('7 days');
     expect(text()).toContain('Demo today · 2026-01-09'); // C board clock label; top bar carries no demo date
+    await click(button('Add deadline'));
     const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="New timetable item title"]')!;
     const dueInput = host.querySelector<HTMLInputElement>('input[aria-label="New item due date"]')!;
     const setValue = async (el: HTMLInputElement, value: string) => {
@@ -242,6 +273,10 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('status Disputed -> Agreed');
     expect(text()).toContain('layout updated');
     expect(text()).toContain('added "Costs submissions"');
+    expect(text()).toContain('Read-only');
+    expect(text()).toContain('manually added "Extension requested by respondent"');
+    expect(text()).toContain('card manually added');
+    expect(text()).toContain('Manual · no AI invoked');
     // both AI questions logged intent + result (Demo fallback, Local failure)
     expect(text()).toContain('AI question');
     expect(text()).toContain('AI answer');
@@ -270,8 +305,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await session.flush();
     const rowFile = [...vault.files.keys()].find((p) => p.includes('Impersonation email'))!;
     expect(vault.text(rowFile)).toContain('Agreed');
-    // 4 shell edits + 2 AI questions x intent/result
-    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(8);
+    // 6 shell edits (incl. 2 manual adds) + 2 AI questions x intent/result
+    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(10);
     const canvasFile = [...vault.files.keys()].find((p) => p.endsWith('.canvas'))!;
     const diskCanvas = JSON.parse(vault.text(canvasFile)!) as { nodes: { id: string; x: number; y: number }[] };
     const diskIssue1 = diskCanvas.nodes.find((n) => n.id === 'issue1')!;

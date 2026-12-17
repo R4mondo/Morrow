@@ -1,7 +1,7 @@
 // Lane C views: Chronology as a phase-grouped timeline and Timetable as
 // a Gantt board (list view one toggle away). Editing still goes through
 // the Shell's engine callbacks — these components only present.
-import { Clock } from 'lucide-react';
+import { Clock, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { displayTitle } from '../core/model';
@@ -125,6 +125,7 @@ export function ChronologyView({
   parent,
   suggestion,
   work,
+  onAdd,
   onOpenRow,
   onOpenSource,
   renderSelect,
@@ -134,12 +135,47 @@ export function ChronologyView({
   parent: PageMeta | undefined;
   suggestion: ReactNode;
   work: WorkTime;
+  onAdd: (item: {
+    title: string;
+    date: string;
+    party: string;
+    status: string;
+    source: string;
+    amount: number | null;
+  }) => void;
   onOpenRow: (row: PageMeta) => void;
   onOpenSource: (title: string) => void;
   renderSelect: (row: PageMeta, propKey: string) => ReactNode;
   renderDate: (row: PageMeta, value: string, label: string) => ReactNode;
 }) {
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDate, setNewDate] = useState('');
+  const [newParty, setNewParty] = useState(optionsOf(parent, 'party')[0]?.id ?? '');
+  const [newStatus, setNewStatus] = useState(
+    optionsOf(parent, 'status').find((o) => o.id === 'to-check')?.id ??
+      optionsOf(parent, 'status')[0]?.id ??
+      '',
+  );
+  const [newSource, setNewSource] = useState('');
+  const [newAmount, setNewAmount] = useState('');
+  const submitAdd = () => {
+    const amount = Number(newAmount);
+    onAdd({
+      title: newTitle.trim(),
+      date: newDate,
+      party: newParty,
+      status: newStatus,
+      source: newSource.trim(),
+      amount: newAmount.trim() && Number.isFinite(amount) ? amount : null,
+    });
+    setNewTitle('');
+    setNewDate('');
+    setNewSource('');
+    setNewAmount('');
+    setFormOpen(false);
+  };
   const summary = useMemo(() => chronologySummary(rows, parent), [rows, parent]);
   const phases = useMemo(() => chronologyPhases(rows, parent), [rows, parent]);
   const maxAmount = summary.maxAmount ?? 0;
@@ -153,9 +189,88 @@ export function ChronologyView({
     <section className="ct-screen">
       <div className="ct-head">
         <h1>Chronology</h1>
+        <button
+          className="whoop-add-entry"
+          aria-label="New chronology event"
+          aria-expanded={formOpen}
+          title="Add an event by hand — no AI involved"
+          onClick={() => setFormOpen((o) => !o)}
+        >
+          <Plus size={14} aria-hidden /> Add event
+        </button>
         <WorkTimeChip work={work} />
       </div>
       {suggestion}
+      {formOpen && (
+        <div className="whoop-card ct-add-form">
+          <input
+            className="whoop-input"
+            placeholder="Event"
+            aria-label="New chronology event title"
+            autoFocus
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+          />
+          <input
+            className="whoop-date"
+            type="date"
+            aria-label="New chronology event date"
+            value={newDate}
+            onChange={(e) => setNewDate(e.target.value)}
+          />
+          <select
+            className="whoop-select"
+            aria-label="New chronology event party"
+            value={newParty}
+            onChange={(e) => setNewParty(e.target.value)}
+          >
+            {optionsOf(parent, 'party').map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="whoop-select"
+            aria-label="New chronology event status"
+            value={newStatus}
+            onChange={(e) => setNewStatus(e.target.value)}
+          >
+            {optionsOf(parent, 'status').map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="whoop-input"
+            placeholder="Source (e.g. C-10)"
+            aria-label="New chronology event source"
+            value={newSource}
+            onChange={(e) => setNewSource(e.target.value)}
+          />
+          <input
+            className="whoop-input ct-add-amount"
+            placeholder="Amount GBP"
+            aria-label="New chronology event amount"
+            inputMode="decimal"
+            value={newAmount}
+            onChange={(e) => setNewAmount(e.target.value)}
+          />
+          <button
+            className="whoop-add-btn"
+            aria-label="Add chronology event"
+            disabled={!newTitle.trim() || !newDate}
+            onClick={submitAdd}
+          >
+            Add
+          </button>
+          <button className="whoop-link" onClick={() => setFormOpen(false)}>
+            Cancel
+          </button>
+          <span className="ct-add-note">Manual entry · no AI invoked · recorded in Disclosure as Manual</span>
+        </div>
+      )}
       <div className="ct-chrono-meta">
         <span>
           {summary.total} events · {summary.span}
@@ -259,7 +374,14 @@ export function ChronologyView({
           </div>
         );
       })}
-      {rows.length === 0 && <p className="whoop-muted">No chronology events in this vault yet.</p>}
+      {rows.length === 0 && (
+        <p className="whoop-muted ct-empty">
+          No events yet.{' '}
+          <button className="whoop-link" onClick={() => setFormOpen(true)}>
+            Add the first event
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -310,6 +432,7 @@ export function TimetableView({
       // session-only
     }
   };
+  const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [due, setDue] = useState('');
   const [stage, setStage] = useState(stages[0]?.id ?? '');
@@ -327,9 +450,78 @@ export function TimetableView({
     <section className="ct-screen">
       <div className="ct-head">
         <h1>Timetable</h1>
+        <button
+          className="whoop-add-entry"
+          aria-label="New timetable item"
+          aria-expanded={formOpen}
+          title="Add a deadline by hand — no AI involved"
+          onClick={() => setFormOpen((o) => !o)}
+        >
+          <Plus size={14} aria-hidden /> Add deadline
+        </button>
         <WorkTimeChip work={work} />
       </div>
       {suggestion}
+      {formOpen && (
+      <div className="whoop-card whoop-add ct-add-form">
+        <input
+          className="whoop-input"
+          placeholder="New item"
+          autoFocus
+          aria-label="New timetable item title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <input
+          className="whoop-date"
+          type="date"
+          aria-label="New item due date"
+          value={due}
+          onChange={(e) => setDue(e.target.value)}
+        />
+        <select
+          className="whoop-select"
+          aria-label="New item stage"
+          value={stage}
+          onChange={(e) => setStage(e.target.value)}
+        >
+          {stages.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="whoop-select"
+          aria-label="New item owner"
+          value={owner}
+          onChange={(e) => setOwner(e.target.value)}
+        >
+          {optionsOf(parent, 'owner').map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+        <button
+          className="whoop-add-btn"
+          aria-label="Add timetable item"
+          disabled={!title.trim() || !due}
+          onClick={() => {
+            onAdd({ title: title.trim(), due, stage, owner });
+            setTitle('');
+            setDue('');
+            setFormOpen(false);
+          }}
+        >
+          Add
+        </button>
+        <button className="whoop-link" onClick={() => setFormOpen(false)}>
+          Cancel
+        </button>
+        <span className="ct-add-note">Manual entry · no AI invoked · recorded in Disclosure as Manual</span>
+      </div>
+      )}
       <div className="whoop-card ct-board">
         <div className="ct-board-main">
           {next ? (
@@ -459,7 +651,12 @@ export function TimetableView({
             );
           })}
           {gantt.bars.length === 0 && (
-            <p className="whoop-muted">No dated timetable items yet.</p>
+            <p className="whoop-muted">
+            No deadlines yet.{' '}
+            <button className="whoop-link" onClick={() => setFormOpen(true)}>
+              Add the first deadline
+            </button>
+          </p>
           )}
           <p className="ct-gantt-note">
             Bars run from the previous deadline to each due date; ◆ marks a milestone.
@@ -503,57 +700,6 @@ export function TimetableView({
         })
       )}
 
-      <div className="whoop-card whoop-add">
-        <input
-          className="whoop-input"
-          placeholder="New item"
-          aria-label="New timetable item title"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <input
-          className="whoop-date"
-          type="date"
-          aria-label="New item due date"
-          value={due}
-          onChange={(e) => setDue(e.target.value)}
-        />
-        <select
-          className="whoop-select"
-          aria-label="New item stage"
-          value={stage}
-          onChange={(e) => setStage(e.target.value)}
-        >
-          {stages.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className="whoop-select"
-          aria-label="New item owner"
-          value={owner}
-          onChange={(e) => setOwner(e.target.value)}
-        >
-          {optionsOf(parent, 'owner').map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
-        <button
-          className="whoop-add-btn"
-          disabled={!title.trim() || !due}
-          onClick={() => {
-            onAdd({ title: title.trim(), due, stage, owner });
-            setTitle('');
-            setDue('');
-          }}
-        >
-          Add
-        </button>
-      </div>
     </section>
   );
 }

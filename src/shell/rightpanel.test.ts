@@ -327,8 +327,9 @@ describe('rendered panel', () => {
     expect(host.textContent).toContain('Today · 2 to review');
     expect(host.textContent).toContain('Rules · vault data');
     expect(host.textContent).toContain('Main thread answer.');
-    expect(host.textContent).toContain('Synthetic · logged');
-    expect(host.querySelector('button[role="switch"][aria-label^="AI mode Demo"]')).toBeTruthy();
+    // read-only processing note; the operable switch lives in the top bar
+    expect(host.textContent).toContain('Cloud · Demo · logged');
+    expect(host.querySelector('button[role="switch"]')).toBeNull();
     const card = [...host.querySelectorAll('.rp-card-label')].find((b) => b.textContent?.includes('Hearing'))!;
     await click(card);
     expect(onReminder).toHaveBeenCalledWith('timetable');
@@ -422,7 +423,7 @@ describe('rendered panel', () => {
       ),
     );
     expect(host.textContent).toContain('pay to the updated account');
-    expect(host.textContent).toContain('On this machine · logged');
+    expect(host.textContent).toContain('Local · logged');
     await type(byLabel('Ask the vault') as unknown as HTMLTextAreaElement, 'who sent this?');
     await click(byLabel('Ask'));
     expect(onAsk).toHaveBeenCalledWith('who sent this?', {

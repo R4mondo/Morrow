@@ -42,6 +42,7 @@ import {
   ArrowUp,
   Blocks,
   Calculator,
+  Cloud,
   Check,
   Columns2,
   Copy,
@@ -53,6 +54,7 @@ import {
   HardDrive,
   Lightbulb,
   ListChecks,
+  Monitor,
   Lock,
   Pencil,
   Plus,
@@ -71,7 +73,6 @@ import {
 } from 'lucide-react';
 import type { AiMode, AskResult, Reminder } from './ai';
 import './polish-rail.css';
-import { AiModeSwitch } from './controls';
 import type { DisclosureEntry } from './disclosure';
 
 // ---------------------------------------------------------------- types
@@ -822,7 +823,6 @@ export interface RightPanelTabsProps {
   chat: RpChatMessage[];
   busy?: boolean;
   aiMode: AiMode;
-  onToggleAiMode?: () => void;
   /**
    * Ask from any AI tab. For the main thread (ctx.isMainThread) append to
    * `chat` as today and return void; for extra tabs resolve with the AI
@@ -890,7 +890,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     chat,
     busy = false,
     aiMode,
-    onToggleAiMode,
     onAsk,
     reminders = [],
     remindersSource = 'rules',
@@ -1168,7 +1167,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             messages={active.id === RP_MAIN_AI_TAB_ID ? chat : (active.thread ?? [])}
             busy={active.id === RP_MAIN_AI_TAB_ID ? busy || busyTabs.has(active.id) : busyTabs.has(active.id)}
             aiMode={aiMode}
-            onToggleAiMode={onToggleAiMode}
             reminders={topReminders(reminders, state.dismissedReminders, 3, state.reminderOrder)}
             remindersSource={remindersSource}
             showReminders={active.id === RP_MAIN_AI_TAB_ID || (active.thread ?? []).length === 0}
@@ -1310,7 +1308,6 @@ function AiTabView({
   messages,
   busy,
   aiMode,
-  onToggleAiMode,
   reminders,
   remindersSource,
   showReminders,
@@ -1332,7 +1329,6 @@ function AiTabView({
   messages: RpChatMessage[];
   busy: boolean;
   aiMode: AiMode;
-  onToggleAiMode?: () => void;
   reminders: Reminder[];
   remindersSource: 'rules' | 'model';
   showReminders: boolean;
@@ -1731,9 +1727,14 @@ function AiTabView({
           >
             <Blocks size={13} aria-hidden /> Skills
           </button>
-          <AiModeSwitch mode={aiMode} onToggle={() => onToggleAiMode?.()} />
-          <span className="rp-muted rp-foot-note" title="Answers cite sources · logged to Disclosure">
-            {aiMode === 'demo' ? 'Synthetic · logged' : 'On this machine · logged'}
+          {/* read-only processing note: the operable switch lives in the
+              top bar (and Settings), never duplicated here */}
+          <span
+            className="rp-mode-note"
+            title="Where answers are processed · every use is logged to Disclosure · change it in the top bar"
+          >
+            {aiMode === 'demo' ? <Cloud size={13} aria-hidden /> : <Monitor size={13} aria-hidden />}
+            {aiMode === 'demo' ? 'Cloud · Demo · logged' : 'Local · logged'}
           </span>
         </div>
       </div>

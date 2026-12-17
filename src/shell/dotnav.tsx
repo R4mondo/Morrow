@@ -7,22 +7,22 @@
  */
 const DN_CSS = `
 .dn-rail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
-  min-height:0;padding:12px 0;background:#f7f7f5}
+  min-height:0;padding:12px 0;background:var(--w-dot,#f0f0ee)}
 .dn-dot{position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:24px;
   border:0;background:none;padding:0;cursor:pointer;border-radius:999px}
-.dn-dot i{display:block;width:6px;height:6px;border-radius:999px;background:#c9c6bf;
+.dn-dot i{display:block;width:6px;height:6px;border-radius:999px;background:var(--w-faint,#707780);opacity:.55;
   transition:width .15s ease,height .15s ease,background .15s ease}
-.dn-dot:hover i,.dn-dot:focus-visible i{width:11px;height:11px;background:#25466a}
-.dn-dot.dn-on i{width:6px;height:18px;background:#25466a}
+.dn-dot:hover i,.dn-dot:focus-visible i{width:11px;height:11px;background:var(--w-accent,#25466a);opacity:1}
+.dn-dot.dn-on i{width:6px;height:18px;background:var(--w-accent,#25466a);opacity:1}
 .dn-dot.dn-on:hover i,.dn-dot.dn-on:focus-visible i{width:9px;height:20px}
-.dn-dot:focus-visible{outline:2px solid #25466a;outline-offset:1px}
+.dn-dot:focus-visible{outline:2px solid var(--w-accent,#25466a);outline-offset:1px}
 .dn-tip{position:absolute;left:calc(100% + 8px);top:50%;transform:translateY(-50%) translateX(-3px);
-  width:max-content;max-width:260px;text-align:left;background:#fff;border:1px solid #e2e2de;
+  width:max-content;max-width:260px;text-align:left;background:var(--w-surface,#fff);border:1px solid var(--w-line,#dededb);
   border-radius:10px;box-shadow:0 8px 24px rgba(28,28,30,.13),0 2px 6px rgba(28,28,30,.07);
   padding:8px 11px;opacity:0;pointer-events:none;transition:opacity .13s ease,transform .13s ease;z-index:60}
 .dn-dot:hover .dn-tip,.dn-dot:focus-visible .dn-tip{opacity:1;transform:translateY(-50%) translateX(0)}
-.dn-tip b{display:block;font-size:13px;font-weight:650;color:#202124;line-height:1.3}
-.dn-tip span{display:block;font-size:12px;color:#65686d;line-height:1.45;margin-top:1px}
+.dn-tip b{display:block;font-size:13px;font-weight:650;color:var(--w-ink,#202124);line-height:1.3}
+.dn-tip span{display:block;font-size:12px;color:var(--w-muted,#54585f);line-height:1.45;margin-top:1px}
 @media (prefers-reduced-motion:reduce){.dn-dot i,.dn-tip{transition:none}}
 `;
 
