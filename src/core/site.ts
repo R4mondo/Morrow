@@ -1,5 +1,6 @@
 // turns pages into a small static website: plain html files, one stylesheet, no scripts and nothing loaded from elsewhere
 import { canvasFromDoc } from './canvas';
+import type { CanvasNode } from './canvas';
 import { formatValue, rowsOf, valueOf } from './database';
 import { docToPlainText, inlineText } from './doc';
 import { linksInDoc } from './links';
@@ -573,7 +574,29 @@ export function databaseHtml(state: WorkspaceState, page: PageMeta, context: Ren
 
 function canvasHtml(doc: DocNode | undefined, context: RenderContext): string {
   const data = canvasFromDoc(doc);
-  const cards = data.nodes
+  // kept cards (wave16, past the load cap or not understood) still
+  // export when they carry readable text, a link, a page or a file
+  const keptCards: CanvasNode[] = (data.keptNodes ?? []).flatMap((item): CanvasNode[] => {
+    if (item === null || typeof item !== 'object') return [];
+    const card = item as Record<string, unknown>;
+    const base = {
+      id: typeof card.id === 'string' ? card.id : '',
+      x: typeof card.x === 'number' ? card.x : 0,
+      y: typeof card.y === 'number' ? card.y : 0,
+      width: 200,
+      height: 100,
+    };
+    if (card.type === 'text' && typeof card.text === 'string')
+      return [{ ...base, type: 'text' as const, text: card.text }];
+    if (card.type === 'link' && typeof card.url === 'string')
+      return [{ ...base, type: 'link' as const, url: card.url }];
+    if (card.type === 'page' && typeof card.pageId === 'string')
+      return [{ ...base, type: 'page' as const, pageId: card.pageId }];
+    if (card.type === 'file' && typeof card.file === 'string')
+      return [{ ...base, type: 'file' as const, file: card.file }];
+    return [];
+  });
+  const cards = [...data.nodes, ...keptCards]
     .filter((node) => node.type !== 'group')
     .sort((a, b) => a.y - b.y || a.x - b.x)
     .map((node) => {

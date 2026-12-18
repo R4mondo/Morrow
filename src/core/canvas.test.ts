@@ -28,7 +28,7 @@ describe('canvas drawings', () => {
     expect(again).toEqual(data);
   });
 
-  it('drops broken strokes and drawings left with none', () => {
+  it('keeps broken strokes raw instead of dropping them (wave16)', () => {
     const data = readCanvas(
       {
         nodes: [
@@ -47,8 +47,15 @@ describe('canvas drawings', () => {
       },
       () => null,
     )!;
+    // 'a' has no drawable stroke, so the whole node is kept raw;
+    // 'b' keeps its odd trailing coordinate in keptPoints
     expect(data.nodes.map((node) => node.id)).toEqual(['b']);
+    expect(data.keptNodes).toHaveLength(1);
     const node = data.nodes[0]!;
-    expect(node.type === 'drawing' && node.strokes[0]).toEqual({ points: [1, 2], width: 3 });
+    expect(node.type === 'drawing' && node.strokes[0]).toEqual({
+      points: [1, 2],
+      width: 3,
+      keptPoints: [3],
+    });
   });
 });

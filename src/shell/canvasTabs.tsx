@@ -263,7 +263,7 @@ export function addCardToCanvasData(
 ): CanvasData {
   const node = buildNode(data, input, at, options);
   if (!node) return data;
-  return { nodes: [...data.nodes, node], edges: [...data.edges] };
+  return { ...data, nodes: [...data.nodes, node], edges: [...data.edges] };
 }
 
 /**

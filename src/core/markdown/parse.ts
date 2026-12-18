@@ -47,7 +47,8 @@ md.block.ruler.before('fence', 'math_block', mathBlockRule, {
   alt: ['paragraph', 'reference', 'blockquote', 'list'],
 });
 
-const MAX_INPUT = 5_000_000;
+// past this the parser reads only the head; importers say so (wave16)
+export const MAX_MARKDOWN_INPUT = 5_000_000;
 // a checkbox is [ ] or [x], and notion's exports also write an empty box as [] or with a non-breaking space
 const TASK_PREFIX = /^\[([ \u00a0xX]?)\](?:\s+|$)/;
 // obsidian callouts and github alerts: > [!type]+ optional title
@@ -191,7 +192,7 @@ function takeBlockId(paragraph: DocNode): void {
 }
 
 export function markdownToDoc(source: string, options: ParseOptions = {}): DocNode {
-  const text = source.length > MAX_INPUT ? source.slice(0, MAX_INPUT) : source;
+  const text = source.length > MAX_MARKDOWN_INPUT ? source.slice(0, MAX_MARKDOWN_INPUT) : source;
   const tokens = md.parse(text.replace(/\r\n?/g, '\n'), {});
   const root: DocNode = { type: 'doc', content: [] };
   const stack: DocNode[] = [root];

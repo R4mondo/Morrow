@@ -1711,6 +1711,22 @@ td:hover .prop-empty,
   text-align: center;
   pointer-events: none;
 }
+.canvas-kept-note {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, 90%);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--text-sm);
+  text-align: center;
+  pointer-events: none;
+  z-index: 5;
+}
 
 /* graph */
 

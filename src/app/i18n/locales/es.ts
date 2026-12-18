@@ -1667,6 +1667,8 @@ export const es: TranslationSchema = {
     deleteSelection: 'Eliminar la selección',
     emptyHint:
       'Haz doble clic en cualquier lugar para añadir una tarjeta. Arrastra desde el punto del borde de una tarjeta para conectarla con otra.',
+    keptNote:
+      '{count} tarjetas o enlaces superan el límite de carga o no se entienden; se conservan intactos al guardar este lienzo, pero no se muestran.',
     drawing: 'Dibujo',
     cardText: 'Texto de la tarjeta',
     emptyCard: 'Tarjeta vacía',

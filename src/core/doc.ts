@@ -127,9 +127,14 @@ export function fileIdsInDoc(doc: DocNode): string[] {
     if ((node.type === 'image' || node.type === 'fileAttachment') && typeof node.attrs?.fileId === 'string') {
       ids.add(node.attrs.fileId);
     }
-    if (node.type === 'canvas' && Array.isArray(node.attrs?.nodes)) {
-      for (const card of node.attrs.nodes as Array<{ type?: unknown; file?: unknown }>) {
-        if (card.type === 'file' && typeof card.file === 'string') ids.add(card.file);
+    if (node.type === 'canvas') {
+      // keptNodes are cards past the load cap (wave16): their files
+      // still travel with backups/exports and count as used
+      for (const list of [node.attrs?.nodes, node.attrs?.keptNodes]) {
+        if (!Array.isArray(list)) continue;
+        for (const card of list as Array<{ type?: unknown; file?: unknown }>) {
+          if (card?.type === 'file' && typeof card.file === 'string') ids.add(card.file);
+        }
       }
     }
   });
@@ -147,16 +152,21 @@ export function remapFileIds(doc: DocNode, ids: ReadonlyMap<string, string>): Do
       const id = ids.get(node.attrs.fileId);
       if (id) next = { ...node, attrs: { ...node.attrs, fileId: id } };
     }
-    if (next.type === 'canvas' && Array.isArray(next.attrs?.nodes)) {
+    if (next.type === 'canvas') {
+      const remapCards = (list: unknown) =>
+        Array.isArray(list)
+          ? (list as Array<Record<string, unknown>>).map((card) =>
+              card?.type === 'file' && typeof card.file === 'string' && ids.has(card.file)
+                ? { ...card, file: ids.get(card.file) }
+                : card,
+            )
+          : list;
       next = {
         ...next,
         attrs: {
           ...next.attrs,
-          nodes: (next.attrs.nodes as Array<Record<string, unknown>>).map((card) =>
-            card.type === 'file' && typeof card.file === 'string' && ids.has(card.file)
-              ? { ...card, file: ids.get(card.file) }
-              : card,
-          ),
+          nodes: remapCards(next.attrs?.nodes),
+          ...(Array.isArray(next.attrs?.keptNodes) ? { keptNodes: remapCards(next.attrs.keptNodes) } : {}),
         },
       };
     }

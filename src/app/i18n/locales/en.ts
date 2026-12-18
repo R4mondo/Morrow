@@ -1654,6 +1654,8 @@ export const en = {
     deleteSelection: 'Delete selection',
     emptyHint:
       "Double-click anywhere to add a card. Drag from the dot on a card's edge to connect it to another.",
+    keptNote:
+      '{count} cards or links are past the load limit or not understood; they are kept untouched when this canvas is saved, but not shown.',
     drawing: 'Drawing',
     cardText: 'Card text',
     emptyCard: 'Empty card',

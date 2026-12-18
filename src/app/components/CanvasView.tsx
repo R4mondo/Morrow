@@ -372,6 +372,7 @@ export function CanvasView({
     }
     if (selected.size === 0) return;
     commit({
+      ...data,
       nodes: data.nodes.filter((node) => !selected.has(node.id)),
       edges: data.edges.filter((edge) => !selected.has(edge.fromNode) && !selected.has(edge.toNode)),
     });
@@ -533,9 +534,15 @@ export function CanvasView({
         box.maxY > node.y - 160 &&
         box.minY < node.y + node.height + 160,
     );
+    const shift = (values: unknown[] | undefined, dx: number, dy: number) =>
+      values?.map((value, index) =>
+        typeof value === 'number' ? value + (index % 2 === 0 ? dx : dy) : value,
+      );
     const absolute = (near?.strokes ?? []).map((stroke) => ({
       ...stroke,
       points: stroke.points.map((value, index) => value + (index % 2 === 0 ? near!.x : near!.y)),
+      // kept points (wave16) move with the drawing they belong to
+      ...(stroke.keptPoints ? { keptPoints: shift(stroke.keptPoints, near!.x, near!.y) } : {}),
     }));
     const stroke: CanvasStroke = {
       points,
@@ -559,7 +566,16 @@ export function CanvasView({
       strokes: all.map((item) => ({
         ...item,
         points: item.points.map((value, index) => Math.round((value - (index % 2 === 0 ? x : y)) * 10) / 10),
+        ...(item.keptPoints
+          ? {
+              keptPoints: item.keptPoints.map((value, index) =>
+                typeof value === 'number' ? Math.round((value - (index % 2 === 0 ? x : y)) * 10) / 10 : value,
+              ),
+            }
+          : {}),
       })),
+      // strokes past the load cap ride along untouched (wave16)
+      ...(near?.keptStrokes?.length ? { keptStrokes: near.keptStrokes } : {}),
     };
     activeDrawing.current = node.id;
     commit({
@@ -594,11 +610,12 @@ export function CanvasView({
       });
       if (strokes.length === node.strokes.length) return [node];
       changed = true;
-      return strokes.length ? [{ ...node, strokes }] : [];
+      return strokes.length || node.keptStrokes?.length ? [{ ...node, strokes }] : [];
     });
     if (!changed) return;
     if (interaction.current?.kind === 'erase') interaction.current.removed = true;
     const next = {
+      ...current,
       nodes,
       edges: current.edges.filter(
         (edge) => nodes.some((n) => n.id === edge.fromNode) && nodes.some((n) => n.id === edge.toNode),
@@ -847,6 +864,7 @@ export function CanvasView({
         const id = newId().replace(/-/g, '').slice(0, 16);
         const node = { ...card, id } as CanvasNode;
         commit({
+          ...data,
           nodes: [...data.nodes, node],
           edges: [
             ...data.edges,
@@ -1314,6 +1332,13 @@ export function CanvasView({
         )}
       </div>
       {data.nodes.length === 0 && <p className="canvas-empty muted">{t('canvas.emptyHint')}</p>}
+      {(data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0) > 0 && (
+        <p className="canvas-kept-note muted" role="status">
+          {t('canvas.keptNote', {
+            count: (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0),
+          })}
+        </p>
+      )}
       {pageAnchor && (
         <PagePicker
           anchor={pageAnchor}

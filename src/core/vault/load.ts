@@ -340,8 +340,16 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const pageAtPath = (path: string) => resolver.byPath(stripExtension(path));
   for (const [id, raw] of canvases) {
     const data = readCanvas(raw, pageAtPath);
-    if (data) docs[id] = canvasDoc(data);
-    else {
+    if (data) {
+      docs[id] = canvasDoc(data);
+      // wave16: cards past the load cap are kept verbatim but unshown;
+      // say so instead of letting the canvas look smaller than it is
+      const kept = (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0);
+      if (kept > 0)
+        problems.push(
+          `The canvas “${layout.get(id)?.file}” has ${kept} cards or links Morrow does not show (past its load limit or not understood); they are kept untouched when the canvas is saved.`,
+        );
+    } else {
       unreadable.push(id);
       problems.push(`The canvas “${layout.get(id)?.file}” could not be read and was left untouched.`);
     }

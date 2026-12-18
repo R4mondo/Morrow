@@ -3,6 +3,7 @@ import { cloneDoc, fileIdsInDoc, isRecord } from './doc';
 import { findDailyNote, findJournal } from './daily';
 import { readImportedFile } from './importer';
 import { refreshLinkLabels } from './links';
+import { MAX_MARKDOWN_INPUT } from './markdown/parse';
 import { pageToMarkdown } from './markdown/serialize';
 import { displayTitle, MAX_TREE_DEPTH, newPageMeta, SCHEMA_VERSION } from './model';
 import type { DocNode, FileId, FileMeta, PageId, PageMeta, WorkspaceState } from './model';
@@ -61,7 +62,16 @@ export function referencedFileIds(state: WorkspaceState): Set<FileId> {
   const ids = new Set<FileId>();
   for (const doc of Object.values(state.docs)) {
     for (const id of fileIdsInDoc(doc)) ids.add(id);
-    for (const node of canvasFromDoc(doc).nodes) if (node.type === 'file') ids.add(node.file);
+    const canvas = canvasFromDoc(doc);
+    for (const node of canvas.nodes) if (node.type === 'file') ids.add(node.file);
+    for (const item of canvas.keptNodes ?? [])
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+      )
+        ids.add((item as { file: string }).file);
   }
   for (const page of Object.values(state.pages))
     if (page.cover && !page.cover.startsWith('gradient-')) ids.add(page.cover);
@@ -344,16 +354,21 @@ function remapLinks(doc: DocNode, mapId: (id: PageId) => PageId): DocNode {
         }),
       };
     }
-    if (next.type === 'canvas' && Array.isArray(next.attrs?.nodes)) {
+    if (next.type === 'canvas') {
+      const remapCards = (list: unknown) =>
+        Array.isArray(list)
+          ? (list as Array<Record<string, unknown>>).map((canvasNode) =>
+              canvasNode?.type === 'page' && typeof canvasNode.pageId === 'string'
+                ? { ...canvasNode, pageId: mapId(canvasNode.pageId) }
+                : canvasNode,
+            )
+          : list;
       next = {
         ...next,
         attrs: {
           ...next.attrs,
-          nodes: (next.attrs.nodes as Array<Record<string, unknown>>).map((canvasNode) =>
-            canvasNode.type === 'page' && typeof canvasNode.pageId === 'string'
-              ? { ...canvasNode, pageId: mapId(canvasNode.pageId) }
-              : canvasNode,
-          ),
+          nodes: remapCards(next.attrs?.nodes),
+          ...(Array.isArray(next.attrs?.keptNodes) ? { keptNodes: remapCards(next.attrs.keptNodes) } : {}),
         },
       };
     }
@@ -390,8 +405,22 @@ export function planMarkdownImport(
   };
   const pages: PageMeta[] = [];
   const docs: Record<PageId, DocNode> = {};
+  const problems: string[] = [];
   drafts.forEach((draft, index) => {
+    if (draft.file.text.length > MAX_MARKDOWN_INPUT)
+      problems.push(
+        `Only the first ${MAX_MARKDOWN_INPUT} characters of ${draft.file.name} were imported; the rest was truncated.`,
+      );
     const parsed = readImportedFile(draft.file.text, draft.fallback, { resolvePage });
+    // a lone markdown file brings no image with it: a gradient cover
+    // travels, a path cover would dangle, so it is dropped and said
+    const cover = parsed.fields.cover;
+    if (cover && !cover.startsWith('gradient-')) {
+      delete parsed.fields.cover;
+      problems.push(
+        `The cover of ${draft.file.name} (${cover}) was not imported with the file, so the page was imported without a cover.`,
+      );
+    }
     pages.push(
       newPageMeta({
         id: draft.id,
@@ -404,7 +433,7 @@ export function planMarkdownImport(
     );
     docs[draft.id] = parsed.doc;
   });
-  return { pages, docs, skipped: 0, problems: [] };
+  return { pages, docs, skipped: 0, problems };
 }
 
 export function pageMarkdown(

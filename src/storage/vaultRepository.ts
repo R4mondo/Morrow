@@ -396,7 +396,20 @@ export class VaultRepository implements WorkspaceRepository {
       const nodes = canvas.nodes.map((node) =>
         node.type === 'file' ? { ...node, file: fileAt(node.file) } : node,
       );
-      return writeCanvas({ ...canvas, nodes }, (pageId) => layout.get(pageId)?.file ?? null);
+      // kept cards (wave16) are raw, but a file card among them still
+      // has to follow the file when the canvas or the file moves
+      const keptNodes = canvas.keptNodes?.map((item) =>
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+          ? { ...(item as Record<string, unknown>), file: fileAt((item as { file: string }).file) }
+          : item,
+      );
+      return writeCanvas(
+        { ...canvas, nodes, ...(keptNodes ? { keptNodes } : {}) },
+        (pageId) => layout.get(pageId)?.file ?? null,
+      );
     }
     // a folder that just got a note of its own, for its tags, properties or kind, has no text yet
     const doc = state.docs[id] ?? emptyDoc();
@@ -1201,7 +1214,16 @@ function fileRefsOf(doc: DocNode | undefined, cover: string | null, canvas: bool
   const refs = cover && !cover.startsWith('gradient-') ? [cover] : [];
   if (!doc) return refs;
   if (canvas) {
-    for (const node of canvasFromDoc(doc).nodes) if (node.type === 'file') refs.push(node.file);
+    const data = canvasFromDoc(doc);
+    for (const node of data.nodes) if (node.type === 'file') refs.push(node.file);
+    for (const item of data.keptNodes ?? [])
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+      )
+        refs.push((item as { file: string }).file);
     return refs;
   }
   return [...refs, ...fileIdsInDoc(doc).filter(Boolean)];

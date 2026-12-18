@@ -1,7 +1,8 @@
 import { unzipSync } from 'fflate';
+import { canvasDoc, readCanvas } from './canvas';
 import { databaseFromTable, parseCellValue } from './database';
 import { inlineText } from './doc';
-import { markdownToDoc } from './markdown/parse';
+import { markdownToDoc, MAX_MARKDOWN_INPUT } from './markdown/parse';
 import type { ParseOptions } from './markdown/parse';
 import { emptyDoc, newPageMeta } from './model';
 import { readPageText, takeProperties } from './vault/pageFile';
@@ -198,6 +199,9 @@ export function readImportedFile(text: string, fallbackTitle: string, options: P
   if (read.error) return { title, doc, fields: {} };
   const fields: Partial<PageMeta> = { tags: read.tags, extra: read.extra };
   if (read.icon) fields.icon = read.icon;
+  // wave16: the cover was read from frontmatter and then thrown away;
+  // callers resolve a path cover against the files they actually import
+  if (read.cover) fields.cover = read.cover;
   if (read.kind === 'database' && read.database)
     Object.assign(fields, { kind: 'database', database: read.database });
   return { title, doc, fields };
@@ -273,9 +277,12 @@ export function planArchiveImport(
     .filter((entry) => entry.path);
 
   const markdown = files.filter((entry) => /\.(md|markdown)$/i.test(entry.path));
+  // wave16: .canvas files used to fall into assets and vanish unless a
+  // note happened to link them; they import as canvas pages
+  const canvases = files.filter((entry) => /\.canvas$/i.test(entry.path));
   const tables = pickTables(files.filter((entry) => /\.csv$/i.test(entry.path)));
   const assets = new Map(
-    files.filter((entry) => !/\.(md|markdown|csv)$/i.test(entry.path)).map((e) => [e.path, e]),
+    files.filter((entry) => !/\.(md|markdown|csv|canvas)$/i.test(entry.path)).map((e) => [e.path, e]),
   );
 
   // every page is keyed by its path without the extension, which is also the folder holding its subpages
@@ -286,7 +293,7 @@ export function planArchiveImport(
   // the other lost with no problem reported. Later same-stem files
   // get their own key (and a problem note), so both import.
   const entryKeys = new Map<(typeof markdown)[number], string>();
-  for (const entry of markdown) {
+  for (const entry of [...markdown, ...canvases]) {
     const stem = stripExtension(entry.path);
     let key = stem;
     if (keys.has(key)) {
@@ -317,11 +324,26 @@ export function planArchiveImport(
   const docs: Record<PageId, DocNode> = {};
   const titles = new Map<PageId, string>();
 
+  const referAsset = (asset: ArchiveEntry): FileMeta => {
+    let meta = referenced.get(asset.path);
+    if (!meta) {
+      const name = asset.path.split('/').pop()!;
+      meta = { id: newId(), name, type: mimeType(name), size: asset.data.byteLength, createdAt: now };
+      referenced.set(asset.path, meta);
+    }
+    return meta;
+  };
+
   for (const entry of markdown) {
     const key = entryKeys.get(entry)!;
     const page = keys.get(key)!;
     const base = dirname(entry.path);
-    const parsed = readImportedFile(decoder.decode(entry.data), page.title, {
+    const text = decoder.decode(entry.data);
+    if (text.length > MAX_MARKDOWN_INPUT)
+      problems.push(
+        `Only the first ${MAX_MARKDOWN_INPUT} characters of ${entry.path} were imported; the rest was truncated.`,
+      );
+    const parsed = readImportedFile(text, page.title, {
       resolvePage: (title) => findByTitle(keys, title) ?? pageIdByTitle(state, title),
       // a link to another page of the export, notion's html export links its pages as .html files
       resolveLink: (href) => {
@@ -332,18 +354,80 @@ export function planArchiveImport(
         const target = resolveHref(base, href);
         const asset = target ? assets.get(target) : undefined;
         if (!asset) return null;
-        let meta = referenced.get(asset.path);
-        if (!meta) {
-          const name = asset.path.split('/').pop()!;
-          meta = { id: newId(), name, type: mimeType(name), size: asset.data.byteLength, createdAt: now };
-          referenced.set(asset.path, meta);
-        }
+        const meta = referAsset(asset);
         return { fileId: meta.id, name: meta.name, image: meta.type.startsWith('image/') };
       },
     });
     docs[page.id] = parsed.doc;
     titles.set(page.id, parsed.title.replace(NOTION_ID, '') || page.title);
+    // a path cover imports its image with the page; a cover pointing
+    // outside the archive is dropped and said, never left dangling
+    // at whatever file might later hold that path (wave16)
+    const cover = parsed.fields.cover;
+    if (cover && !cover.startsWith('gradient-')) {
+      const target = resolveHref(base, cover);
+      const asset = (target ? assets.get(target) : undefined) ?? assets.get(cover);
+      if (asset) parsed.fields.cover = referAsset(asset).id;
+      else {
+        delete parsed.fields.cover;
+        problems.push(
+          `The cover of ${entry.path} (${cover}) was not in the archive, so the page was imported without a cover.`,
+        );
+      }
+    }
     extras.set(page.id, parsed.fields);
+  }
+
+  for (const entry of canvases) {
+    const key = entryKeys.get(entry)!;
+    const page = keys.get(key)!;
+    const base = dirname(entry.path);
+    let data: ReturnType<typeof readCanvas> = null;
+    try {
+      data = readCanvas(JSON.parse(decoder.decode(entry.data)), (target) => {
+        const resolved = resolveHref(base, target) ?? target;
+        return keys.get(stripExtension(resolved))?.id ?? null;
+      });
+    } catch {
+      // reported below as an unreadable canvas
+    }
+    if (!data) {
+      problems.push(`${entry.path} could not be read as a canvas; it was imported as an empty canvas.`);
+      docs[page.id] = canvasDoc({ nodes: [], edges: [] });
+    } else {
+      // file cards naming archived files import those files; cards
+      // naming anything else keep their path and are counted aloud
+      let missing = 0;
+      const fixFile = (file: string): string => {
+        const target = resolveHref(base, file);
+        const asset = (target ? assets.get(target) : undefined) ?? assets.get(file);
+        if (asset) return referAsset(asset).id;
+        missing++;
+        return file;
+      };
+      const nodes = data.nodes.map((node) =>
+        node.type === 'file' ? { ...node, file: fixFile(node.file) } : node,
+      );
+      const keptNodes = data.keptNodes?.map((item) =>
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+          ? { ...(item as Record<string, unknown>), file: fixFile((item as { file: string }).file) }
+          : item,
+      );
+      if (missing > 0)
+        problems.push(
+          `${missing} file card(s) on ${entry.path} name files that were not in the archive; the cards were kept as they were.`,
+        );
+      const kept = (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0);
+      if (kept > 0)
+        problems.push(
+          `${entry.path} has ${kept} cards or links past the load limit or not understood; they were kept untouched but are not shown.`,
+        );
+      docs[page.id] = canvasDoc({ ...data, nodes, ...(keptNodes ? { keptNodes } : {}) });
+    }
+    extras.set(page.id, { kind: 'canvas' });
   }
 
   // notion databases arrive as a csv of rows plus a folder with a page per row, they become real databases
@@ -406,6 +490,15 @@ export function planArchiveImport(
   for (const row of newRows) row.order += counters.get(row.parentId) ?? 0;
   claimRowValues(pages, newId);
 
+  // wave16: files no imported page references used to vanish silently
+  const unreferenced = [...assets.keys()].filter((assetPath) => !referenced.has(assetPath));
+  if (unreferenced.length > 0) {
+    const shown = unreferenced.slice(0, 5).join(', ');
+    problems.push(
+      `${unreferenced.length} file(s) in the archive were not referenced by any imported page and were not imported: ${shown}${unreferenced.length > 5 ? ', …' : ''}.`,
+    );
+  }
+
   return {
     pages: [...pages, ...newRows],
     docs,
@@ -424,7 +517,14 @@ function commonWrapper(paths: string[]): string {
   for (;;) {
     const first = paths[0]?.slice(prefix.length).split('/')[0];
     if (!first || paths.some((path) => !path.startsWith(`${prefix}${first}/`))) return prefix;
-    if (paths.some((path) => path === `${prefix}${first}.md` || path === `${prefix}${first}.csv`))
+    if (
+      paths.some(
+        (path) =>
+          path === `${prefix}${first}.md` ||
+          path === `${prefix}${first}.csv` ||
+          path === `${prefix}${first}.canvas`,
+      )
+    )
       return prefix;
     prefix = `${prefix}${first}/`;
   }
@@ -442,7 +542,7 @@ function pickTables(entries: ArchiveEntry[]): ArchiveEntry[] {
 }
 
 function stripExtension(path: string): string {
-  return path.replace(/\.(md|markdown|csv)$/i, '');
+  return path.replace(/\.(md|markdown|csv|canvas)$/i, '');
 }
 
 function dirname(path: string): string {

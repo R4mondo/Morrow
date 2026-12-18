@@ -24,8 +24,9 @@ export type CanvasNode =
   | (CanvasNodeBase & { type: 'file'; file: string; subpath?: string })
   | (CanvasNodeBase & { type: 'link'; url: string })
   | (CanvasNodeBase & { type: 'group'; label?: string })
-  // freehand ink, morrow's own addition to json canvas, other apps skip it
-  | (CanvasNodeBase & { type: 'drawing'; strokes: CanvasStroke[] });
+  // freehand ink, morrow's own addition to json canvas, other apps skip it;
+  // keptStrokes are raw strokes past the load cap, written back untouched
+  | (CanvasNodeBase & { type: 'drawing'; strokes: CanvasStroke[]; keptStrokes?: unknown[] });
 
 export interface CanvasStroke {
   // x and y pairs relative to the drawing's top left corner
@@ -33,23 +34,46 @@ export interface CanvasStroke {
   width: number;
   color?: string;
   highlighter?: boolean;
+  // raw point values past the load cap, written back untouched (wave16)
+  keptPoints?: unknown[];
 }
 
 const MAX_POINTS = 20_000;
+const MAX_STROKES = 2000;
 
-export function readStrokes(raw: unknown): CanvasStroke[] {
-  if (!Array.isArray(raw)) return [];
+// wave16: the caps bound what is shown/edited, never what is kept.
+// Anything past a cap (or not parseable at all) rides along raw in a
+// kept* field and is written back verbatim, so a save can no longer
+// silently delete cards an external editor put past the cap.
+function readStrokes(raw: unknown): { strokes: CanvasStroke[]; kept: unknown[] } {
+  if (!Array.isArray(raw)) return { strokes: [], kept: [] };
   const strokes: CanvasStroke[] = [];
-  for (const item of raw.slice(0, 2000)) {
-    if (!isRecord(item) || !Array.isArray(item.points)) continue;
-    const points = item.points
-      .slice(0, MAX_POINTS * 2)
-      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-    if (points.length < 2) continue;
+  const kept: unknown[] = [];
+  for (const item of raw) {
+    if (strokes.length >= MAX_STROKES || !isRecord(item) || !Array.isArray(item.points)) {
+      kept.push(item);
+      continue;
+    }
+    const head = item.points.slice(0, MAX_POINTS * 2);
+    const tail = [
+      ...item.points.slice(MAX_POINTS * 2),
+      ...(Array.isArray(item.keptPoints) ? item.keptPoints : []),
+    ];
+    const points = head.filter(
+      (value): value is number => typeof value === 'number' && Number.isFinite(value),
+    );
+    if (points.length < 2) {
+      kept.push(item);
+      continue;
+    }
     const stroke: CanvasStroke = {
       points: points.length % 2 ? points.slice(0, -1) : points,
       width: typeof item.width === 'number' && item.width > 0 ? Math.min(80, item.width) : 3,
     };
+    // a dropped odd coordinate or non-number in the head is kept too
+    const dropped = head.filter((value) => typeof value !== 'number' || !Number.isFinite(value));
+    const keptPoints = [...(points.length % 2 ? [points[points.length - 1]] : []), ...dropped, ...tail];
+    if (keptPoints.length) stroke.keptPoints = keptPoints;
     const tint =
       typeof item.color === 'string' && (/^[1-6]$/.test(item.color) || /^#[0-9a-f]{3,8}$/i.test(item.color))
         ? item.color
@@ -58,7 +82,7 @@ export function readStrokes(raw: unknown): CanvasStroke[] {
     if (item.highlighter === true) stroke.highlighter = true;
     strokes.push(stroke);
   }
-  return strokes;
+  return { strokes, kept };
 }
 
 export interface CanvasEdge {
@@ -76,6 +100,11 @@ export interface CanvasEdge {
 export interface CanvasData {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  // raw nodes/edges past the load caps or not understood by this build
+  // (unknown types, duplicate ids, dangling edges): not shown, never
+  // dropped, written back verbatim on save (wave16)
+  keptNodes?: unknown[];
+  keptEdges?: unknown[];
 }
 
 const MAX_NODES = 5000;
@@ -86,13 +115,36 @@ export function emptyCanvas(): CanvasData {
 }
 
 export function canvasDoc(data: CanvasData): DocNode {
-  return { type: 'doc', content: [{ type: 'canvas', attrs: { nodes: data.nodes, edges: data.edges } }] };
+  return {
+    type: 'doc',
+    content: [
+      {
+        type: 'canvas',
+        attrs: {
+          nodes: data.nodes,
+          edges: data.edges,
+          ...(data.keptNodes?.length ? { keptNodes: data.keptNodes } : {}),
+          ...(data.keptEdges?.length ? { keptEdges: data.keptEdges } : {}),
+        },
+      },
+    ],
+  };
 }
 
 export function canvasFromDoc(doc: DocNode | undefined): CanvasData {
   const node = doc?.content?.find((child) => child.type === 'canvas');
   if (!node) return emptyCanvas();
-  return readCanvas({ nodes: node.attrs?.nodes, edges: node.attrs?.edges }, () => null) ?? emptyCanvas();
+  return (
+    readCanvas(
+      {
+        nodes: node.attrs?.nodes,
+        edges: node.attrs?.edges,
+        keptNodes: node.attrs?.keptNodes,
+        keptEdges: node.attrs?.keptEdges,
+      },
+      () => null,
+    ) ?? emptyCanvas()
+  );
 }
 
 const num = (value: unknown, fallback: number) =>
@@ -107,15 +159,29 @@ const end = (value: unknown): 'none' | 'arrow' | undefined =>
 const color = (value: unknown): string | undefined =>
   typeof value === 'string' && (/^[1-6]$/.test(value) || /^#[0-9a-f]{3,8}$/i.test(value)) ? value : undefined;
 
-// reads either the file format or the in memory shape, resolving file paths to pages when it can
+// reads either the file format or the in memory shape, resolving file paths to pages when it can.
+// wave16: nothing is silently dropped — items past the caps, unknown
+// types, duplicate ids and dangling edges are kept raw (keptNodes /
+// keptEdges) and written back verbatim, because the next save would
+// otherwise delete them from the source file for good.
 export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null): CanvasData | null {
   if (!isRecord(raw)) return null;
   const nodes: CanvasNode[] = [];
+  const keptNodes: unknown[] = Array.isArray(raw.keptNodes) ? [...raw.keptNodes] : [];
   const ids = new Set<string>();
-  for (const item of Array.isArray(raw.nodes) ? raw.nodes.slice(0, MAX_NODES) : []) {
-    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || ids.has(item.id)) continue;
+  for (const item of Array.isArray(raw.nodes) ? raw.nodes : []) {
+    if (
+      nodes.length >= MAX_NODES ||
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      !item.id ||
+      ids.has(item.id)
+    ) {
+      keptNodes.push(item);
+      continue;
+    }
     const base: CanvasNodeBase = {
-      id: item.id.slice(0, 64),
+      id: item.id,
       x: num(item.x, 0),
       y: num(item.y, 0),
       width: Math.max(20, num(item.width, 250)),
@@ -139,20 +205,41 @@ export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null
       const label = str(item.label);
       node = { ...base, type: 'group', ...(label ? { label } : {}) };
     } else if (item.type === 'drawing') {
-      const strokes = readStrokes(item.strokes);
-      if (strokes.length) node = { ...base, type: 'drawing', strokes };
+      const { strokes, kept } = readStrokes(item.strokes);
+      const keptStrokes = [...kept, ...(Array.isArray(item.keptStrokes) ? item.keptStrokes : [])];
+      if (strokes.length)
+        node = {
+          ...base,
+          type: 'drawing',
+          strokes,
+          ...(keptStrokes.length ? { keptStrokes } : {}),
+        };
     }
-    if (!node) continue;
+    if (!node) {
+      keptNodes.push(item);
+      continue;
+    }
     ids.add(node.id);
     nodes.push(node);
   }
   const edges: CanvasEdge[] = [];
+  const keptEdges: unknown[] = Array.isArray(raw.keptEdges) ? [...raw.keptEdges] : [];
   const edgeIds = new Set<string>();
-  for (const item of Array.isArray(raw.edges) ? raw.edges.slice(0, MAX_NODES * 2) : []) {
-    if (!isRecord(item) || typeof item.id !== 'string' || edgeIds.has(item.id)) continue;
-    if (typeof item.fromNode !== 'string' || typeof item.toNode !== 'string') continue;
-    if (!ids.has(item.fromNode) || !ids.has(item.toNode)) continue;
-    const edge: CanvasEdge = { id: item.id.slice(0, 64), fromNode: item.fromNode, toNode: item.toNode };
+  for (const item of Array.isArray(raw.edges) ? raw.edges : []) {
+    if (
+      edges.length >= MAX_NODES * 2 ||
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      edgeIds.has(item.id) ||
+      typeof item.fromNode !== 'string' ||
+      typeof item.toNode !== 'string' ||
+      !ids.has(item.fromNode) ||
+      !ids.has(item.toNode)
+    ) {
+      keptEdges.push(item);
+      continue;
+    }
+    const edge: CanvasEdge = { id: item.id, fromNode: item.fromNode, toNode: item.toNode };
     const fromSide = side(item.fromSide);
     const toSide = side(item.toSide);
     const fromEnd = end(item.fromEnd);
@@ -168,20 +255,51 @@ export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null
     edgeIds.add(edge.id);
     edges.push(edge);
   }
-  return { nodes, edges };
+  return {
+    nodes,
+    edges,
+    ...(keptNodes.length ? { keptNodes } : {}),
+    ...(keptEdges.length ? { keptEdges } : {}),
+  };
 }
 
-// the json canvas file, with pages written as the path of their file
+// the json canvas file, with pages written as the path of their file.
+// kept nodes/edges/strokes/points go back verbatim (wave16); a kept
+// in-memory page card is still written as its file path.
 export function writeCanvas(data: CanvasData, pathOf: (id: PageId) => string | null): string {
-  const nodes = data.nodes.map((node) => {
+  const writeNode = (node: CanvasNode): Record<string, unknown> => {
     const { type, ...rest } = node;
     if (type === 'page') {
       const { pageId, ...base } = rest as Extract<CanvasNode, { type: 'page' }>;
       return { ...base, type: 'file', file: pathOf(pageId) ?? '' };
     }
+    if (type === 'drawing') {
+      const drawing = node as Extract<CanvasNode, { type: 'drawing' }>;
+      const { keptStrokes, strokes, ...base } = drawing;
+      return {
+        ...base,
+        type,
+        strokes: [
+          ...strokes.map((stroke) => {
+            const { keptPoints, points, ...strokeRest } = stroke;
+            return { ...strokeRest, points: [...points, ...(keptPoints ?? [])] };
+          }),
+          ...(keptStrokes ?? []),
+        ],
+      };
+    }
     return { ...rest, type };
-  });
-  return `${JSON.stringify({ nodes, edges: data.edges }, null, '\t')}\n`;
+  };
+  const writeKept = (item: unknown): unknown => {
+    if (isRecord(item) && item.type === 'page' && typeof item.pageId === 'string') {
+      const { pageId, ...base } = item;
+      return { ...base, type: 'file', file: pathOf(pageId) ?? '' };
+    }
+    return item;
+  };
+  const nodes = [...data.nodes.map(writeNode), ...(data.keptNodes ?? []).map(writeKept)];
+  const edges = [...data.edges, ...(data.keptEdges ?? [])];
+  return `${JSON.stringify({ nodes, edges }, null, '\t')}\n`;
 }
 
 /**
@@ -216,9 +334,25 @@ export function rebaseCanvas(base: CanvasData, local: CanvasData, external: Canv
   const edges = merge(base.edges, local.edges, external.edges).filter(
     (edge) => alive.has(edge.fromNode) && alive.has(edge.toNode),
   );
-  return { nodes, edges };
+  // kept items cannot be edited locally, so an external change to them
+  // wins outright; otherwise the local copy rides along (wave16)
+  const kept = (baseKept?: unknown[], localKept?: unknown[], externalKept?: unknown[]) =>
+    same(externalKept ?? [], baseKept ?? []) ? localKept : externalKept;
+  const keptNodes = kept(base.keptNodes, local.keptNodes, external.keptNodes);
+  const keptEdges = kept(base.keptEdges, local.keptEdges, external.keptEdges);
+  return {
+    nodes,
+    edges,
+    ...(keptNodes?.length ? { keptNodes } : {}),
+    ...(keptEdges?.length ? { keptEdges } : {}),
+  };
 }
 
 export function pagesInCanvas(data: CanvasData): PageId[] {
-  return [...new Set(data.nodes.flatMap((node) => (node.type === 'page' ? [node.pageId] : [])))];
+  const kept = (data.keptNodes ?? []).flatMap((item) =>
+    isRecord(item) && item.type === 'page' && typeof item.pageId === 'string' ? [item.pageId] : [],
+  );
+  return [
+    ...new Set([...data.nodes.flatMap((node) => (node.type === 'page' ? [node.pageId] : [])), ...kept]),
+  ];
 }
