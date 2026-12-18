@@ -80,18 +80,36 @@ export interface AskResult {
   sources: Passage[];
 }
 
-/** explicit classification from frontmatter/tags, or null when unmarked */
+const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+
+/**
+ * Explicit classification from frontmatter/tags, or null when unmarked.
+ * Every signal counts and the highest wins (W-08): #l1 beside #l3, or a
+ * classification field beside a higher tag, is L3 — first-match-wins
+ * let a low label mask a high one. Empty/blank classification values
+ * are unmarked, not a verdict: `classification: ''` in extra must not
+ * short-circuit a properties classification of L3. A non-empty value we
+ * cannot parse fails closed at L3, even on a synthetic page (GLM
+ * re-review residual): never downgrade to L2.
+ */
 export function explicitLevel(page: PageMeta): DataLevel | null {
-  const raw = String(page.extra.classification ?? page.properties.classification ?? '')
-    .trim()
-    .toUpperCase();
-  if (raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3') return raw;
-  // an explicit classification we cannot parse fails closed, even on a
-  // synthetic page (GLM re-review residual): never downgrade to L2
-  if (raw) return 'L3';
-  const tag = page.tags.map((t) => t.trim().toLowerCase()).find((t) => /^l[0-3]$/.test(t));
-  if (tag) return tag.toUpperCase() as DataLevel;
-  return null;
+  let best: DataLevel | null = null;
+  const consider = (level: DataLevel) => {
+    if (best === null || LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
+  };
+  for (const field of [page.extra.classification, page.properties.classification]) {
+    for (const value of Array.isArray(field) ? field : [field]) {
+      if (value === null || value === undefined) continue;
+      const raw = String(value).trim().toUpperCase();
+      if (!raw) continue;
+      consider(raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3' ? raw : 'L3');
+    }
+  }
+  for (const tag of page.tags) {
+    const t = tag.trim().toLowerCase().replace(/^#/, '');
+    if (/^l[0-3]$/.test(t)) consider(t.toUpperCase() as DataLevel);
+  }
+  return best;
 }
 
 /** classification from frontmatter/tags; unmarked case material is L3 */
@@ -187,6 +205,7 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
       .join(' · ');
     const blocks = docBlocks(state.docs[page.id]);
     if (props) blocks.unshift({ anchor: 'properties', text: `${title} — ${props}` });
+    let pageMatched = false;
     for (const block of blocks) {
       const hay = block.text.toLowerCase();
       let score = titleHits * 3;
@@ -198,6 +217,7 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
         }
       }
       if (score > titleHits * 3 || (titleHits > 0 && block.anchor === 'properties')) {
+        pageMatched = true;
         found.push({
           pageId: page.id,
           title,
@@ -208,6 +228,21 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
           score,
         });
       }
+    }
+    // a title-only hit is still a hit (W-08): the title would travel
+    // with the question/source list, so the page enters the sources at
+    // its own level instead of vanishing from the classification when
+    // neither body nor properties mention the query terms
+    if (titleHits > 0 && !pageMatched) {
+      found.push({
+        pageId: page.id,
+        title,
+        anchor: 'title',
+        text: title,
+        level: effectiveLevel(page, state),
+        synthetic: pageIsSynthetic(page),
+        score: titleHits * 3,
+      });
     }
   }
   // best passage per page first, then fill by score, so one long page
@@ -311,18 +346,56 @@ const spacelessChars = (text: string): string =>
 
 /**
  * Classification of the user's own question text. A question that
- * verbatim-quotes an L3 page is L3 material however it was typed, in
- * whatever script: five consecutive Latin words, three consecutive
- * non-Latin words (a shorter run, because non-Latin paste was the
- * bypass), or six consecutive characters of a spaceless script. Short
- * text gets no exemption beyond those windows. Anything else is L1
- * (the retrieved passages and any quote carry their own, usually
- * higher, levels). This catches pasted case text, not paraphrase —
- * the disclosure line records the level so the residual risk stays
- * visible.
+ * verbatim-quotes a classified page carries that page's level however
+ * it was typed, in whatever script: five consecutive Latin words,
+ * three consecutive non-Latin words (a shorter run, because non-Latin
+ * paste was the bypass), or six consecutive characters of a spaceless
+ * script. The carrier scanned per page is title + body + properties
+ * (string and string[] values) at L2 as well as L3 (W-08 / B-12): a
+ * title never repeated in the body, an aliases list, or an L2 memo
+ * quoted into the question used to classify L1 and leave for the cloud
+ * unconfirmed. A full title quoted verbatim also matches below the
+ * shingle windows — two or more words, or four or more spaceless
+ * characters — because titles are short; a one-word title still needs
+ * a shingle, so "home" in an ordinary question upgrades nothing.
+ * Base64/hex tokens in the question are decoded one level and scanned
+ * the same way, so encoding classified text is not a laundering step;
+ * wrapped/split encodings, other ciphers and paraphrase are not caught
+ * — the disclosure line records the level so the residual risk stays
+ * visible. Anything else is L1 (retrieved passages and any quote carry
+ * their own, usually higher, levels).
  */
-export function questionLevel(state: WorkspaceState, question: string): DataLevel {
-  const words = normaliseWords(question);
+interface Carrier {
+  level: DataLevel;
+  hay: string;
+  haySpaceless: string;
+  titleWords: string;
+  titleSpaceless: string;
+}
+
+function carriersOf(state: WorkspaceState): Carrier[] {
+  const carriers: Carrier[] = [];
+  for (const page of livePages(state)) {
+    const level = effectiveLevel(page, state);
+    if (level !== 'L2' && level !== 'L3') continue;
+    const props = Object.values(page.properties)
+      .flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' || typeof v === 'number' ? [String(v)] : []))
+      .join(' ');
+    const text = `${page.title} ${docText(state.docs[page.id])} ${props}`;
+    const titleWordList = normaliseWords(page.title);
+    carriers.push({
+      level,
+      hay: normaliseWords(text).join(' '),
+      haySpaceless: spacelessChars(text),
+      titleWords: titleWordList.length >= 2 ? titleWordList.join(' ') : '',
+      titleSpaceless: spacelessChars(page.title),
+    });
+  }
+  return carriers;
+}
+
+function matchLevel(carriers: Carrier[], text: string): DataLevel {
+  const words = normaliseWords(text);
   const shingles = new Set<string>();
   for (let i = 0; i < words.length; i++) {
     const latin = words.slice(i, i + 5);
@@ -330,22 +403,57 @@ export function questionLevel(state: WorkspaceState, question: string): DataLeve
     const other = words.slice(i, i + 3);
     if (other.length === 3 && other.some((w) => !isLatinWord(w))) shingles.add(other.join(' '));
   }
-  const qSpaceless = spacelessChars(question);
+  const qSpaceless = spacelessChars(text);
   const windows = new Set<string>();
   for (let i = 0; i + 6 <= qSpaceless.length; i++) windows.add(qSpaceless.slice(i, i + 6));
-  if (shingles.size === 0 && windows.size === 0) return 'L1';
-  for (const page of livePages(state)) {
-    if (effectiveLevel(page, state) !== 'L3') continue;
-    const body = docText(state.docs[page.id]);
-    const props = Object.values(page.properties).filter((v) => typeof v === 'string').join(' ');
-    const hay = normaliseWords(`${body} ${props}`).join(' ');
-    for (const shingle of shingles) if (hay.includes(shingle)) return 'L3';
-    if (windows.size) {
-      const haySpaceless = spacelessChars(`${body} ${props}`);
-      for (const w of windows) if (haySpaceless.includes(w)) return 'L3';
+  const wordRun = ` ${words.join(' ')} `;
+  let best: DataLevel = 'L1';
+  for (const carrier of carriers) {
+    if (LEVEL_RANK[carrier.level] <= LEVEL_RANK[best]) continue;
+    const hit =
+      (carrier.titleWords !== '' && wordRun.includes(` ${carrier.titleWords} `)) ||
+      (carrier.titleSpaceless.length >= 4 && qSpaceless.includes(carrier.titleSpaceless)) ||
+      [...shingles].some((shingle) => carrier.hay.includes(shingle)) ||
+      [...windows].some((w) => carrier.haySpaceless.includes(w));
+    if (hit) {
+      best = carrier.level;
+      if (best === 'L3') break;
     }
   }
-  return 'L1';
+  return best;
+}
+
+/** base64/hex-looking tokens in the question, decoded one level */
+function decodedTokens(question: string): string[] {
+  const out: string[] = [];
+  for (const token of question.match(/[A-Za-z0-9+/=_-]{16,}/g) ?? []) {
+    try {
+      let bytes: Uint8Array | null = null;
+      if (/^[0-9a-fA-F]{24,}$/.test(token) && token.length % 2 === 0) {
+        bytes = Uint8Array.from(token.match(/../g)!, (pair) => parseInt(pair, 16));
+      } else if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(token)) {
+        const standard = token.replace(/-/g, '+').replace(/_/g, '/');
+        const binary = atob(standard.padEnd(Math.ceil(standard.length / 4) * 4, '='));
+        bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      }
+      if (bytes) out.push(new TextDecoder().decode(bytes));
+    } catch {
+      // not actually encoded text; the plain scan already covered it
+    }
+  }
+  return out;
+}
+
+export function questionLevel(state: WorkspaceState, question: string): DataLevel {
+  const carriers = carriersOf(state);
+  let best = matchLevel(carriers, question);
+  if (best === 'L3') return best;
+  for (const decoded of decodedTokens(question)) {
+    const level = matchLevel(carriers, decoded);
+    if (LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
+    if (best === 'L3') break;
+  }
+  return best;
 }
 
 /**

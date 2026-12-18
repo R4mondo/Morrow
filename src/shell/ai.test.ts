@@ -9,7 +9,7 @@ import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { MemoryVault } from '../storage/memoryVault';
 import { WorkspaceSession } from '../storage/session';
 import { VaultRepository } from '../storage/vaultRepository';
-import { askAi, cloudBlocked, composeQuestion, deriveReminders, effectiveLevel, pageLevel, questionLevel, quoteLevel, readAiConfig, retrieve, validateCitations, vaultIsSynthetic } from './ai';
+import { askAi, cloudBlocked, composeQuestion, deriveReminders, effectiveLevel, explicitLevel, pageLevel, questionLevel, quoteLevel, readAiConfig, retrieve, validateCitations, vaultIsSynthetic } from './ai';
 import { DISCLOSURE_FILE, DisclosureLog, verifyDisclosure } from './disclosure';
 
 const VAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../files/aldermere-vault');
@@ -622,5 +622,124 @@ describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 4 ask round-trip', () 
     await session.flush();
     expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(before + 2);
     await session.close();
+  });
+});
+
+describe('questionLevel carrier completeness (W-08 / B-12 residual)', () => {
+  const cloud = { ...readAiConfig({}), cloudEndpoint: 'https://demo.example/v1', cloudModel: 'demo-x' };
+
+  // L3 page whose title is never repeated in its body, beside an L1 page
+  // retrieval can find: the title alone must carry the classification
+  function titleState(): WorkspaceState {
+    return {
+      pages: {
+        secret: page('secret', 'Project Nightingale Settlement Mandate'),
+        pub: page('pub', 'Procedural Order', { classification: 'L1' }),
+      },
+      docs: {
+        secret: doc('Internal note.'),
+        pub: doc('The hearing is listed in London.'),
+      },
+    };
+  }
+
+  it('a question verbatim-quoting an L3 page title is L3 and blocked from cloud', async () => {
+    const state = titleState();
+    expect(questionLevel(state, 'What does Project Nightingale Settlement Mandate say?')).toBe('L3');
+    // ordinary questions are not upgraded by one shared title word
+    expect(questionLevel(state, 'When is the hearing listed?')).toBe('L1');
+    expect(questionLevel(state, 'What is the settlement timetable?')).toBe('L1');
+    const result = await askAi({
+      state,
+      question: 'Project Nightingale Settlement Mandate — when is the hearing listed?',
+      mode: 'demo', log: memoryLog(), config: cloud, fetchImpl: noFetch,
+    });
+    expect(result.status).toBe('blocked');
+  });
+
+  it('short and spaceless-script L3 titles classify verbatim quotes', () => {
+    const short: WorkspaceState = {
+      pages: { secret: page('secret', 'Settlement Note') },
+      docs: { secret: doc('Internal note.') },
+    };
+    expect(questionLevel(short, 'What does the Settlement Note say?')).toBe('L3');
+    const zh: WorkspaceState = {
+      pages: { secret: page('secret', '和解储备金') },
+      docs: { secret: doc('内部记录。') },
+    };
+    expect(questionLevel(zh, '请解释和解储备金')).toBe('L3');
+    expect(questionLevel(zh, '听证会什么时候开')).toBe('L1');
+  });
+
+  it('retrieve includes a title-only hit at the page level', () => {
+    const found = retrieve(titleState(), 'nightingale mandate');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ pageId: 'secret', anchor: 'title', level: 'L3' });
+    expect(cloudBlocked('demo', found)).toHaveLength(1);
+  });
+
+  it('explicitLevel takes the highest of tags and classification fields', () => {
+    expect(effectiveLevel(page('a', 'A', {}, ['l1', 'l3']))).toBe('L3');
+    expect(effectiveLevel(page('b', 'B', {}, ['l3', 'l1']))).toBe('L3');
+    expect(effectiveLevel(page('c', 'C', { classification: 'L1' }, ['l3']))).toBe('L3');
+    expect(effectiveLevel(page('d', 'D', { classification: ['L1', 'L3'] }))).toBe('L3');
+  });
+
+  it('an empty classification does not mask a higher one elsewhere', () => {
+    const masked = { ...page('a', 'A', { classification: '' }, ['l1']), properties: { classification: 'L3' } };
+    expect(explicitLevel(masked)).toBe('L3');
+    const blank = { ...page('b', 'B', { classification: '  ' }), properties: { classification: 'L2' } };
+    expect(explicitLevel(blank)).toBe('L2');
+    // empty alone is simply unmarked: synthetic-vault downgrade still applies
+    const demo: WorkspaceState = {
+      pages: { b: page('b', 'B', { synthetic: true, classification: '' }) },
+      docs: { b: doc('Synthetic wording.') },
+    };
+    expect(effectiveLevel(demo.pages.b!, demo)).toBe('L2');
+  });
+
+  it('string[] property values are part of the question carrier', () => {
+    const state: WorkspaceState = {
+      pages: {
+        secret: {
+          ...page('secret', 'Note'),
+          properties: { aliases: ['nightingale reserve mandate figure details'] },
+        },
+      },
+      docs: { secret: doc('Internal note.') },
+    };
+    expect(questionLevel(state, 'Explain nightingale reserve mandate figure details please')).toBe('L3');
+  });
+
+  it('L2 material quoted in the question classifies L2, L3 still wins', () => {
+    const state: WorkspaceState = {
+      pages: {
+        memo: page('memo', 'Counsel Reserve Memorandum', { classification: 'L2' }),
+        secret: page('secret', 'Settlement Note'),
+      },
+      docs: {
+        memo: doc('Counsel advised the reserve ceiling remains confidential internally.'),
+        secret: doc('The settlement reserve figure is GBP 410,000 and must not leave chambers.'),
+      },
+    };
+    expect(questionLevel(state, 'Is it true counsel advised the reserve ceiling remains confidential?')).toBe('L2');
+    expect(questionLevel(state, 'What does Counsel Reserve Memorandum say?')).toBe('L2');
+    expect(
+      questionLevel(state, 'Counsel advised the reserve ceiling remains confidential — settlement reserve figure is GBP'),
+    ).toBe('L3');
+    expect(questionLevel(state, 'When is the hearing?')).toBe('L1');
+  });
+
+  it('base64/hex encodings of L3 text classify by their decoded content', () => {
+    const state = realState();
+    const plain = 'the settlement reserve figure is GBP 410000';
+    const b64 = Buffer.from(plain, 'utf8').toString('base64');
+    const hex = Buffer.from(plain, 'utf8').toString('hex');
+    expect(questionLevel(state, `Decode this: ${b64}`)).toBe('L3');
+    expect(questionLevel(state, `Decode this: ${hex}`)).toBe('L3');
+    // encoded public text and opaque tokens are not upgraded
+    const pub = Buffer.from('the hearing is listed in London tomorrow', 'utf8').toString('base64');
+    expect(questionLevel(state, `Decode this: ${pub}`)).toBe('L1');
+    expect(questionLevel(state, 'What is reference aGVsbG8gd29ybGRoZWxsbyB3b3JsZA== about?')).toBe('L1');
   });
 });
