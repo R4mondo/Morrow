@@ -16,7 +16,7 @@
 // touched, instead of being auto-stamped synthetic + L2 + CC BY into
 // the public bundle. Adding a demo file means adding it here, on
 // purpose, in the same commit.
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,7 +88,10 @@ function readVault(dir, prefix = '') {
     if (name.startsWith('.')) continue; // engine state, not case material, never seeded
     const full = path.join(dir, name);
     const rel = prefix ? `${prefix}/${name}` : name;
-    if (statSync(full).isDirectory()) Object.assign(out, readVault(full, rel));
+    // a whitelisted name that is a symlink would stamp vault-external
+    // content synthetic into the public bundle; refuse any link
+    if (lstatSync(full).isSymbolicLink()) throw new Error(`seed-aldermere: symlink refused: ${rel}`);
+    if (lstatSync(full).isDirectory()) Object.assign(out, readVault(full, rel));
     else out[rel] = readFileSync(full, 'utf8');
   }
   return out;
@@ -108,18 +111,34 @@ function markSynthetic(text, name) {
   const body = bom ? text.slice(1) : text;
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
   const lines = body.split(/\r?\n/);
+  if (/^---\s+$/.test(lines[0] ?? ''))
+    throw new Error(`${name}: ambiguous frontmatter opener — refusing to stamp synthetic over it`);
   if (lines[0] !== '---')
     return `${bom}---${eol}synthetic: true${eol}classification: L2${eol}---${eol}${eol}${body}`;
   const end = lines.indexOf('---', 1);
   if (end === -1)
     throw new Error(`${name}: unclosed frontmatter — refusing to stamp synthetic over it`);
   const head = lines.slice(1, end);
-  if (!head.some((l) => /^synthetic:/i.test(l))) head.push('synthetic: true');
-  if (!head.some((l) => /^classification:/i.test(l))) head.push('classification: L2');
+  // key variants the app/seed parse differently (quoted, spaced,
+  // capitalised, duplicated) could shadow an explicit L3 with our L2
+  for (const key of ['synthetic', 'classification']) {
+    const hits = head.filter((l) => new RegExp(`^\\s*"?${key}"?\\s*:`, 'i').test(l));
+    if (hits.length > 1 || hits.some((l) => !new RegExp(`^${key}:`).test(l)))
+      throw new Error(`${name}: ambiguous ${key} key — refusing to stamp synthetic over it`);
+  }
+  if (!head.some((l) => /^synthetic:/.test(l))) head.push('synthetic: true');
+  if (!head.some((l) => /^classification:/.test(l))) head.push('classification: L2');
   return bom + ['---', ...head, ...lines.slice(end)].join(eol);
 }
 
-const found = readVault(vaultDir);
+let found;
+try {
+  found = readVault(vaultDir);
+} catch (error) {
+  console.error(String(error?.message ?? error));
+  console.error('seed-aldermere: output not written.');
+  process.exit(1);
+}
 const unknown = Object.keys(found).filter((name) => !allowed.has(name));
 const missing = WHITELIST.filter((name) => !(name in found));
 if (unknown.length || missing.length) {

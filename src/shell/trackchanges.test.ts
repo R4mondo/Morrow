@@ -204,8 +204,9 @@ describe('parsing', () => {
     expect(plainText('{++a {--b {++c++} d--} e++}')).toBe('a  e');
     expect(plainText('{++a {++b++} c++}')).toBe('a b c');
     expect(plainText('{--a {--b--} c--} d')).toBe(' d');
-    // unclosed deletion inside a closed insertion withholds only its tail
-    expect(plainText('{++见 {--报价++} 后文')).toBe('见  后文');
+    // unclosed deletion inside a closed insertion: tail may extend past
+    // the segment with no closer to resume at, so fail closed (wave2)
+    expect(plainText('{++见 {--报价++} 后文')).toBe('见 ');
     // unclosed deletion in plain text withholds everything after it
     expect(plainText('x {--secret {++y++} z')).toBe('x ');
   });
@@ -478,5 +479,13 @@ describe('duplicate revision ids', () => {
     // first revision untouched and still pending; second accepted
     expect(parseRevisions(out.text).map((r) => r.id)).toEqual(['dup']);
     expect(plainText(out.text, 'original')).toBe('A one B 2 C');
+  });
+});
+
+describe('wave2 plainText segment-cut deletion tail (kimi26)', () => {
+  it('withholds across segments', () => {
+    expect(plainText('{++{--++}SECRET{++x++}--}')).not.toContain('SECRET');
+    expect(plainText('{++a{--SECRET++}TAIL{++x++}--}')).toBe('a');
+    expect(plainText('{++{--++}SECRET')).not.toContain('SECRET');
   });
 });

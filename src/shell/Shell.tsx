@@ -940,7 +940,10 @@ export function Shell({ webDemo }: ShellProps) {
   const recordAs = (actor: DisclosureActor, kind: string, summary: string) => {
     void getSession()
       .flush()
-      .then(() => log.append(actor, kind, summary))
+      .then((saved) => {
+        if (!saved) throw new Error('Save failed; disclosure line not written for an edit that did not land.');
+        return log.append(actor, kind, summary);
+      })
       .then(refreshLog)
       .catch((error: unknown) => {
         setChainOk(false);

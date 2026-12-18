@@ -286,3 +286,20 @@ describe('repository.write second layer (vault)', () => {
     await session.close();
   });
 });
+
+describe('wave2 session guard (kimi26)', () => {
+  it('direct setEncrypted without a key is refused; external removal clears stale unreadable', async () => {
+    const { session } = await openStub([normalPage()], { normal: doc('hi') }, []);
+    expect(session.execute({ type: 'page.setEncrypted', id: 'normal', encrypted: true, now: 1 }).ok).toBe(false);
+    const locked = { ...normalPage(), id: 'gone', encrypted: true };
+    const second = await openStub([locked], {}, ['gone']);
+    second.session.applyExternal({ pages: [], docs: {}, removed: ['gone'], unreadable: [], readable: [] });
+    const inserted = second.session.execute({
+      type: 'pages.insert',
+      pages: [{ ...normalPage(), id: 'gone' }],
+      docs: { gone: doc('fresh') },
+    });
+    expect(inserted.ok).toBe(true);
+    expect(second.session.execute({ type: 'page.setDoc', id: 'gone', doc: doc('edit'), now: 2 }).ok).toBe(true);
+  });
+});

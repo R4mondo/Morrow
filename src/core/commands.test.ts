@@ -211,6 +211,14 @@ describe('content', () => {
     expect(renamed.pages.a!.extra).toEqual({ keep: 'yes' });
     const props = run(seeded, { type: 'page.setProperties', id: 'a', values: { amount: 5 }, now: 5 });
     expect(props.pages.a!.extra).toEqual({ keep: 'yes' });
+    // wave2: extra/tags edits are content edits too (kimi26)
+    const extraEdit = run(seeded, {
+      type: 'page.setFields', id: 'a', now: 7,
+      extra: { synthetic: true, classification: 'L2', note: 'real secret note' },
+    });
+    expect(extraEdit.pages.a!.extra).toEqual({ note: 'real secret note' });
+    const tagged = run(seeded, { type: 'page.setTags', id: 'a', tags: ['real'], now: 8 });
+    expect(tagged.pages.a!.extra).toEqual({ keep: 'yes' });
     // a page that never claimed synthetic keeps its explicit classification
     const plain: WorkspaceState = {
       pages: { a: { ...base.pages.a!, extra: { classification: 'L2' } } },

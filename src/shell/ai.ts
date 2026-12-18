@@ -97,7 +97,10 @@ export function explicitLevel(page: PageMeta): DataLevel | null {
   const consider = (level: DataLevel) => {
     if (best === null || LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
   };
-  for (const field of [page.extra.classification, page.properties.classification]) {
+  const fields = [page.extra, page.properties].flatMap((bag) =>
+    Object.entries(bag).filter(([k]) => k.toLowerCase() === 'classification').map(([, v]) => v),
+  );
+  for (const field of fields) {
     for (const value of Array.isArray(field) ? field : [field]) {
       if (value === null || value === undefined) continue;
       const raw = String(value).trim().toUpperCase();
@@ -150,7 +153,7 @@ export function effectiveLevel(page: PageMeta, state?: WorkspaceState): DataLeve
  * classifies as L3 (see quoteLevel).
  */
 export function vaultIsSynthetic(state: WorkspaceState): boolean {
-  const pages = livePages(state).filter((p) => p.kind !== 'canvas');
+  const pages = Object.values(state.pages).filter((p) => p.kind !== 'canvas');
   return pages.length > 0 && pages.every((p) => pageIsSynthetic(p));
 }
 
@@ -375,12 +378,12 @@ interface Carrier {
 
 function carriersOf(state: WorkspaceState): Carrier[] {
   const carriers: Carrier[] = [];
-  for (const page of livePages(state)) {
+  for (const page of Object.values(state.pages)) {
     const level = effectiveLevel(page, state);
     if (level !== 'L2' && level !== 'L3') continue;
-    const props = Object.values(page.properties)
-      .flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' || typeof v === 'number' ? [String(v)] : []))
-      .join(' ');
+    const deep = (bag: Record<string, unknown>) =>
+      Object.entries(bag).flatMap(([k, v]) => [k, ...(Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' || typeof x === 'number').map(String)]);
+    const props = [...deep(page.properties), ...deep(page.extra), ...page.tags].join(' ');
     const text = `${page.title} ${docText(state.docs[page.id])} ${props}`;
     const titleWordList = normaliseWords(page.title);
     carriers.push({

@@ -412,31 +412,45 @@ function rawSegmentContent(text: string, seg: Segment): string {
   return text.slice(contentStart, seg.end - 3);
 }
 
-function finalText(text: string, verbatimIfClean: boolean, depth: number): string {
+function finalText(text: string, verbatimIfClean: boolean, depth: number): { text: string; truncated: boolean } {
   // pathological hand-nesting: stop recursing and fail closed on the
   // remaining raw run rather than overflowing on crafted imports
-  if (depth >= 32) return stripResidualFinal(text).text;
+  if (depth >= 32) return stripResidualFinal(text);
   const segments = parseSegments(text);
   if (!segments.some((s) => s.type !== 'plain')) {
     if (!hasResidualMarker(text)) {
-      return verbatimIfClean ? text : unescapeRevisionText(text);
+      return { text: verbatimIfClean ? text : unescapeRevisionText(text), truncated: false };
     }
-    return stripResidualFinal(text).text;
+    return stripResidualFinal(text);
   }
   let out = '';
-  for (const seg of segments) {
+  let withholding = false;
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx]!;
+    if (withholding) {
+      // deletion tail cut by a segment boundary: drop everything until
+      // the stray closer in a plain run, then resume after it
+      if (seg.type !== 'plain') continue;
+      const raw = text.slice(seg.start, seg.end);
+      const close = raw.indexOf('--}');
+      if (close < 0) continue;
+      const stripped = stripResidualFinal(raw.slice(close + 3));
+      out += stripped.text;
+      withholding = stripped.truncated;
+      continue;
+    }
     if (seg.type === 'del') continue;
     if (seg.type === 'ins') {
-      // recurse on the raw content: unescaped nested deletions are
-      // stripped, escaped generated content reads back literal
-      out += finalText(rawSegmentContent(text, seg), false, depth + 1);
+      const inner = finalText(rawSegmentContent(text, seg), false, depth + 1);
+      out += inner.text;
+      withholding = inner.truncated;
       continue;
     }
     const stripped = stripResidualFinal(text.slice(seg.start, seg.end));
     out += stripped.text;
-    if (stripped.truncated) break;
+    withholding = stripped.truncated;
   }
-  return out;
+  return { text: out, truncated: withholding };
 }
 
 /**
@@ -447,7 +461,7 @@ function finalText(text: string, verbatimIfClean: boolean, depth: number): strin
  * deletions) so deleted wording cannot reach export/AI/search.
  */
 export function plainText(text: string, mode: 'final' | 'original' = 'final'): string {
-  if (mode === 'final') return finalText(text, true, 0);
+  if (mode === 'final') return finalText(text, true, 0).text;
   const segments = parseSegments(text);
   if (!segments.some((s) => s.type !== 'plain')) return text;
   return segments

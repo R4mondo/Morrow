@@ -743,3 +743,24 @@ describe('questionLevel carrier completeness (W-08 / B-12 residual)', () => {
     expect(questionLevel(state, 'What is reference aGVsbG8gd29ybGRoZWxsbyB3b3JsZA== about?')).toBe('L1');
   });
 });
+
+describe('wave2 carriers (kimi26)', () => {
+  it('trashed/archived L3 text still classifies the question and breaks synthetic', () => {
+    const state: WorkspaceState = {
+      pages: {
+        demo: page('demo', 'Demo', { synthetic: true }),
+        real: { ...page('real', 'Real'), trashedAt: 1 },
+      },
+      docs: { demo: doc('Synthetic wording here.'), real: doc('the settlement reserve ceiling is GBP 410000 exactly') },
+    };
+    expect(questionLevel(state, 'the settlement reserve ceiling is GBP 410000 exactly')).toBe('L3');
+  });
+  it('extra frontmatter values are carriers; Classification key variant is L3', () => {
+    const state: WorkspaceState = {
+      pages: { a: page('a', 'A', { note: 'nightingale reserve mandate figure details' }) },
+      docs: { a: doc('Synthetic.') },
+    };
+    expect(questionLevel(state, 'nightingale reserve mandate figure details')).toBe('L3');
+    expect(explicitLevel(page('b', 'B', { Classification: 'L3' }))).toBe('L3');
+  });
+});

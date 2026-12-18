@@ -186,7 +186,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const tags = normalizeTags(command.tags);
       if (tags.join('\n') === page.value.tags.join('\n')) return unchanged(state);
-      return updatePage(state, { ...page.value, tags, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), tags, updatedAt: command.now });
     }
     case 'page.setCover': {
       const page = requirePage(state, command.id);
@@ -214,7 +214,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (page.value.kind === command.kind) return unchanged(state);
       const database =
         command.kind === 'database' ? (page.value.database ?? { properties: [], views: [] }) : null;
-      return updatePage(state, { ...page.value, kind: command.kind, database, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), kind: command.kind, database, updatedAt: command.now });
     }
     case 'page.setProperties': {
       const page = requirePage(state, command.id);
@@ -249,9 +249,10 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       // properties-only field edit is a content edit (B-13); an explicit
       // extra replacement is the caller stating the frontmatter as-is
       const fieldsChanged =
-        command.properties !== undefined &&
-        JSON.stringify(next.properties) !== JSON.stringify(page.value.properties);
-      return updatePage(state, command.extra === undefined && fieldsChanged ? clearSynthetic(next) : next);
+        (command.properties !== undefined &&
+          JSON.stringify(next.properties) !== JSON.stringify(page.value.properties)) ||
+        (command.extra !== undefined && JSON.stringify(next.extra) !== JSON.stringify(page.value.extra));
+      return updatePage(state, fieldsChanged ? clearSynthetic(next) : next);
     }
     case 'database.set': {
       const page = requirePage(state, command.id);
@@ -259,7 +260,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (page.value.kind !== 'database') return fail('That page is not a database.');
       const database = normalizeDatabase(command.database);
       if (!database) return fail('Invalid database.');
-      return updatePage(state, { ...page.value, database, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), database, updatedAt: command.now });
     }
     default: {
       const unknown: never = command;

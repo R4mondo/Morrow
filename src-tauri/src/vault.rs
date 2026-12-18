@@ -405,6 +405,17 @@ fn check_write_target(absolute: &Path) -> Result<()> {
         Ok(info) if info.file_type().is_symlink() => {
             Err("That path is outside the vault.".into())
         }
+        // a hard link canonicalises inside the vault while sharing an
+        // inode outside it; the conflict read would hand back outside
+        // contents. multi-link files are refused as write targets
+        #[cfg(unix)]
+        Ok(info) if {
+            use std::os::unix::fs::MetadataExt;
+            info.is_file() && info.nlink() > 1
+        } =>
+        {
+            Err("That path is outside the vault.".into())
+        }
         Ok(_) => check_real_self(absolute).map(|_| ()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(err(error)),

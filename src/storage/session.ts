@@ -89,7 +89,7 @@ export class WorkspaceSession {
 
   // saves the page, then forgets its key and its content until it is unlocked again
   async lockPage(id: PageId): Promise<void> {
-    await this.queue.flush();
+    if (!(await this.queue.flush())) throw new Error('Save failed; page left unlocked so no edit is lost.');
     this.repository.lockPage?.(id);
     this.unreadable.add(id);
     const docs = { ...this.state.docs };
@@ -100,17 +100,19 @@ export class WorkspaceSession {
 
   async protectPage(id: PageId, password: string): Promise<Result<WorkspaceState>> {
     if (!this.repository.protectPage) return fail('Encrypted pages need a vault folder.');
-    await this.queue.flush();
+    if (!(await this.queue.flush())) return fail('Save failed; page not protected.');
     await this.repository.protectPage(id, password);
+    this.protecting = true;
     const result = this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
-    if (result.ok) await this.queue.flush();
+    this.protecting = false;
+    if (result.ok && !(await this.queue.flush())) return fail('Save failed after protecting; check the page state.');
     return result;
   }
 
   async unprotectPage(id: PageId): Promise<Result<WorkspaceState>> {
     const result = this.execute({ type: 'page.setEncrypted', id, encrypted: false, now: Date.now() });
     if (!result.ok) return result;
-    await this.queue.flush();
+    if (!(await this.queue.flush())) return fail('Save failed; key kept, page still encrypted on disk.');
     this.repository.unprotectPage?.(id);
     return result;
   }
@@ -185,6 +187,7 @@ export class WorkspaceSession {
       if (this.queue.isDirty(id)) continue;
       delete pages[id];
       delete docs[id];
+      this.unreadable.delete(id);
       accepted.push(id);
     }
     const acceptedSet = new Set(accepted);
@@ -233,14 +236,21 @@ export class WorkspaceSession {
   // the one guard every command passes, however it arrives: a page whose content could not be read
   // (locked encrypted or corrupt) is never rewritten, copied or deleted, and an encrypted page is
   // never duplicated or inserted with a plain doc, which would strand plain content with no key
+  private protecting = false;
   private guard(command: Command, state: WorkspaceState): Result<null> {
     const unreadable = (id: PageId) => this.unreadable.has(id);
     const protectedFromChanges = fail('This page could not be read, so it is protected from changes.');
     switch (command.type) {
       case 'page.setDoc':
       case 'page.trash':
-      case 'page.setEncrypted':
         return unreadable(command.id) ? protectedFromChanges : ok(null);
+      case 'page.setEncrypted':
+        if (unreadable(command.id)) return protectedFromChanges;
+        // encrypting without a key strands plain content / poisons saves;
+        // only protectPage (which sets the key first) may flip it on
+        return command.encrypted && !this.protecting
+          ? fail('Use protectPage to encrypt a page.')
+          : ok(null);
       case 'task.setChecked':
         return unreadable(command.pageId) ? protectedFromChanges : ok(null);
       case 'page.deleteForever': {

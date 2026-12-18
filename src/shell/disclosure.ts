@@ -190,6 +190,9 @@ export function disclosureMarkdown(
 
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
+  // instances sharing one adapter (or, via Web Locks, one origin across
+  // tabs) must not interleave read-modify-write and lose a line (wave2)
+  private static readonly sharedQueues = new WeakMap<object, Promise<unknown>>();
   // identical edit/create/export lines in quick succession collapse to
   // one (canvas save fires twice per drag; a double-clicked Add or
   // export is one action). The dedup state lives here, on the log
@@ -264,7 +267,7 @@ export class DisclosureLog {
     anchorMalformed: boolean;
   }> {
     const existing = await this.adapter.read();
-    let entries: DisclosureEntry[] | null = null;
+    let entries: DisclosureEntry[] | null;
     try {
       entries = parseDisclosure(existing);
     } catch {
@@ -342,6 +345,17 @@ export class DisclosureLog {
   // appends are serialised so concurrent edits cannot fork the chain
   private appendNow(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
     return this.enqueue(async () => {
+      const run = () => this.appendAttempt(actor, kind, summary, 0);
+      const locks = (globalThis.navigator as { locks?: { request<T>(n: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
+      if (locks) return locks.request('whoop-disclosure-append', run);
+      const prior = DisclosureLog.sharedQueues.get(this.adapter) ?? Promise.resolve();
+      const next = prior.then(run, run);
+      DisclosureLog.sharedQueues.set(this.adapter, next.catch(() => {}));
+      return next;
+    });
+  }
+
+  private async appendAttempt(actor: DisclosureActor, kind: string, summary: string, attempt: number): Promise<DisclosureEntry> {
       const { existing, entries, anchor, anchorMalformed } = await this.load();
       if (anchorMalformed) {
         throw new Error('Disclosure log anchor is unreadable; refusing to append.');
@@ -372,7 +386,14 @@ export class DisclosureLog {
       // the append reports failure, and the resulting one-line anchor
       // lag is the self-healing crash window (see header)
       await this.writeAnchorFor([...entries, entry]);
+      // another instance (second tab/window) may have overwritten our
+      // line with its own tail; if our hash is gone, re-append on the
+      // new tail instead of silently losing the disclosure
+      const after = parseDisclosure(await this.adapter.read());
+      if (!after.some((e) => e.hash === entry.hash)) {
+        if (attempt >= 3) throw new Error('Disclosure log changed concurrently; append did not land.');
+        return this.appendAttempt(actor, kind, summary, attempt + 1);
+      }
       return entry;
-    });
   }
 }

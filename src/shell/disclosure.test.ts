@@ -339,3 +339,22 @@ describe('disclosure log', () => {
     }
   });
 });
+
+describe('wave2 cross-instance append (kimi26)', () => {
+  it('two instances sharing one adapter do not silently lose a line', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    const adapter = {
+      read: async () => text,
+      write: async (next: string) => { await new Promise((r) => setTimeout(r, 5)); text = next; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (next: string) => { anchor = next; },
+    };
+    const a = new DisclosureLog(adapter);
+    const b = new DisclosureLog(adapter);
+    await Promise.all([a.append('user', 'edit', 'from a'), b.append('user', 'edit', 'from b')]);
+    const entries = parseDisclosure(text);
+    expect(entries.map((e) => e.summary).sort()).toEqual(['from a', 'from b']);
+    expect(await verifyDisclosure(entries)).toBe(true);
+  });
+});
