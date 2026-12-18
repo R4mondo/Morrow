@@ -253,7 +253,9 @@ export function readProperty(
             .trim(),
         )
         .filter(Boolean);
-      return { value: targets.length ? [...new Set(targets)].slice(0, 500) : null, added };
+      // wave19: no cap — takeProperties deletes the extra key once a
+      // value is read, so slicing here persisted the loss on save
+      return { value: targets.length ? [...new Set(targets)] : null, added };
     }
     case 'date': {
       const text = raw instanceof Date ? raw.toISOString() : scalarText(raw);

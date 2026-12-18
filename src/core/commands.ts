@@ -513,14 +513,21 @@ function normalizeTags(tags: unknown): string[] {
   const result = tags
     .map((tag) => (typeof tag === 'string' ? normalizeTag(tag) : null))
     .filter((tag): tag is string => tag !== null);
-  return [...new Set(result)].slice(0, 100);
+  // wave19: no count cap — readTags and migrations keep every tag a
+  // file has, so slicing here silently dropped the overflow on the
+  // first tag edit and the next save persisted the loss
+  return [...new Set(result)];
 }
 
 function validValue(value: unknown): value is PropValue {
-  if (typeof value === 'string') return value.length <= 10_000;
+  // wave19: no length caps — the read side (normalizeValue,
+  // readProperty) keeps long text and wide arrays from a file, so
+  // rejecting them here froze those values: editing one, or undo
+  // replaying whole properties, failed outright
+  if (typeof value === 'string') return true;
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value === 'boolean') return true;
-  return Array.isArray(value) && value.length <= 200 && value.every((item) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 export function normalizeTitle(title: unknown): string {
