@@ -393,6 +393,24 @@ fn check_real_self(absolute: &Path) -> Result<PathBuf> {
     Ok(real)
 }
 
+// a write target whose final component is a link is refused outright,
+// wherever it points: check_real only vets the parent chain, so reading
+// the current contents for a conflict check would follow the link and
+// hand back a file outside the vault, and the atomic rename would
+// silently replace the link itself. a target that does not exist yet is
+// fine (its parent chain was already vetted); an existing real file must
+// canonicalise inside the vault, as for reads
+fn check_write_target(absolute: &Path) -> Result<()> {
+    match fs::symlink_metadata(absolute) {
+        Ok(info) if info.file_type().is_symlink() => {
+            Err("That path is outside the vault.".into())
+        }
+        Ok(_) => check_real_self(absolute).map(|_| ()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(err(error)),
+    }
+}
+
 fn to_relative(root: &Path, absolute: &Path) -> String {
     absolute
         .strip_prefix(root)
@@ -536,6 +554,7 @@ fn random_hex(len: usize) -> String {
 // writes beside the target first, so a crash never leaves half a file
 fn write_atomic(absolute: &Path, data: &[u8]) -> Result<()> {
     check_real(absolute)?;
+    check_write_target(absolute)?;
     let parent = absolute.parent().ok_or("Invalid path.")?;
     fs::create_dir_all(parent).map_err(err)?;
     let temp = parent.join(format!("{TEMP_MARK}{}", random_hex(12)));
@@ -588,6 +607,9 @@ fn apply_one(op: VaultOp) -> Result<Value> {
         VaultOp::Write { path, text, expect } => {
             let absolute = resolve(&path)?;
             check_real(&absolute)?;
+            // before the conflict read below, which would follow a
+            // final-component link out of the vault into `current`
+            check_write_target(&absolute)?;
             if let Some(expect) = expect {
                 let current = read_text_or_none(&absolute)?;
                 if current != expect {
@@ -1048,6 +1070,9 @@ pub fn write_synced(relative: &str, data: &str, expect: Option<String>) -> Resul
     }
     let absolute = resolve(relative)?;
     check_real(&absolute)?;
+    // same final-component link refusal as VaultOp::Write, before the
+    // hash read below follows it out of the vault
+    check_write_target(&absolute)?;
     let current = fs::read(&absolute)
         .ok()
         .map(|bytes| hex(&Sha256::digest(&bytes)));
@@ -1492,6 +1517,11 @@ mod tests {
         fs::write(vault.join("note.md"), "inside").unwrap();
         std::os::unix::fs::symlink(&outside, vault.join("link")).unwrap();
         std::os::unix::fs::symlink(&outside, vault.join(".morrow")).unwrap();
+        // final-component links: straight at an outside file, dangling, and
+        // at a file inside the vault (all refused for writes, see below)
+        std::os::unix::fs::symlink(outside.join("secret.md"), vault.join("evil.md")).unwrap();
+        std::os::unix::fs::symlink(outside.join("missing.md"), vault.join("dangling.md")).unwrap();
+        std::os::unix::fs::symlink(vault.join("note.md"), vault.join("inside-link.md")).unwrap();
 
         open(&vault.to_string_lossy(), |_| {}).unwrap();
         // reads and the file protocol refuse the link
@@ -1518,9 +1548,45 @@ mod tests {
             "outside secret"
         );
         assert!(outside.join(".DS_Store").exists());
-        // ordinary writes still land
+        // a final-component link is refused outright: the conflict check
+        // must not read through it and hand the outside contents back as
+        // `current`, and a blind write must not silently replace the link
+        for write in [
+            json!([{ "op": "write", "path": "evil.md", "text": "pwned", "expect": null }]),
+            json!([{ "op": "write", "path": "evil.md", "text": "pwned" }]),
+            json!([{ "op": "write", "path": "dangling.md", "text": "pwned", "expect": null }]),
+            json!([{ "op": "write", "path": "inside-link.md", "text": "pwned", "expect": "inside" }]),
+        ] {
+            let write = apply(write);
+            assert_eq!(write[0]["ok"], json!(false));
+            assert!(write[0].get("current").is_none());
+            assert!(!write[0].to_string().contains("outside secret"));
+        }
+        // the same refusal at the other write entry points sharing the path
+        assert!(write_synced("evil.md", "aGk=", None).is_err());
+        assert!(replace_file("evil.md", b"pwned").is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.md")).unwrap(),
+            "outside secret"
+        );
+        assert!(!outside.join("missing.md").exists());
+        for link in ["evil.md", "dangling.md", "inside-link.md"] {
+            assert!(
+                fs::symlink_metadata(vault.join(link))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{link} must survive as a link"
+            );
+        }
+        // ordinary writes still land, including over a real existing file
         let ok = apply(json!([{ "op": "write", "path": "new.md", "text": "hi" }]));
         assert_eq!(ok[0]["ok"], json!(true));
+        let ok = apply(json!([
+            { "op": "write", "path": "note.md", "text": "inside2", "expect": "inside" }
+        ]));
+        assert_eq!(ok[0]["ok"], json!(true));
+        assert_eq!(fs::read_to_string(vault.join("note.md")).unwrap(), "inside2");
         close();
         let _ = fs::remove_dir_all(&base);
     }
