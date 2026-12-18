@@ -147,13 +147,13 @@ function block(node: DocNode, options: SerializeOptions): string | null {
         .trim()
         .replace(/["\\]/g, '\\$&');
       return src
-        ? `![${label}](${formatHref(src)}${caption ? ` "${caption}"` : ''})`
+        ? `![${label}](${target ? formatFileHref(src) : formatHref(src)}${caption ? ` "${caption}"` : ''})`
         : `*[image${alt ? `: ${alt}` : ''}]*`;
     }
     case 'fileAttachment': {
       const name = escapeText(String(node.attrs?.name ?? 'file'));
       const target = options.filePath?.(String(node.attrs?.fileId ?? ''));
-      return target ? `[${name}](${formatHref(target)})` : `*[attachment: ${name}]*`;
+      return target ? `[${name}](${formatFileHref(target)})` : `*[attachment: ${name}]*`;
     }
     case 'callout': {
       const kind =
@@ -590,6 +590,13 @@ function escapeLineStart(text: string): string {
     .replace(/^(\s*)(#{1,6}(?=\s|$)|>|[-+](?=\s)|={3,}|-{3,}|\$\$)/, '$1\\$2')
     .replace(/^(\s*)\[([^\]]*)\]:/, '$1\\[$2]:')
     .replace(/^(\s*\d+)([.)])(?=\s)/, '$1\\$2');
+}
+
+// wave23: a file name holding %, # or ? must survive the round trip —
+// the reader splits on #/? and percent-decodes, so writing them raw
+// repointed the reference at a different file on reload
+function formatFileHref(href: string): string {
+  return formatHref(href.replace(/[%#?]/g, (char) => encodeURIComponent(char)));
 }
 
 function formatHref(href: string): string {

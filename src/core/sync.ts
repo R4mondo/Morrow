@@ -65,10 +65,22 @@ export function planPull(
   // a mac can write an accented letter as the letter and its accent, windows as one character. the same
   // name spelled the two ways is the same file, kept under this computer's spelling
   const spelled = new Map(Object.keys(local).map((path) => [path.normalize('NFC'), path]));
+  // wave23: a case-only rename is the same file on APFS/NTFS; planning
+  // it as delete+download lost the file when the download failed (and
+  // on case-insensitive disks the delete removed the download). Fold
+  // it like the NFC spelling above, keeping this computer's name.
+  const folded = new Map<string, string>();
+  for (const path of Object.keys(local)) {
+    const key = path.normalize('NFC').toLowerCase();
+    if (!folded.has(key)) folded.set(key, path);
+    else folded.set(key, '');
+  }
   const from = new Map<string, string>();
   const theirs: Manifest = {};
   for (const [path, hash] of Object.entries(remote)) {
-    const own = spelled.get(path.normalize('NFC'));
+    const own =
+      spelled.get(path.normalize('NFC')) ??
+      (local[path] === undefined ? folded.get(path.normalize('NFC').toLowerCase()) || undefined : undefined);
     if (own !== undefined && own !== path && remote[own] === undefined) {
       theirs[own] = hash;
       from.set(own, path);

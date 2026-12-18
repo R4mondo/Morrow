@@ -2,7 +2,7 @@
 import { displayTitle } from '../model';
 import type { PageId, PageMeta, WorkspaceState } from '../model';
 import { compareSiblings, effectiveParent } from '../tree';
-import { basename, isInTrash, joinPath, safeFileName, TRASH_DIR } from './paths';
+import { basename, isInTrash, joinPath, pathKey, safeFileName, TRASH_DIR } from './paths';
 
 export interface Placement {
   // the page's own file, null for a folder that has no note of its own
@@ -68,9 +68,44 @@ export function placePages(
       taken = new Set();
       used.set(dir, taken);
     }
-    const keyOf = (name: string) => name.normalize('NFC').toLowerCase();
-    const isFree = (name: string) =>
-      !taken.has(keyOf(name)) && !reserved.has(joinPath(dir, name).normalize('NFC').toLowerCase());
+    const keyOf = pathKey;
+    // wave23: Foo.md and Foo.canvas already coexisting on disk (either
+    // spelling) keep their shared stem — squeezing one to "Foo 2" on an
+    // unrelated save renamed a page nobody touched and dragged the
+    // subpage folder with it. New pages still get unique stems.
+    const shared = new Set<string>();
+    const seenPrevious = new Set<string>();
+    for (const page of pages) {
+      const before = previous.get(page.id);
+      if (!before || dirnameOf(before.folder) !== dir) continue;
+      const key = keyOf(basename(before.folder));
+      if (seenPrevious.has(key)) shared.add(key);
+      seenPrevious.add(key);
+    }
+    const isFree = (name: string, page?: PageMeta) => {
+      const before = page ? previous.get(page.id) : undefined;
+      const grandfathered =
+        before !== undefined &&
+        shared.has(keyOf(name)) &&
+        keyOf(basename(before.folder)) === keyOf(name) &&
+        dirnameOf(before.folder) === dir;
+      if (taken.has(keyOf(name)) && !grandfathered) return false;
+      // a page already living at this name keeps it even if a non-page
+      // file shares the stem; reserved only blocks new placements
+      if (
+        before !== undefined &&
+        dirnameOf(before.folder) === dir &&
+        keyOf(basename(before.folder)) === keyOf(name)
+      )
+        return true;
+      // a page name must not collide with a non-page folder or file,
+      // including the page-file spellings of an oversized other file
+      return (
+        !reserved.has(pathKey(joinPath(dir, name))) &&
+        !reserved.has(pathKey(joinPath(dir, `${name}.md`))) &&
+        !reserved.has(pathKey(joinPath(dir, `${name}.canvas`)))
+      );
+    };
     const place = (page: PageMeta, name: string) => {
       taken.add(keyOf(name));
       const folder = joinPath(dir, name);
@@ -84,13 +119,15 @@ export function placePages(
       const before = previous.get(page.id);
       const name = before ? basename(before.folder) : null;
       const wanted = desiredName(page);
+      // wave23: compare by pathKey so an NFD name on disk fits its NFC
+      // title and keeps its spelling instead of rename-looping on APFS
       const fits =
         name !== null &&
         before !== undefined &&
         joinPath(dir, name) === before.folder &&
-        (name.toLowerCase() === wanted.toLowerCase() ||
-          new RegExp(`^${escapeRegExp(wanted)} \\d+$`, 'i').test(name));
-      if (fits && isFree(name)) place(page, name);
+        (pathKey(name) === pathKey(wanted) ||
+          new RegExp(`^${escapeRegExp(wanted)} \\d+$`, 'i').test(name.normalize('NFC')));
+      if (fits && isFree(name, page)) place(page, name);
       else later.push(page);
     }
     for (const page of later) {
@@ -103,6 +140,11 @@ export function placePages(
 
   visit(null, '', 0);
   return result;
+}
+
+function dirnameOf(path: string): string {
+  const index = path.lastIndexOf('/');
+  return index === -1 ? '' : path.slice(0, index);
 }
 
 function escapeRegExp(text: string): string {

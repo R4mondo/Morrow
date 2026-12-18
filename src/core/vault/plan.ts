@@ -1,7 +1,7 @@
 // turns a change of layout into file operations the desktop shell carries out in order
 import type { PageId } from '../model';
 import type { Layout, Placement } from './layout';
-import { basename, dirname, joinPath } from './paths';
+import { dirname, joinPath, pathKey } from './paths';
 
 export type VaultOp =
   // expect is the text the file must still have, null when it must not exist yet, absent to skip the check
@@ -27,16 +27,32 @@ export function planMoves(previous: Layout, next: Layout): VaultOp[] {
   const ops: VaultOp[] = [];
   const current = new Map<PageId, Placement>();
   for (const [id, placement] of previous) current.set(id, { ...placement });
-  const owner = new Map<string, PageId>();
+  // wave23: Foo.md and Foo.canvas share one folder; ownership is a set
+  // so releasing one page never drops the other's claim, and only the
+  // folder's owner (the .md page, else the first) physically renames it
+  const owner = new Map<string, Set<PageId>>();
   const claim = (placement: Placement, id: PageId) => {
-    owner.set(placement.folder.toLowerCase(), id);
-    if (placement.file) owner.set(placement.file.toLowerCase(), id);
+    for (const path of [placement.folder, placement.file]) {
+      if (!path) continue;
+      const key = pathKey(path);
+      owner.set(key, (owner.get(key) ?? new Set()).add(id));
+    }
   };
-  const release = (placement: Placement) => {
-    owner.delete(placement.folder.toLowerCase());
-    if (placement.file) owner.delete(placement.file.toLowerCase());
+  const release = (placement: Placement, id: PageId) => {
+    for (const path of [placement.folder, placement.file]) {
+      if (!path) continue;
+      const key = pathKey(path);
+      owner.get(key)?.delete(id);
+      if (owner.get(key)?.size === 0) owner.delete(key);
+    }
   };
   for (const [id, placement] of current) claim(placement, id);
+  const folderOwner = (folder: string): PageId | null => {
+    const ids = [...(owner.get(pathKey(folder)) ?? [])].filter(
+      (id) => pathKey(current.get(id)!.folder) === pathKey(folder),
+    );
+    return ids.find((id) => current.get(id)!.file?.endsWith('.md')) ?? ids[0] ?? null;
+  };
 
   const rebase = (from: string, to: string) => {
     const prefix = `${from}/`;
@@ -45,7 +61,7 @@ export function planMoves(previous: Layout, next: Layout): VaultOp[] {
       const folder = placement.folder === from ? to : move(placement.folder);
       const file = placement.file === null ? null : move(placement.file);
       if (folder === placement.folder && file === placement.file) continue;
-      release(placement);
+      release(placement, id);
       placement.folder = folder;
       placement.file = file;
       claim(placement, id);
@@ -53,8 +69,16 @@ export function planMoves(previous: Layout, next: Layout): VaultOp[] {
   };
 
   const moveFolder = (id: PageId, placement: Placement, to: string) => {
+    if (folderOwner(placement.folder) !== id) {
+      // a coexisting non-owner page leaves the shared folder behind;
+      // only its own file moves, the folder and its children stay
+      release(placement, id);
+      placement.folder = to;
+      claim(placement, id);
+      return;
+    }
     ops.push({ op: 'rename', from: placement.folder, to, optional: true });
-    release(placement);
+    release(placement, id);
     rebase(placement.folder, to);
     placement.folder = to;
     claim(placement, id);
@@ -62,20 +86,24 @@ export function planMoves(previous: Layout, next: Layout): VaultOp[] {
   const moveFile = (id: PageId, placement: Placement, to: string) => {
     if (!placement.file) return;
     ops.push({ op: 'rename', from: placement.file, to });
-    release(placement);
+    release(placement, id);
     placement.file = to;
     claim(placement, id);
   };
 
-  // something else sits where this page is going, it steps aside to a hidden name until its own turn
+  // something else sits where this page is going, it steps aside to a hidden name until its own turn.
+  // wave23: the temp name is short and fixed-size — embedding the page id
+  // and a 240-byte title overflowed the 255-byte component cap
+  let tempCounter = 0;
   const makeRoom = (path: string, id: PageId) => {
-    const other = owner.get(path.toLowerCase());
-    if (other === undefined || other === id) return;
-    const placement = current.get(other)!;
-    const temp = joinPath(dirname(placement.folder), `.morrow-move-${other}-${basename(placement.folder)}`);
-    const ext = placement.file ? placement.file.slice(placement.folder.length) : '';
-    moveFolder(other, placement, temp);
-    if (placement.file) moveFile(other, placement, `${temp}${ext}`);
+    const others = [...(owner.get(pathKey(path)) ?? [])].filter((other) => other !== id);
+    for (const other of others) {
+      const placement = current.get(other)!;
+      const temp = joinPath(dirname(placement.folder), `.morrow-move-${++tempCounter}-${other.slice(0, 8)}`);
+      const ext = placement.file ? placement.file.slice(placement.folder.length) : '';
+      moveFolder(other, placement, temp);
+      if (placement.file) moveFile(other, placement, `${temp}${ext}`);
+    }
   };
 
   const moving = [...next]
@@ -124,10 +152,10 @@ export type FolderMoves = ReadonlyArray<readonly [string, string]>;
 export function movedPath(moves: FolderMoves, path: string): string {
   let current = path;
   for (let step = 0; step < 16; step++) {
-    const lower = current.toLowerCase();
+    const lower = pathKey(current);
     let best: readonly [string, string] | null = null;
     for (const move of moves) {
-      const from = move[0].toLowerCase();
+      const from = pathKey(move[0]);
       if ((lower === from || lower.startsWith(`${from}/`)) && (!best || move[0].length > best[0].length))
         best = move;
     }
@@ -142,9 +170,9 @@ export function movedPath(moves: FolderMoves, path: string): string {
 // the moves with one more folder renamed. moves into that folder now lead to its new place, and a move
 // back cancels the one it undoes, so following them never goes round in a circle
 export function withFolderMove(moves: FolderMoves, from: string, to: string): FolderMoves {
-  const lower = from.toLowerCase();
+  const lower = pathKey(from);
   const next = moves
-    .filter(([earlier]) => earlier.toLowerCase() !== lower)
+    .filter(([earlier]) => pathKey(earlier) !== lower)
     .map(([earlier, now]) => [earlier, movedPath([[from, to]], now)] as const)
     .filter(([earlier, now]) => earlier !== now);
   return [...next, [from, to]];

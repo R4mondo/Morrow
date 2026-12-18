@@ -1,6 +1,7 @@
 import { KNOWN_MARK_TYPES, KNOWN_NODE_TYPES, MAX_DOC_DEPTH, MAX_DOC_NODES } from './model';
 import type { DocNode } from './model';
 import { fail, ok } from './result';
+import { isReservedRef } from './vault/paths';
 import type { Result } from './result';
 
 // checks structure and size only, unknown node types are allowed and preserved
@@ -138,7 +139,9 @@ export function fileIdsInDoc(doc: DocNode): string[] {
       }
     }
   });
-  return [...ids];
+  // wave23: references into .morrow/.trash are not attachments; they
+  // must not travel in exports or be deleted with a page
+  return [...ids].filter((id) => !isReservedRef(id));
 }
 
 // points images, attachments and canvas file cards at new file ids, for

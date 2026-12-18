@@ -52,7 +52,9 @@ import {
   isImagePath,
   isInTrash,
   isPageFile,
+  isReservedRef,
   joinPath,
+  pathKey,
   MORROW_DIR,
   relativePath,
   safeFileName,
@@ -110,6 +112,11 @@ export class VaultRepository implements WorkspaceRepository {
   // saves per day, for the activity chart on the home page
   private readonly days = new Map<string, number>();
   private registryDirty = false;
+  // wave23: registry entries for pages the scan could not see (truncated
+  // scan, oversized file) survive a registry rewrite instead of losing
+  // their ids, favorites and trash parents
+  private oldRegistry = new Map<string, RegistryEntry>();
+  private scanTruncated = false;
   private readonly history = new Map<PageId, Snapshot[]>();
   private readonly listeners = new Set<(patch: ExternalPatch) => PageId[]>();
   private readonly fileListeners = new Set<() => void>();
@@ -142,6 +149,8 @@ export class VaultRepository implements WorkspaceRepository {
       const loaded = loadVault(scan, this.newId);
       this.adopt(loaded);
       this.others = new Set(scan.others);
+      this.oldRegistry = readRegistry(scan.registry);
+      this.scanTruncated = scan.truncated === true;
       this.registryText = scan.registry === null ? null : JSON.stringify(scan.registry);
       this.recentText = scan.recent === null ? null : JSON.stringify(scan.recent);
       const activity = (scan.recent as { activity?: unknown } | null)?.activity;
@@ -601,6 +610,11 @@ export class VaultRepository implements WorkspaceRepository {
       pages[placement.file ?? placement.folder] = entry;
       if (page.lastOpenedAt !== null) opened.push([id, page.lastOpenedAt]);
     }
+    if (this.scanTruncated) {
+      const knownIds = new Set(Object.values(pages).map((entry) => entry.id));
+      for (const [key, entry] of this.oldRegistry)
+        if (!(key in pages) && !knownIds.has(entry.id)) pages[key] = entry;
+    }
     opened.sort((a, b) => b[1] - a[1]);
     const activity = Object.fromEntries(
       [...this.days].sort(([a], [b]) => b.localeCompare(a)).slice(0, MAX_ACTIVITY_DAYS),
@@ -796,14 +810,10 @@ export class VaultRepository implements WorkspaceRepository {
     const metas: FileMeta[] = [];
     for (const file of files) {
       const dot = file.meta.name.lastIndexOf('.');
-      const ext =
-        dot > 0
-          ? file.meta.name
-              .slice(dot)
-              .replace(/[^.A-Za-z0-9]/g, '')
-              .slice(0, 10)
-              .toLowerCase()
-          : '';
+      // wave23: "x.png." kept a trailing dot Windows strips, aliasing
+      // another file; only a clean extension survives
+      const rawExt = dot > 0 ? file.meta.name.slice(dot).toLowerCase() : '';
+      const ext = /^\.[a-z0-9]{1,9}$/.test(rawExt) ? rawExt : '';
       const base = safeFileName(dot > 0 ? file.meta.name.slice(0, dot) : file.meta.name, 80);
       let path = joinPath(folder, `${base}${ext}`);
       for (let n = 2; this.others.has(path) || (await this.bridge.exists(path)); n++) {
@@ -811,6 +821,8 @@ export class VaultRepository implements WorkspaceRepository {
       }
       await this.bridge.createFile(path, file.data);
       this.others.add(path);
+      this.reserved.add(pathKey(path));
+      this.reserved.add(pathKey(folder));
       metas.push({ ...file.meta, id: path, name: basename(path) });
     }
     return metas;
@@ -822,6 +834,8 @@ export class VaultRepository implements WorkspaceRepository {
 
   async getFile(id: FileId): Promise<StoredFile | null> {
     const path = this.currentFileId(id);
+    // wave23: references into .morrow/.trash are never attachments
+    if (isReservedRef(path)) return null;
     const data = await this.bridge.readBytes(path);
     if (!data) return null;
     return {
@@ -831,12 +845,16 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   fileUrl(id: FileId): string | null {
-    return this.bridge.fileUrl(this.currentFileId(id));
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) return null;
+    return this.bridge.fileUrl(path);
   }
 
   async replaceFile(id: FileId, data: ArrayBuffer): Promise<void> {
     if (!this.bridge.replaceFile) throw new Error('This vault cannot change files in place.');
-    await this.bridge.replaceFile(this.currentFileId(id), data);
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) throw new Error('That file is not an attachment.');
+    await this.bridge.replaceFile(path, data);
   }
 
   // the files in every attachments folder: the vault's own, and those beside notes
@@ -867,7 +885,10 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async deleteFiles(ids: FileId[]): Promise<void> {
-    const paths = ids.map((id) => this.currentFileId(id));
+    // wave23: deleting a page must never delete .morrow or .trash
+    // through a crafted file reference
+    const paths = ids.map((id) => this.currentFileId(id)).filter((path) => !isReservedRef(path));
+    if (paths.length === 0) return;
     const results = await this.bridge.apply(paths.map((path) => ({ op: 'remove', path })));
     for (const path of paths) this.others.delete(path);
     this.fileListeners.forEach((listener) => listener());
@@ -921,10 +942,13 @@ export class VaultRepository implements WorkspaceRepository {
     const arrived: string[] = [];
     for (const change of latest.values()) {
       if (!change.other) continue;
-      if (change.text === null) this.others.delete(change.path);
-      else {
+      if (change.text === null) {
+        this.others.delete(change.path);
+        this.reserved.delete(pathKey(change.path));
+      } else {
         if (!this.others.has(change.path)) arrived.push(change.path);
         this.others.add(change.path);
+        this.reserved.add(pathKey(change.path));
       }
     }
     // a path that disappeared may have been a folder of pages

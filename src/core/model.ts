@@ -1,4 +1,5 @@
 import type { Automation } from './automations';
+import { isReservedRef } from './vault/paths';
 // workspace data model, plain json shared by storage, search, export and the editor
 
 // bump when the persisted shape changes and add a migration in migrations.ts
@@ -239,7 +240,7 @@ export function validCover(value: unknown): string | null {
   const cover = value.trim();
   if (/^gradient-([1-9]|1[0-2])$/.test(cover)) return cover;
   // images are vault paths, never web addresses, so a cover never loads anything from elsewhere
-  if (cover.length <= 500 && !/^[a-z][a-z0-9+.-]*:/i.test(cover) && !cover.includes('..')) return cover;
+  if (cover.length <= 500 && !/^[a-z][a-z0-9+.-]*:/i.test(cover) && !isReservedRef(cover)) return cover;
   return null;
 }
 

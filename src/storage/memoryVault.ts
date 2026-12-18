@@ -100,8 +100,9 @@ export class MemoryVault implements VaultBridge {
         const isDir = this.dirs.has(op.from);
         if (!isFile && !isDir)
           return op.optional ? { ok: true } : { ok: false, code: 'error', message: `${op.from} is missing` };
-        const caseOnly = op.from.toLowerCase() === op.to.toLowerCase();
-        if (!caseOnly && (this.files.has(op.to) || this.dirs.has(op.to)))
+        // wave23: mirror the shell — a different file at the target is
+        // never overwritten, even for a case-only rename
+        if (op.from !== op.to && (this.files.has(op.to) || this.dirs.has(op.to)))
           return { ok: false, code: 'exists', message: `${op.to} exists` };
         if (isFile) {
           const data = this.files.get(op.from)!;

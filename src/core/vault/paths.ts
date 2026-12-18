@@ -55,6 +55,31 @@ export function isHiddenPath(path: string): boolean {
   return path.split('/').some((part, index) => part.startsWith('.') && !(index === 0 && part === TRASH_DIR));
 }
 
+// wave23: one spelling-insensitive key for every path comparison. APFS
+// and NTFS treat case and NFC/NFD variants as the same file, so load,
+// layout, plan and reserved must agree on identity or they fight: a
+// name one layer keeps, another renames away.
+export function pathKey(path: string): string {
+  return path.normalize('NFC').toLowerCase();
+}
+
+// wave23: a file reference (canvas card, cover, doc fileId) may never
+// address Morrow's own folders or another tool's hidden folders.
+// References come from files other apps wrote, so `.morrow/history/…`
+// or `.trash/…` in one must not be read, exported or deleted as if it
+// were an attachment. Segment trailing dots/spaces are stripped first
+// because Windows strips them too (`.morrow.` is `.morrow` there).
+export function isReservedRef(path: string): boolean {
+  if (!path || path.startsWith('/') || path.includes('\\') || path.includes('\0')) return true;
+  return path
+    .normalize('NFC')
+    .split('/')
+    .some((part) => {
+      const clean = part.replace(/[. ]+$/, '');
+      return clean === '' || clean === '.' || clean === '..' || clean.startsWith('.');
+    });
+}
+
 export function isInTrash(path: string): boolean {
   return path === TRASH_DIR || path.startsWith(`${TRASH_DIR}/`);
 }
@@ -87,20 +112,22 @@ export function safeFileName(title: string, maxLength = 60): string {
   const printable = [...title.normalize('NFC')]
     .map((char) => (char.charCodeAt(0) < 32 ? ' ' : char))
     .join('');
-  let cleaned = printable
-    .replace(/[<>:"/\\|?*#^[\]]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
+  // wave23: truncate by code point, not UTF-16 unit — slicing could
+  // leave a lone surrogate, and truncating after the strip could leave
+  // a trailing dot Windows silently removes, desyncing the registry
+  let cleaned = [...printable.replace(/[<>:"/\\|?*#^[\]]/g, ' ').replace(/\s+/g, ' ')]
     .slice(0, maxLength)
-    .trim();
+    .join('')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
   // 255-byte component cap (ext4/APFS/NTFS), leaving room for ".md"/".canvas"
   // and a " 2" uniquifier: cap the stem at 240 UTF-8 bytes, whole code points
   const encoder = new TextEncoder();
   while (cleaned && encoder.encode(cleaned).length > 240)
-    cleaned = [...cleaned].slice(0, -1).join('').trimEnd();
-  // Windows reserves the stem even with an extension: CON.md is still CON
-  const stem = cleaned.split('.')[0] ?? '';
-  const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+    cleaned = [...cleaned].slice(0, -1).join('').replace(/[.\s]+$/g, '');
+  // Windows reserves the stem even with an extension: CON.md is still CON,
+  // and CONIN$/CONOUT$ plus superscript COM¹/LPT¹ are reserved too
+  const stem = (cleaned.split('.')[0] ?? '').trim();
+  const reserved = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³])$/i;
   return !cleaned || reserved.test(stem) ? 'Untitled' : cleaned;
 }
 

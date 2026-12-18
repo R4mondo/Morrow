@@ -460,10 +460,13 @@ pub fn scan() -> Result<Value> {
     let mut pages: Vec<(PathBuf, String)> = Vec::new();
     let mut folders: Vec<Value> = Vec::new();
     let mut others: Vec<String> = Vec::new();
+    let mut symlinks: Vec<String> = Vec::new();
+    let mut truncated = false;
     let mut count = 0usize;
     let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_DEPTH || count > MAX_FILES {
+            truncated = true;
             continue;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -472,6 +475,7 @@ pub fn scan() -> Result<Value> {
         for entry in entries.flatten() {
             count += 1;
             if count > MAX_FILES {
+                truncated = true;
                 break;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -480,7 +484,14 @@ pub fn scan() -> Result<Value> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if name.contains(TEMP_MARK) || kind.is_symlink() || is_hidden(&relative) {
+            if kind.is_symlink() {
+                // wave23: a page-shaped link is reported, not vanished
+                if is_page(&relative) && !is_hidden(&relative) {
+                    symlinks.push(relative);
+                }
+                continue;
+            }
+            if name.contains(TEMP_MARK) || is_hidden(&relative) {
                 continue;
             }
             if kind.is_dir() {
@@ -511,10 +522,14 @@ pub fn scan() -> Result<Value> {
             if info.len() > MAX_TEXT_BYTES {
                 return Some(Err(relative));
             }
-            let text = fs::read(&absolute).ok()?;
+            let bytes = fs::read(&absolute).ok()?;
+            // wave23: non-UTF-8 bytes are marked so the page opens read
+            // only instead of being lossy-read and overwritten
+            let invalid_utf8 = std::str::from_utf8(&bytes).is_err();
             Some(Ok(json!({
                 "path": relative,
-                "text": String::from_utf8_lossy(&text),
+                "text": String::from_utf8_lossy(&bytes),
+                "invalidUtf8": invalid_utf8,
                 "mtime": millis(info.modified()),
                 "birthtime": birth(&info),
             })))
@@ -543,6 +558,8 @@ pub fn scan() -> Result<Value> {
         "others": others,
         "registry": json_at(".morrow/workspace.json"),
         "recent": json_at(".morrow/recent.json"),
+        "truncated": truncated,
+        "symlinks": symlinks,
     }))
 }
 
@@ -648,9 +665,14 @@ fn apply_one(op: VaultOp) -> Result<Value> {
                     failed("error", format!("{from_rel} is missing."))
                 });
             }
-            let case_only =
-                from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
-            if !case_only && exists(&to) {
+            // wave23: only a rename onto itself (case-only or NFC/NFD
+            // respelling on a normalization-insensitive disk) may land
+            // on an existing path; a different file there is never
+            // overwritten, even when the names differ only by case
+            let same_file = exists(&to)
+                && dunce::canonicalize(&from).ok() == dunce::canonicalize(&to).ok()
+                && dunce::canonicalize(&from).is_ok();
+            if exists(&to) && !same_file {
                 return Ok(failed("exists", format!("{to_rel} already exists.")));
             }
             check_real(&from)?;
@@ -1037,6 +1059,7 @@ pub fn manifest() -> Result<serde_json::Map<String, Value>> {
     let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_DEPTH || count > MAX_FILES {
+            truncated = true;
             continue;
         }
         let Ok(entries) = fs::read_dir(&dir) else {

@@ -229,8 +229,12 @@ function guarded(found: PageMeta): PageMeta {
 
 function writable(found: PageMeta): PageMeta {
   guarded(found);
-  if (found.kind === 'canvas' || found.kind === 'database')
-    throw new ToolError(`"${displayTitle(found)}" is a ${found.kind}, only its text pages can be changed.`);
+  if (found.kind === 'canvas')
+    throw new ToolError(
+      `"${displayTitle(found)}" is a canvas and cannot be changed; edit a text page it references by that page’s name.`,
+    );
+  if (found.kind === 'database')
+    throw new ToolError(`"${displayTitle(found)}" is a database, only its row pages can be changed.`);
   return found;
 }
 

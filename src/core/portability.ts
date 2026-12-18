@@ -13,6 +13,7 @@ import type { Result } from './result';
 import { pageIdByTitle } from './search';
 import { childrenOf, livePages } from './tree';
 import { readPageText } from './vault/pageFile';
+import { safeFileName } from './vault/paths';
 
 export const BACKUP_FORMAT = 'morrow-backup';
 
@@ -459,13 +460,8 @@ export function attachmentNames(ids: FileId[], files: Record<FileId, FileMeta>):
     const meta = files[id];
     if (!meta || names.has(id)) continue;
     const dot = meta.name.lastIndexOf('.');
-    const extension =
-      dot > 0
-        ? meta.name
-            .slice(dot)
-            .replace(/[^.A-Za-z0-9]/g, '')
-            .slice(0, 10)
-        : '';
+    const rawExtension = dot > 0 ? meta.name.slice(dot) : '';
+    const extension = /^\.[A-Za-z0-9]{1,9}$/.test(rawExtension) ? rawExtension : '';
     const base = safeFileName(dot > 0 ? meta.name.slice(0, dot) : meta.name);
     names.set(id, uniqueName(`${base}${extension}`, used));
   }
@@ -510,17 +506,9 @@ export function workspaceMarkdownFiles(
   return { files, attachments };
 }
 
-export function safeFileName(title: string): string {
-  const printable = [...title].map((char) => (char.charCodeAt(0) < 32 ? ' ' : char)).join('');
-  const cleaned = printable
-    .replace(/[<>:"/\\|?*]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
-    .slice(0, 60)
-    .trim();
-  const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
-  return !cleaned || reserved.test(cleaned) ? 'Untitled' : cleaned;
-}
+// wave23: export naming is vault naming — one safeFileName, so a title
+// cannot be safe in the vault and a Windows device name in the zip
+export { safeFileName };
 
 function uniqueName(name: string, used: Set<string>): string {
   let candidate = name;
