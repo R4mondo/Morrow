@@ -5,6 +5,12 @@ import type { Automation } from './automations';
 export const SCHEMA_VERSION = 3;
 
 export const MAX_TITLE_LENGTH = 500;
+
+// ids that would be swallowed by plain-object records (pages[id] = page
+// sets the prototype instead of storing the page, hiding the document)
+export const RESERVED_IDS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+export const isUsableId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && !RESERVED_IDS.has(id);
 // an emoji, or a longer name of an icon: emoji:name for a picture of your own, icon:name:fill:colour for a
 // flat one
 export const MAX_ICON_LENGTH = 64;

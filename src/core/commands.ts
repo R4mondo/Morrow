@@ -70,6 +70,8 @@ export interface Applied {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const RESERVED_ID = /^(?:__proto__|constructor|prototype)$/;
+const usableId = (id: string) => ID_PATTERN.test(id) && !RESERVED_ID.test(id);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function emptyChanges(): Changes {
@@ -221,7 +223,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const properties = { ...page.value.properties };
       for (const [key, value] of Object.entries(command.values ?? {})) {
-        if (!ID_PATTERN.test(key)) return fail('Invalid property.');
+        if (!usableId(key)) return fail('Invalid property.');
         if (value === null || value === '' || (Array.isArray(value) && value.length === 0))
           delete properties[key];
         else if (validValue(value)) properties[key] = value;
@@ -238,7 +240,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (command.properties !== undefined) {
         const properties: Record<string, PropValue> = {};
         for (const [key, value] of Object.entries(command.properties ?? {})) {
-          if (!ID_PATTERN.test(key)) return fail('Invalid property.');
+          if (!usableId(key)) return fail('Invalid property.');
           if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue;
           if (!validValue(value)) return fail('Invalid property value.');
           properties[key] = value;
@@ -273,7 +275,7 @@ function createPage(
   state: WorkspaceState,
   command: Extract<Command, { type: 'page.create' }>,
 ): Result<Applied> {
-  if (!ID_PATTERN.test(command.id)) return fail('Invalid page id.');
+  if (!usableId(command.id)) return fail('Invalid page id.');
   if (state.pages[command.id]) return fail('A page with this id already exists.');
   const parent = checkParent(state, command.parentId);
   if (!parent.ok) return parent;
@@ -325,7 +327,7 @@ function duplicatePage(
 ): Result<Applied> {
   const page = requirePage(state, command.id);
   if (!page.ok) return page;
-  if (!ID_PATTERN.test(command.newId) || state.pages[command.newId]) return fail('Invalid id for the copy.');
+  if (!usableId(command.newId) || state.pages[command.newId]) return fail('Invalid id for the copy.');
   const source = page.value;
   const siblings = childrenOf(state.pages, source.parentId);
   const copy: PageMeta = {
@@ -367,7 +369,7 @@ function insertPages(
   if (!Array.isArray(pages) || pages.length === 0) return fail('Nothing to insert.');
   const incoming = new Map<PageId, PageMeta>();
   for (const page of pages) {
-    if (!ID_PATTERN.test(page.id)) return fail('Invalid page id in import.');
+    if (!usableId(page.id)) return fail('Invalid page id in import.');
     if (state.pages[page.id] || incoming.has(page.id)) return fail(`Duplicate page id: ${page.id}`);
     incoming.set(page.id, { ...page, title: normalizeTitle(page.title) });
   }

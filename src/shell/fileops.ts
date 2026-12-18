@@ -251,7 +251,7 @@ export function canDrop(pages: PageMeta[], dragId: string, targetParentId: strin
       p.kind === 'page' &&
       p.trashedAt === null &&
       (p.parentId ?? null) === targetParentId &&
-      displayTitle(p).toLowerCase() === displayTitle(drag).toLowerCase(),
+      displayTitle(p).normalize('NFC').toLowerCase() === displayTitle(drag).normalize('NFC').toLowerCase(),
   );
   if (clash) {
     const where = targetParentId ? `“${displayTitle(byId.get(targetParentId))}”` : 'the vault root';
@@ -341,7 +341,7 @@ export function checkRename(pages: PageMeta[], id: string, raw: string): string 
       p.id !== id &&
       p.kind === 'page' &&
       (p.parentId ?? null) === (page.parentId ?? null) &&
-      displayTitle(p).toLowerCase() === name.toLowerCase(),
+      displayTitle(p).normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase(),
   );
   if (clash) return `“${name}” already exists here`;
   return null;

@@ -98,7 +98,7 @@ export function explicitLevel(page: PageMeta): DataLevel | null {
     if (best === null || LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
   };
   const fields = [page.extra, page.properties].flatMap((bag) =>
-    Object.entries(bag).filter(([k]) => k.toLowerCase() === 'classification').map(([, v]) => v),
+    Object.entries(bag ?? {}).filter(([k]) => k.toLowerCase() === 'classification').map(([, v]) => v),
   );
   for (const field of fields) {
     for (const value of Array.isArray(field) ? field : [field]) {
@@ -108,7 +108,7 @@ export function explicitLevel(page: PageMeta): DataLevel | null {
       consider(raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3' ? raw : 'L3');
     }
   }
-  for (const tag of page.tags) {
+  for (const tag of page.tags ?? []) {
     const t = tag.trim().toLowerCase().replace(/^#/, '');
     if (/^l[0-3]$/.test(t)) consider(t.toUpperCase() as DataLevel);
   }
@@ -122,7 +122,7 @@ export function pageLevel(page: PageMeta): DataLevel {
 
 /** a page is synthetic only when it says so itself in frontmatter */
 export function pageIsSynthetic(page: PageMeta): boolean {
-  return page.extra.synthetic === true || String(page.extra.synthetic ?? '').trim().toLowerCase() === 'true';
+  return page.extra?.synthetic === true || String(page.extra?.synthetic ?? '').trim().toLowerCase() === 'true';
 }
 
 /**

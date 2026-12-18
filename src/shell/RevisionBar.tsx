@@ -21,6 +21,7 @@ import { useMemo, useState } from 'react';
 import {
   acceptAllRevisions,
   acceptRevision,
+  authorLabel,
   colorForAuthor,
   parseRevisions,
   parseSegments,
@@ -143,7 +144,7 @@ export function TrackedText({
         if (seg.type === 'plain') return <span key={i}>{seg.text}</span>;
         const color = colorForAuthor(seg.author);
         const style = { color: color.fg, background: color.bg };
-        const label = `${seg.type === 'del' ? 'Deleted' : 'Inserted'}${seg.author ? ` by ${seg.author}` : ''}`;
+        const label = `${seg.type === 'del' ? 'Deleted' : 'Inserted'}${seg.author ? ` by ${authorLabel(seg.author)}` : ''}`;
         if (seg.type === 'del') {
           if (mode === 'final') return null;
           if (mode === 'original') return <span key={i}>{seg.text}</span>;
@@ -281,7 +282,7 @@ export function RevisionBar({
               >
                 <div className="tc-meta">
                   <span className="tc-dot" style={{ background: color.fg }} aria-hidden />
-                  <span className="tc-author">{rev.author ?? 'Unknown author'}</span>
+                  <span className="tc-author">{authorLabel(rev.author)}</span>
                   {rev.source === 'ai' && <span className="tc-badge">AI suggestion</span>}
                   <span>{KIND_LABEL[rev.kind]}</span>
                   {when && <span>· {when}</span>}
@@ -308,7 +309,7 @@ export function RevisionBar({
                   <button
                     type="button"
                     className="tc-btn tc-btn-accept"
-                    aria-label={`Accept revision by ${rev.author ?? 'unknown author'}`}
+                    aria-label={`Accept revision by ${authorLabel(rev.author)}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       const r = acceptRevision(text, rev.id);
@@ -320,7 +321,7 @@ export function RevisionBar({
                   <button
                     type="button"
                     className="tc-btn tc-btn-reject"
-                    aria-label={`Reject revision by ${rev.author ?? 'unknown author'}`}
+                    aria-label={`Reject revision by ${authorLabel(rev.author)}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       const r = rejectRevision(text, rev.id);

@@ -32,6 +32,7 @@
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { effectiveLevel, pageIsSynthetic } from './ai';
+import type { DataLevel } from './ai';
 import { docText, livePages, propLabel } from './data';
 
 // ---------------------------------------------------------------- types
@@ -132,6 +133,25 @@ export interface AnswerGrounding {
   citations: Citation[];
   /** exact entities asked about that no citation matched, e.g. "account:…" */
   missingEntities: string[];
+}
+
+/** Level of everything that would leave with a retrieval-backed answer:
+ *  the question's own level merged with every citation's. A citation with
+ *  a missing or unparseable level fails closed at L3 — never silently
+ *  dropped from the merge (the gateway must see the highest). */
+export function mergedCitationLevel(
+  questionLevel: DataLevel,
+  citations: Citation[],
+): DataLevel {
+  const rank: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+  let best: DataLevel = questionLevel;
+  for (const c of citations) {
+    const raw = c.metadata?.level;
+    const level: DataLevel =
+      raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3' ? raw : 'L3';
+    if (rank[level] > rank[best]) best = level;
+  }
+  return best;
 }
 
 export const NOT_ESTABLISHED = 'Not established in the available record.';

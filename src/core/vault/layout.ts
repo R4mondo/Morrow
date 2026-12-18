@@ -68,10 +68,11 @@ export function placePages(
       taken = new Set();
       used.set(dir, taken);
     }
+    const keyOf = (name: string) => name.normalize('NFC').toLowerCase();
     const isFree = (name: string) =>
-      !taken.has(name.toLowerCase()) && !reserved.has(joinPath(dir, name).toLowerCase());
+      !taken.has(keyOf(name)) && !reserved.has(joinPath(dir, name).normalize('NFC').toLowerCase());
     const place = (page: PageMeta, name: string) => {
-      taken.add(name.toLowerCase());
+      taken.add(keyOf(name));
       const folder = joinPath(dir, name);
       result.set(page.id, {
         file: folderOnly.has(page.id) ? null : `${folder}${pageExtension(page)}`,

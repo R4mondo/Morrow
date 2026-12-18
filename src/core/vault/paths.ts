@@ -83,15 +83,25 @@ export function relativePath(fromDir: string, to: string): string {
 
 // a title turned into a name every common file system accepts
 export function safeFileName(title: string, maxLength = 60): string {
-  const printable = [...title].map((char) => (char.charCodeAt(0) < 32 ? ' ' : char)).join('');
-  const cleaned = printable
+  // NFC so the same name spelled NFC/NFD is one file on every filesystem
+  const printable = [...title.normalize('NFC')]
+    .map((char) => (char.charCodeAt(0) < 32 ? ' ' : char))
+    .join('');
+  let cleaned = printable
     .replace(/[<>:"/\\|?*#^[\]]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[.\s]+|[.\s]+$/g, '')
     .slice(0, maxLength)
     .trim();
+  // 255-byte component cap (ext4/APFS/NTFS), leaving room for ".md"/".canvas"
+  // and a " 2" uniquifier: cap the stem at 240 UTF-8 bytes, whole code points
+  const encoder = new TextEncoder();
+  while (cleaned && encoder.encode(cleaned).length > 240)
+    cleaned = [...cleaned].slice(0, -1).join('').trimEnd();
+  // Windows reserves the stem even with an extension: CON.md is still CON
+  const stem = cleaned.split('.')[0] ?? '';
   const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
-  return !cleaned || reserved.test(cleaned) ? 'Untitled' : cleaned;
+  return !cleaned || reserved.test(stem) ? 'Untitled' : cleaned;
 }
 
 export function uniqueName(name: string, used: Set<string>, separator = ' '): string {

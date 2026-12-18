@@ -84,6 +84,8 @@ export interface LoadedVault {
 // files this large are opened read only rather than risk cutting them short
 export const MAX_PAGE_BYTES = 4_000_000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const RESERVED_ID = /^(?:__proto__|constructor|prototype)$/;
+const usableId = (id: string) => ID_PATTERN.test(id) && !RESERVED_ID.test(id);
 const DATE_NAME = /^\d{4}-\d{2}-\d{2}$/;
 
 export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
@@ -91,7 +93,7 @@ export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
   const pages = isRecord(raw) && isRecord(raw.pages) ? raw.pages : {};
   const seen = new Set<string>();
   for (const [path, value] of Object.entries(pages)) {
-    if (!isRecord(value) || typeof value.id !== 'string' || !ID_PATTERN.test(value.id) || seen.has(value.id))
+    if (!isRecord(value) || typeof value.id !== 'string' || !usableId(value.id) || seen.has(value.id))
       continue;
     seen.add(value.id);
     const num = (field: unknown) => (typeof field === 'number' && Number.isFinite(field) ? field : undefined);
@@ -102,7 +104,7 @@ export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
     if (num(value.archived) !== undefined) entry.archived = num(value.archived)!;
     if (value.hideTasks === true) entry.hideTasks = true;
     if (num(value.trashed) !== undefined) entry.trashed = num(value.trashed)!;
-    if (typeof value.parent === 'string' && ID_PATTERN.test(value.parent)) entry.parent = value.parent;
+    if (typeof value.parent === 'string' && usableId(value.parent)) entry.parent = value.parent;
     if (typeof value.icon === 'string' && [...value.icon].length <= MAX_ICON_LENGTH) entry.icon = value.icon;
     result.set(path, entry);
   }
@@ -113,7 +115,7 @@ export function readRecent(raw: unknown): Map<PageId, number> {
   const result = new Map<PageId, number>();
   const opened = isRecord(raw) && isRecord(raw.opened) ? raw.opened : {};
   for (const [id, value] of Object.entries(opened)) {
-    if (ID_PATTERN.test(id) && typeof value === 'number' && Number.isFinite(value)) result.set(id, value);
+    if (usableId(id) && typeof value === 'number' && Number.isFinite(value)) result.set(id, value);
   }
   return result;
 }

@@ -734,7 +734,7 @@ describe('html blocks', () => {
         {
           type: 'codeBlock',
           attrs: { language: 'html', preview },
-          content: [{ type: 'text', text: '<b>Hi</b><script>parent.hacked = 1</script>' }],
+          content: [{ type: 'text', text: '<b>Hi</b><img src="https://evil.example/beacon?x=1"><script>parent.hacked = 1</script>' }],
         },
       ],
     });
@@ -748,6 +748,8 @@ describe('html blocks', () => {
     expect(frame).not.toBeNull();
     expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
     expect(frame.srcdoc).toContain('<b>Hi</b>');
+    // web build has no CSP header: the preview document itself must block beacons
+    expect(frame.srcdoc).toContain("default-src 'none'");
     expect(target.view.dom.querySelector('.code-block')!.classList.contains('hide-code')).toBe(true);
     // turning it off brings the code back and takes the frame away
     target.view.dispatch(target.state.tr.setNodeMarkup(0, undefined, { language: 'html', preview: null }));

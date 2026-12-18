@@ -9,6 +9,8 @@ import {
   sourceLinks,
   stripDatePrefix,
 } from './data';
+import { effectiveLevel } from './ai';
+import type { DataLevel } from './ai';
 
 /**
  * Right-rail three questions (M0/M1 首屏形态): the assistant beside the
@@ -70,7 +72,14 @@ export interface ThreeQuestion {
   date: string | null;
   /** signed days from today for timetable questions, else null */
   daysUntil: number | null;
+  /** highest classification of the row and its cited sources, so a future
+   *  consumer sending this question anywhere gates on it like any egress */
+  level: DataLevel;
 }
+
+const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+const highestOf = (levels: DataLevel[]): DataLevel =>
+  levels.reduce<DataLevel>((best, l) => (LEVEL_RANK[l] > LEVEL_RANK[best] ? l : best), 'L0');
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -149,6 +158,7 @@ function timetableQuestions(
       // timetable rows record no source document; the entry itself is the citation
       sources: [{ docId: null, title, screen: 'timetable' }],
       screen: 'timetable',
+      level: effectiveLevel(r.row, state),
       rowId: r.row.id,
       date: r.due,
       daysUntil: r.days,
@@ -194,6 +204,13 @@ function chronologyQuestions(
           : `What remains to verify about “${title}”${date ? ` (${fmtDate(date)})` : ''}?`,
       detail: facts.join(' · '),
       sources: chronologySources(state, row),
+      level: highestOf([
+        effectiveLevel(row, state),
+        ...sourceLinks(row)
+          .map((title) => pageByTitle(state, title))
+          .filter((doc): doc is PageMeta => doc !== undefined)
+          .map((doc) => effectiveLevel(doc, state)),
+      ]),
       screen: 'chronology',
       rowId: row.id,
       date,

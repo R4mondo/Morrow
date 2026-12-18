@@ -646,7 +646,7 @@ export function applySuggestion(
   const event = makeEvent(
     source === 'ai' ? 'revision.suggested' : 'revision.created',
     source,
-    `${source === 'ai' ? 'AI suggestion' : 'Revision'} by ${author}: "${snippet(find)}" -> "${snippet(replace)}"` +
+    `${source === 'ai' ? 'AI suggestion' : 'Revision'} by ${authorLabel(author)}: "${snippet(find)}" -> "${snippet(replace)}"` +
       (revisions.length > 1 ? ` (${revisions.length} places)` : '') +
       (opts.note ? ` — ${snippet(opts.note, 120)}` : ''),
     ids,
@@ -681,7 +681,7 @@ function resolveOne(
     decision === 'accept' ? 'revision.accepted' : 'revision.rejected',
     actor,
     `${decision === 'accept' ? 'Accepted' : 'Rejected'} revision ${rev.id}` +
-      `${rev.author ? ` by ${rev.author}` : ''}: ${describe(rev)}`,
+      `${rev.author ? ` by ${authorLabel(rev.author)}` : ''}: ${describe(rev)}`,
     [rev.id],
     rev.author,
   );
@@ -738,6 +738,13 @@ export const AUTHOR_PALETTE: readonly { fg: string; bg: string }[] = [
   { fg: '#c11574', bg: '#fdf2fa' }, // magenta
   { fg: '#363f72', bg: '#eef2f6' }, // navy
 ];
+
+/** Author names come from document markup, which anyone who touched the
+ *  file could have written — a claim, never a verified identity. Every
+ *  surface that shows one must say so. */
+export function authorLabel(author: string | undefined): string {
+  return author ? `${author} (unverified)` : 'Unknown author (unverified)';
+}
 
 export function colorForAuthor(author: string | undefined): { fg: string; bg: string } {
   const name = author ?? '';

@@ -446,7 +446,7 @@ function previewDocument(source: string, host: HTMLElement): string {
   const style = getComputedStyle(host);
   // the same colour scheme as the page around it, otherwise the frame paints a background of its own
   const scheme = getComputedStyle(document.documentElement).colorScheme || 'normal';
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style>
 :root { color-scheme: ${scheme}; }
 html, body { background: transparent; }
 body { margin: 0; padding: 12px; font-family: ${style.fontFamily}; font-size: ${style.fontSize}; line-height: 1.5; color: ${style.color}; overflow-wrap: anywhere; }

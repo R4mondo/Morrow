@@ -163,9 +163,9 @@ export function fileTree(pages: PageMeta[]): FileNode[] {
 
 /** sibling title already used under this parent (case-insensitive) */
 export function nameTaken(pages: PageMeta[], parentId: string | null, name: string): boolean {
-  const wanted = name.trim().toLowerCase();
+  const wanted = name.trim().normalize('NFC').toLowerCase();
   return pages.some(
-    (p) => p.kind === 'page' && (p.parentId ?? null) === parentId && displayTitle(p).toLowerCase() === wanted,
+    (p) => p.kind === 'page' && (p.parentId ?? null) === parentId && displayTitle(p).normalize('NFC').toLowerCase() === wanted,
   );
 }
 
