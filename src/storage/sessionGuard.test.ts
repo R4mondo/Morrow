@@ -52,6 +52,8 @@ function stubRepository(
     listSnapshots: () => Promise.resolve([]),
     allSnapshots: () => Promise.resolve([]),
     changeSnapshot: () => Promise.resolve(),
+    readMeta: () => Promise.resolve(null),
+    writeMeta: () => Promise.resolve(),
     close: () => {},
   };
   return { repository, writes };
