@@ -115,12 +115,20 @@ export class WorkspaceSession {
     return result;
   }
 
+  // meta carries the disclosure log: if a repository somehow lacks
+  // meta storage, fail loudly instead of silently dropping lines
   readMeta(name: string): Promise<string | null> {
-    return this.repository.readMeta?.(name) ?? Promise.resolve(null);
+    if (typeof this.repository.readMeta !== 'function') {
+      return Promise.reject(new Error('Repository has no meta storage; refusing to pretend the disclosure log persisted.'));
+    }
+    return this.repository.readMeta(name);
   }
 
   async writeMeta(name: string, text: string): Promise<void> {
-    await this.repository.writeMeta?.(name, text);
+    if (typeof this.repository.writeMeta !== 'function') {
+      throw new Error('Repository has no meta storage; refusing to pretend the disclosure log persisted.');
+    }
+    await this.repository.writeMeta(name, text);
   }
 
   activity(): Record<string, number> {

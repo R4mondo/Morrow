@@ -177,6 +177,161 @@ describe('disclosure log', () => {
     expect(await log.entries()).toHaveLength(1);
   });
 
+  // W-06: log write lands, anchor write fails transiently (crash window).
+  // The next append must recover instead of refusing forever.
+  it('recovers when the anchor write fails after the log write landed', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    let failAnchor = false;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => {
+        if (failAnchor) throw new Error('anchor write failed');
+        anchor = t;
+      },
+    });
+    await log.append('user', 'edit', 'one');
+    failAnchor = true;
+    await expect(log.append('ai', 'ai.ask', 'two')).rejects.toThrow('anchor write failed');
+    failAnchor = false;
+    const third = await log.append('user', 'edit', 'three');
+    expect(third.seq).toBe(3);
+    expect((await log.entries()).map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(parseAnchor(anchor)).toMatchObject({ seq: 3, hash: third.hash });
+    expect(await log.verify()).toBe(true);
+  });
+
+  it('verify re-anchors a crash-window tail instead of reporting broken forever', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    let failAnchor = false;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => {
+        if (failAnchor) throw new Error('anchor write failed');
+        anchor = t;
+      },
+    });
+    await log.append('user', 'edit', 'one');
+    failAnchor = true;
+    await expect(log.append('ai', 'ai.ask', 'two')).rejects.toThrow('anchor write failed');
+    // anchor still at seq 1, log has 2 valid lines: verify heals, so the
+    // shell's fail-closed edit gate is not a permanent deadlock
+    failAnchor = false;
+    expect(await log.verify()).toBe(true);
+    expect(parseAnchor(anchor)).toMatchObject({ seq: 2 });
+    // and truncation after healing is still detected
+    const lines = text!.trim().split('\n');
+    text = `${lines[0]}\n`;
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('user', 'edit', 'after truncation')).rejects.toThrow(/chain is broken/);
+  });
+
+  it('a verify racing an in-flight append never sees the torn two-write state', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    let releaseAnchor!: () => void;
+    let anchorStarted!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseAnchor = resolve; });
+    const started = new Promise<void>((resolve) => { anchorStarted = resolve; });
+    let blockAnchor = false;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => {
+        if (blockAnchor) {
+          anchorStarted();
+          await gate;
+        }
+        anchor = t;
+      },
+    });
+    await log.append('user', 'edit', 'one');
+    blockAnchor = true;
+    const appending = log.append('ai', 'ai.ask', 'two');
+    await started; // log line written, anchor write still in flight
+    const verifying = log.verify();
+    const listing = log.entries();
+    // give a torn read every chance to settle on the half-written state:
+    // verify/entries share the append queue, so neither may resolve
+    // until the anchor write completes
+    let settled = false;
+    void verifying.then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    releaseAnchor();
+    await appending;
+    expect(await verifying).toBe(true);
+    expect((await listing).map((e) => e.seq)).toEqual([1, 2]);
+  });
+
+  it('self-healing covers exactly one lagging line; wider gaps and bad tails still refuse', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => { anchor = t; },
+    });
+    await log.append('user', 'edit', 'one');
+    const anchorAtOne = anchor;
+    await log.append('ai', 'ai.ask', 'two');
+    await log.append('ai', 'ai.result', 'three');
+    // anchor two lines behind: not a single crash window, refuse
+    anchor = anchorAtOne;
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('user', 'edit', 'four')).rejects.toThrow(/chain is broken/);
+    expect(anchor).toBe(anchorAtOne); // refusal must not re-anchor
+
+    // lagging by one but the tail line itself is forged (hash mismatch):
+    // the chain check runs before any re-anchor, so this still refuses
+    const lines = text!.trim().split('\n');
+    const forged = JSON.parse(lines[2]!) as { summary: string };
+    forged.summary = 'rewritten';
+    text = `${[...lines.slice(0, 2), JSON.stringify(forged)].join('\n')}\n`;
+    anchor = `${JSON.stringify({ seq: 2, hash: JSON.parse(lines[1]!).hash })}\n`;
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('user', 'edit', 'four')).rejects.toThrow(/chain is broken/);
+  });
+
+  // P2-5 / W-07 adapter contract: half an anchor, or no read/write at
+  // all, is a construction error — never a silent downgrade.
+  it('rejects half-implemented anchor adapters at construction', () => {
+    const base = { read: async () => null, write: async () => {} };
+    expect(() => new DisclosureLog({ ...base, readAnchor: async () => null })).toThrow(/anchor/i);
+    expect(() => new DisclosureLog({ ...base, writeAnchor: async () => {} })).toThrow(/anchor/i);
+    expect(
+      () => new DisclosureLog({ write: async () => {} } as never),
+    ).toThrow(/read\/write/);
+    expect(
+      () => new DisclosureLog({ read: async () => null } as never),
+    ).toThrow(/read\/write/);
+  });
+
+  // P2-3: a corrupt line converges to "broken", not an uncaught throw
+  // that leaves callers showing a stale chain-ok state.
+  it('a corrupt line makes verify false and append refuse, without throwing from verify', async () => {
+    let text: string | null = null;
+    let anchor: string | null = null;
+    const log = new DisclosureLog({
+      read: async () => text,
+      write: async (t) => { text = t; },
+      readAnchor: async () => anchor,
+      writeAnchor: async (t) => { anchor = t; },
+    });
+    await log.append('user', 'edit', 'one');
+    text = `${text}not json\n`;
+    expect(await log.verify()).toBe(false);
+    await expect(log.entries()).rejects.toThrow(/unreadable/);
+    await expect(log.append('user', 'edit', 'two')).rejects.toThrow(/unreadable|broken/);
+  });
+
   it('exposes no update or delete operation', () => {
     const log = new DisclosureLog(memoryAdapter()) as unknown as Record<string, unknown>;
     for (const name of ['update', 'delete', 'remove', 'edit', 'clear', 'truncate']) {

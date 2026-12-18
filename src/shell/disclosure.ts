@@ -19,6 +19,24 @@
 // a mismatch. Honest limit: someone with write access to both files
 // can still rewrite both consistently (no key/HMAC anchor yet), and a
 // pre-anchor legacy log is anchored at its first append after upgrade.
+//
+// The log and the anchor are two separate meta writes, so they cannot
+// be made atomic through this adapter (a vault folder has no
+// multi-file transaction). Instead the crash window between them is
+// self-healing: if the log write landed but the anchor write failed,
+// the anchor lags the log by exactly one line and still matches the
+// second-to-last hash, with the full chain valid. That exact shape —
+// and only that shape — is re-anchored on the next verify/append
+// instead of refusing forever. Tradeoff, stated plainly: the shape is
+// indistinguishable from someone with write access to the log file
+// alone appending one correctly-hashed forged line, which would then
+// be legitimised by re-anchoring. It is accepted because the entry in
+// the window was reported to its caller as a failed append (a
+// successfully reported entry is always anchored before append
+// resolves), and the alternative was a transient storage failure
+// permanently bricking the workspace. Every other mismatch — edited
+// or deleted history, truncation, an anchor lagging by more than one,
+// a malformed anchor, a corrupt line — still fails closed.
 
 export const DISCLOSURE_FILE = 'whoop-disclosure.jsonl';
 export const DISCLOSURE_ANCHOR_FILE = 'whoop-disclosure-anchor.json';
@@ -40,7 +58,12 @@ export interface DisclosureEntry {
 export interface DisclosureAdapter {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
-  /** tail anchor in a separate store; omit only in tests/legacy adapters */
+  /**
+   * Tail anchor in a separate store. The pair is all-or-nothing:
+   * omitting both is the legacy/tests shape (chain only, no truncation
+   * detection); supplying exactly one is a construction error, never a
+   * silent downgrade.
+   */
   readAnchor?: () => Promise<string | null>;
   writeAnchor?: (text: string) => Promise<void>;
 }
@@ -77,10 +100,31 @@ function hashInput(e: Omit<DisclosureEntry, 'hash'>): string {
 export function parseDisclosure(text: string | null): DisclosureEntry[] {
   if (!text) return [];
   const entries: DisclosureEntry[] = [];
-  for (const line of text.split('\n')) {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     if (!line.trim()) continue;
-    const parsed = JSON.parse(line) as DisclosureEntry;
-    entries.push(parsed);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      throw new Error(`Disclosure log is unreadable: line ${i + 1} is not valid JSON.`);
+    }
+    const e = parsed as Partial<DisclosureEntry> | null;
+    if (
+      !e ||
+      typeof e !== 'object' ||
+      typeof e.seq !== 'number' ||
+      typeof e.ts !== 'string' ||
+      typeof e.actor !== 'string' ||
+      typeof e.kind !== 'string' ||
+      typeof e.summary !== 'string' ||
+      typeof e.prev !== 'string' ||
+      typeof e.hash !== 'string'
+    ) {
+      throw new Error(`Disclosure log is unreadable: line ${i + 1} is not a disclosure entry.`);
+    }
+    entries.push(e as DisclosureEntry);
   }
   return entries;
 }
@@ -166,22 +210,103 @@ export class DisclosureLog {
     private readonly adapter: DisclosureAdapter,
     opts: { now?: () => number; dedupWindowMs?: number } = {},
   ) {
+    // fail closed at construction: an adapter that cannot persist, or
+    // that implements only half the anchor, must never resolve appends
+    // as if the disclosure line had been recorded
+    if (typeof adapter?.read !== 'function' || typeof adapter?.write !== 'function') {
+      throw new Error('Disclosure adapter must provide read/write persistence.');
+    }
+    if (Boolean(adapter.readAnchor) !== Boolean(adapter.writeAnchor)) {
+      throw new Error('Disclosure adapter must provide readAnchor and writeAnchor as a pair, or neither.');
+    }
     this.now = opts.now ?? Date.now;
     this.dedupWindowMs = opts.dedupWindowMs ?? 3000;
   }
 
-  async entries(): Promise<DisclosureEntry[]> {
-    return parseDisclosure(await this.adapter.read());
+  // appends, reads and verifies all share one queue, so a verify can
+  // never observe the torn state between an append's log write and its
+  // anchor write and misreport the chain as broken
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task);
+    this.queue = run.catch(() => {});
+    return run;
   }
 
-  async verify(): Promise<boolean> {
-    const entries = await this.entries();
-    if (!this.adapter.readAnchor) return verifyDisclosure(entries);
-    const anchorText = await this.adapter.readAnchor();
-    const anchor = parseAnchor(anchorText);
-    // a present-but-malformed anchor is tampering/corruption, not legacy
-    if (anchorText && !anchor) return false;
-    return verifyDisclosure(entries, anchor);
+  entries(): Promise<DisclosureEntry[]> {
+    return this.enqueue(async () => parseDisclosure(await this.adapter.read()));
+  }
+
+  verify(): Promise<boolean> {
+    return this.enqueue(async () => {
+      const state = await this.load();
+      if (!state.entries || state.anchorMalformed) return false;
+      const verdict = await this.classify(state.entries, state.anchor);
+      if (verdict === 'broken') return false;
+      if (verdict === 'heal') {
+        // crash window (see header): re-anchor the tail so the
+        // fail-closed edit gate recovers instead of deadlocking; if
+        // the re-anchor write itself fails, stay broken and retry on
+        // the next verify
+        try {
+          await this.writeAnchorFor(state.entries);
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  private async load(): Promise<{
+    existing: string | null;
+    entries: DisclosureEntry[] | null; // null: corrupt line, converged to broken
+    anchor: DisclosureAnchor | null;
+    anchorMalformed: boolean;
+  }> {
+    const existing = await this.adapter.read();
+    let entries: DisclosureEntry[] | null = null;
+    try {
+      entries = parseDisclosure(existing);
+    } catch {
+      entries = null;
+    }
+    let anchor: DisclosureAnchor | null = null;
+    let anchorMalformed = false;
+    if (this.adapter.readAnchor) {
+      const anchorText = await this.adapter.readAnchor();
+      anchor = parseAnchor(anchorText);
+      // a present-but-malformed anchor is tampering/corruption, not legacy
+      anchorMalformed = Boolean(anchorText && !anchor);
+    }
+    return { existing, entries, anchor, anchorMalformed };
+  }
+
+  /**
+   * 'ok' — chain valid and anchor (if any) matches the tail, or no
+   * anchor yet (legacy log, anchored at next append). 'heal' — the
+   * exact crash-window shape: chain valid, anchor lags by exactly one
+   * line and matches the second-to-last hash. Anything else is
+   * 'broken' and fails closed.
+   */
+  private async classify(
+    entries: DisclosureEntry[],
+    anchor: DisclosureAnchor | null,
+  ): Promise<'ok' | 'heal' | 'broken'> {
+    if (!(await verifyDisclosure(entries))) return 'broken';
+    if (!anchor) return 'ok';
+    const tail = entries.length ? entries[entries.length - 1]!.hash : GENESIS;
+    if (anchor.seq === entries.length && anchor.hash === tail) return 'ok';
+    if (anchor.seq === entries.length - 1) {
+      const secondLast = entries.length >= 2 ? entries[entries.length - 2]!.hash : GENESIS;
+      if (anchor.hash === secondLast) return 'heal';
+    }
+    return 'broken';
+  }
+
+  private async writeAnchorFor(entries: DisclosureEntry[]): Promise<void> {
+    if (!this.adapter.writeAnchor) return;
+    const tail = entries.length ? entries[entries.length - 1]!.hash : GENESIS;
+    await this.adapter.writeAnchor(`${JSON.stringify({ seq: entries.length, hash: tail })}\n`);
   }
 
   append(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
@@ -216,20 +341,22 @@ export class DisclosureLog {
 
   // appends are serialised so concurrent edits cannot fork the chain
   private appendNow(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
-    const task = this.queue.then(async () => {
-      const existing = await this.adapter.read();
-      const entries = parseDisclosure(existing);
-      let anchor: DisclosureAnchor | null = null;
-      if (this.adapter.readAnchor) {
-        const anchorText = await this.adapter.readAnchor();
-        anchor = parseAnchor(anchorText);
-        if (anchorText && !anchor) {
-          throw new Error('Disclosure log anchor is unreadable; refusing to append.');
-        }
+    return this.enqueue(async () => {
+      const { existing, entries, anchor, anchorMalformed } = await this.load();
+      if (anchorMalformed) {
+        throw new Error('Disclosure log anchor is unreadable; refusing to append.');
       }
-      if (!(await verifyDisclosure(entries, anchor))) {
+      if (!entries) {
+        throw new Error('Disclosure log is unreadable; refusing to append.');
+      }
+      const verdict = await this.classify(entries, anchor);
+      if (verdict === 'broken') {
         throw new Error('Disclosure log chain is broken; refusing to append.');
       }
+      // 'heal' needs no separate re-anchor write here: this append's
+      // own anchor write covers the previously unanchored tail too,
+      // and if this append fails before that, the state is still the
+      // same healable crash window
       const base: Omit<DisclosureEntry, 'hash'> = {
         seq: entries.length + 1,
         ts: new Date().toISOString(),
@@ -241,14 +368,11 @@ export class DisclosureLog {
       const entry: DisclosureEntry = { ...base, hash: await sha256(hashInput(base)) };
       const prefix = existing && !existing.endsWith('\n') ? `${existing}\n` : (existing ?? '');
       await this.adapter.write(`${prefix}${JSON.stringify(entry)}\n`);
-      // anchor the new tail outside the log file; if this write fails the
-      // append reports failure and the next append refuses on the mismatch
-      if (this.adapter.writeAnchor) {
-        await this.adapter.writeAnchor(`${JSON.stringify({ seq: entry.seq, hash: entry.hash })}\n`);
-      }
+      // anchor the new tail outside the log file; if this write fails
+      // the append reports failure, and the resulting one-line anchor
+      // lag is the self-healing crash window (see header)
+      await this.writeAnchorFor([...entries, entry]);
       return entry;
     });
-    this.queue = task.catch(() => {});
-    return task;
   }
 }

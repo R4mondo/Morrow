@@ -8,7 +8,9 @@ import { vaultIsSynthetic } from './ai';
 import { canvasPages, rowsOfTitle } from './data';
 import { DISCLOSURE_FILE, DisclosureLog } from './disclosure';
 import seed from './seed-vault.json';
-import { openWebDemo, parseSeed, resetWebDemo } from './webDemo';
+import { openWebDemo, parseSeed, resetWebDemo, seedDisclosure } from './webDemo';
+import type { WorkspaceRepository } from '../storage/repository';
+import { WorkspaceSession } from '../storage/session';
 
 let counter = 0;
 const dbName = () => `whoop-test-${++counter}-${Date.now()}`;
@@ -112,6 +114,61 @@ describe('web demo over IndexedDB', () => {
     const entries = await logOf(second.session).entries();
     expect(entries.map((e) => e.kind)).toEqual(['demo.seed']);
     await second.session.close();
+  });
+
+  // W-07: a repository without meta storage must fail loudly, never
+  // resolve as if the disclosure line had been persisted.
+  it('seedDisclosure rejects when the repository has no meta storage', async () => {
+    const repo = {} as WorkspaceRepository;
+    await expect(seedDisclosure(repo)).rejects.toThrow(/meta/);
+  });
+
+  it('a meta-less repository does not open as a persistent seeded demo', async () => {
+    const stub = {
+      load: async () => ({
+        ok: true as const,
+        value: { pages: [], docs: {}, problems: [], unreadable: [], firstRun: true },
+      }),
+      write: async () => {},
+      markInitialized: async () => {},
+      putFiles: async () => [],
+      getFile: async () => null,
+      listFiles: async () => [],
+      deleteFiles: async () => {},
+      close: () => {},
+    } as unknown as WorkspaceRepository;
+    const demo = await openWebDemo({ dbName: dbName(), openRepo: async () => stub });
+    // seeding the disclosure log failed, so the demo must degrade to the
+    // honestly-labelled in-memory mode instead of claiming persistence
+    // with a silently empty log
+    expect(demo.persistent).toBe(false);
+    const entries = await logOf(demo.session).entries();
+    expect(entries.map((e) => e.kind)).toEqual(['demo.seed']);
+    await demo.session.close();
+  });
+
+  // W-07, shell path: session meta accessors must not silently no-op
+  // when the repository cannot persist meta (the shell's disclosure
+  // adapter goes through these).
+  it('session readMeta/writeMeta reject when the repository has no meta storage', async () => {
+    const stub = {
+      load: async () => ({
+        ok: true as const,
+        value: { pages: [], docs: {}, problems: [], unreadable: [], firstRun: true },
+      }),
+      write: async () => {},
+      markInitialized: async () => {},
+      putFiles: async () => [],
+      getFile: async () => null,
+      listFiles: async () => [],
+      deleteFiles: async () => {},
+      close: () => {},
+    } as unknown as WorkspaceRepository;
+    const opened = await WorkspaceSession.open(stub, { delayMs: 0 });
+    if (!opened.ok) throw new Error(opened.error);
+    await expect(opened.value.readMeta(DISCLOSURE_FILE)).rejects.toThrow(/meta/);
+    await expect(opened.value.writeMeta(DISCLOSURE_FILE, 'x\n')).rejects.toThrow(/meta/);
+    await opened.value.close();
   });
 
   it('opens in memory when storage fails, and says it is not persistent', async () => {

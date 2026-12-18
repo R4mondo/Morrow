@@ -59,12 +59,19 @@ export async function parseSeed(): Promise<{ pages: PageMeta[]; docs: Record<str
   return { pages, docs };
 }
 
-async function seedDisclosure(repo: WorkspaceRepository): Promise<void> {
+export async function seedDisclosure(repo: WorkspaceRepository): Promise<void> {
+  // fail closed: a repository without meta storage cannot persist the
+  // disclosure log, so seeding must throw rather than resolve as if
+  // the genesis line had been recorded (openWebDemo then degrades to
+  // the honestly-labelled in-memory demo)
+  if (typeof repo.readMeta !== 'function' || typeof repo.writeMeta !== 'function') {
+    throw new Error('Repository has no meta storage; the disclosure log cannot be persisted.');
+  }
   const log = new DisclosureLog({
-    read: () => repo.readMeta?.(DISCLOSURE_FILE) ?? Promise.resolve(null),
-    write: (text) => repo.writeMeta?.(DISCLOSURE_FILE, text) ?? Promise.resolve(),
-    readAnchor: () => repo.readMeta?.(DISCLOSURE_ANCHOR_FILE) ?? Promise.resolve(null),
-    writeAnchor: (text) => repo.writeMeta?.(DISCLOSURE_ANCHOR_FILE, text) ?? Promise.resolve(),
+    read: () => repo.readMeta(DISCLOSURE_FILE),
+    write: (text) => repo.writeMeta(DISCLOSURE_FILE, text),
+    readAnchor: () => repo.readMeta(DISCLOSURE_ANCHOR_FILE),
+    writeAnchor: (text) => repo.writeMeta(DISCLOSURE_ANCHOR_FILE, text),
   });
   await log.append(
     'system',
@@ -88,7 +95,7 @@ export async function openWebDemo(options: WebDemoOptions = {}): Promise<WebDemo
         removed: [],
       });
       await repo.markInitialized();
-      await repo.writeMeta?.(
+      await repo.writeMeta(
         SEED_MARKER,
         `${JSON.stringify({ version: seed.version, seededAt: new Date().toISOString() })}\n`,
       );

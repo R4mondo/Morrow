@@ -61,9 +61,12 @@ export interface WorkspaceRepository {
   attachState?(getState: () => WorkspaceState): void;
   // where a page's file lives, relative to the storage location
   pathOf?(id: PageId): string | null;
-  // small files of morrow's own beside the pages, such as flashcard progress
-  readMeta?(name: string): Promise<string | null>;
-  writeMeta?(name: string, text: string): Promise<void>;
+  // small files of morrow's own beside the pages, such as flashcard
+  // progress — and the disclosure log, so meta storage is required,
+  // not optional: a repository that cannot persist meta must not open
+  // as if disclosure lines were being recorded
+  readMeta(name: string): Promise<string | null>;
+  writeMeta(name: string, text: string): Promise<void>;
   // how many saves happened on each day, keyed yyyy-mm-dd
   activity?(): Record<string, number>;
   // password protected pages, only storage that writes files supports them

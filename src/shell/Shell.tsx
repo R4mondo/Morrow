@@ -917,6 +917,8 @@ export function Shell({ webDemo }: ShellProps) {
       setEntries(loaded);
       setChainOk(await log.verify());
     } catch (error) {
+      // an unreadable log is a broken chain, not a stale "verified"
+      setChainOk(false);
       setLogError(error instanceof Error ? error.message : String(error));
     }
   };
