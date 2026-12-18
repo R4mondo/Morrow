@@ -18,7 +18,6 @@ export interface ExternalCalendar {
 const FILE = '.morrow/calendars.json';
 // a followed calendar is fetched again once it is this old
 const REFRESH_MS = 60 * 60 * 1000;
-const MAX_EVENTS = 5000;
 let calendars: ExternalCalendar[] = [];
 let loaded: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -31,19 +30,17 @@ function publish(next: ExternalCalendar[]): void {
 function read(raw: unknown): ExternalCalendar[] {
   const list = (raw as { calendars?: unknown } | null)?.calendars;
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 30).flatMap((item: Partial<ExternalCalendar>) =>
+  return list.flatMap((item: Partial<ExternalCalendar>) =>
     item && typeof item.id === 'string' && typeof item.name === 'string' && Array.isArray(item.events)
       ? [
           {
             id: item.id,
             name: item.name.slice(0, 80),
             url: typeof item.url === 'string' ? item.url : null,
-            events: item.events
-              .filter(
-                (event): event is CalendarEvent =>
-                  !!event && typeof event.date === 'string' && typeof event.title === 'string',
-              )
-              .slice(0, MAX_EVENTS),
+            events: item.events.filter(
+              (event): event is CalendarEvent =>
+                !!event && typeof event.date === 'string' && typeof event.title === 'string',
+            ),
             updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
           },
         ]
@@ -91,7 +88,7 @@ function calendarName(text: string, fallback: string): string {
 export async function importCalendarFile(file: File): Promise<number> {
   await loadCalendars();
   const text = await file.text();
-  const events = parseIcs(text).slice(0, MAX_EVENTS);
+  const events = parseIcs(text);
   const name = calendarName(text, file.name.replace(/\.ics$/i, ''));
   await save([...calendars, { id: newId(), name, url: null, events, updatedAt: Date.now() }]);
   return events.length;
@@ -101,7 +98,7 @@ export async function followCalendar(url: string): Promise<number> {
   await loadCalendars();
   if (!desktop?.fetchCalendar) throw new Error('Not available.');
   const text = await desktop.fetchCalendar(url.trim());
-  const events = parseIcs(text).slice(0, MAX_EVENTS);
+  const events = parseIcs(text);
   const fallback = (() => {
     try {
       return new URL(url.replace(/^webcal:/i, 'https:')).hostname;
@@ -130,7 +127,7 @@ export async function refreshCalendars(force = false): Promise<void> {
     calendars.map(async (calendar) => {
       if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS)) return calendar;
       try {
-        const events = parseIcs(await desktop!.fetchCalendar!(calendar.url)).slice(0, MAX_EVENTS);
+        const events = parseIcs(await desktop!.fetchCalendar!(calendar.url));
         changed = true;
         return { ...calendar, events, updatedAt: Date.now() };
       } catch {

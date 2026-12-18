@@ -610,7 +610,8 @@ export function optionsFromValues(from: PropDef, values: PropValue[], newId: () 
       if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
     }
   }
-  return [...names.values()].slice(0, 200).map((name, index) => newOption(name, index, newId));
+  // wave17: no cap — options past it converted their rows to null
+  return [...names.values()].map((name, index) => newOption(name, index, newId));
 }
 
 // picks the most fitting type for a column of text values, used when importing csv files

@@ -77,7 +77,9 @@ export function normalizeAutomations(raw: unknown): Automation[] {
     item === null || typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
       ? item
       : undefined;
-  return raw.slice(0, 50).flatMap((item: unknown) => {
+  // wave17: no count cap — the panel lets the user create past 50,
+  // and slicing here deleted the overflow on the next save
+  return raw.flatMap((item: unknown) => {
     if (!item || typeof item !== 'object') return [];
     const record = item as Record<string, unknown>;
     const when = record.when as Record<string, unknown> | undefined;
@@ -85,8 +87,7 @@ export function normalizeAutomations(raw: unknown): Automation[] {
     if (typeof record.id !== 'string' || !when || !then) return [];
     if (typeof when.prop !== 'string' || typeof then.prop !== 'string') return [];
     const whenValue = value(when.value);
-    const formula =
-      typeof then.formula === 'string' && then.formula.trim() ? then.formula.slice(0, 2000) : null;
+    const formula = typeof then.formula === 'string' && then.formula.trim() ? then.formula : null;
     const thenValue = formula ? null : value(then.value);
     if (whenValue === undefined || thenValue === undefined) return [];
     return [

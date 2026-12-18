@@ -1,6 +1,6 @@
 import { normalizeAutomations } from './automations';
 import { isRecord, validateDoc } from './doc';
-import { normalizeExtra } from './vault/frontmatter';
+import { MANAGED_KEYS, normalizeExtra } from './vault/frontmatter';
 import {
   COLORS,
   MAX_ICON_LENGTH,
@@ -163,9 +163,7 @@ function normalizeProp(raw: Record<string, unknown>): PropDef | null {
         name: nameOf(option.name, ''),
         color: COLORS.includes(option.color as ColorName) ? (option.color as ColorName) : 'gray',
       })),
-    ...(raw.type === 'formula' && typeof raw.formula === 'string'
-      ? { formula: raw.formula.slice(0, 2000) }
-      : {}),
+    ...(raw.type === 'formula' && typeof raw.formula === 'string' ? { formula: raw.formula } : {}),
     ...(raw.display === 'bar' ? { display: 'bar' as const } : {}),
     ...(raw.wrap === true && raw.type === 'text' ? { wrap: true } : {}),
     ...(raw.type === 'relation' && validId(raw.relation) ? { relation: raw.relation as string } : {}),
@@ -321,6 +319,20 @@ export function readWorkspace(version: number, raw: RawWorkspace): Result<Loaded
       continue;
     }
     seen.add(page.id);
+    // wave17: extra keys normalize could not keep (past the cap, or
+    // not plain values) are reported, never silently dropped
+    const rawExtra = isRecord(record) ? record.extra : null;
+    if (
+      isRecord(rawExtra) &&
+      Object.keys(page.extra).length <
+        Object.keys(rawExtra).filter(
+          (key) =>
+            !MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype',
+        ).length
+    )
+      problems.push(
+        `Some properties of "${page.title || 'Untitled'}" could not be kept: too many, or values that are not plain data.`,
+      );
     pages.push(page);
     const doc = migrated.value.docs[page.id];
     if (doc === undefined) continue;

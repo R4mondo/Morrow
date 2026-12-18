@@ -316,16 +316,14 @@ function read(): Preferences {
         : [],
       canvasSizes: readCanvasSizes(parsed.canvasSizes),
       reminders: Array.isArray(parsed.reminders)
-        ? parsed.reminders
-            .filter(
-              (item) =>
-                item &&
-                typeof item.id === 'string' &&
-                typeof item.pageId === 'string' &&
-                typeof item.date === 'string' &&
-                typeof item.at === 'number',
-            )
-            .slice(0, 500)
+        ? parsed.reminders.filter(
+            (item) =>
+              item &&
+              typeof item.id === 'string' &&
+              typeof item.pageId === 'string' &&
+              typeof item.date === 'string' &&
+              typeof item.at === 'number',
+          )
         : [],
       trashDays: ([30, 60, 90] as const).find((days) => days === parsed.trashDays) ?? 0,
       attachmentFolder: ATTACHMENT_LAYOUTS.find((layout) => layout === parsed.attachmentFolder) ?? 'beside',

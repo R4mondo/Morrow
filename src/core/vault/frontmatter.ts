@@ -4,7 +4,10 @@ import { isRecord } from '../doc';
 // frontmatter keys morrow reads and writes, every other key is kept exactly as it was
 export const MANAGED_KEYS = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'cover']);
 const MAX_KEY_LENGTH = 200;
-const MAX_EXTRA_KEYS = 200;
+// wave17: generous for real frontmatter; past it a workspace load
+// reports the truncation instead of dropping keys silently, and an
+// edit command preserves unchanged values verbatim (see commands.ts)
+const MAX_EXTRA_KEYS = 2000;
 
 // the frontmatter key matching a property name, its exact spelling first, then ignoring case like obsidian
 export function findKey(data: Record<string, unknown>, name: string): string | undefined {
@@ -18,7 +21,7 @@ export function normalizeExtra(raw: unknown): Record<string, unknown> {
   if (!isRecord(raw)) return {};
   const out: Record<string, unknown> = {};
   // wave6: classification/synthetic stamps are processed first so the
-  // 200-key cap can never truncate an L3 stamp away in a backup
+  // key cap can never truncate an L3 stamp away in a backup
   const entries = Object.entries(raw).sort(([a], [b]) => {
     const rank = (k: string) => (['classification', 'synthetic'].includes(k.toLowerCase()) ? 0 : 1);
     return rank(a) - rank(b);

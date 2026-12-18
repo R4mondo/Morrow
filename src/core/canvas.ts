@@ -54,11 +54,11 @@ function readStrokes(raw: unknown): { strokes: CanvasStroke[]; kept: unknown[] }
       kept.push(item);
       continue;
     }
-    const head = item.points.slice(0, MAX_POINTS * 2);
-    const tail = [
-      ...item.points.slice(MAX_POINTS * 2),
-      ...(Array.isArray(item.keptPoints) ? item.keptPoints : []),
-    ];
+    // wave17: kept points are candidates again — if the stroke now
+    // fits under the cap they promote back into the visible points
+    const all = [...item.points, ...(Array.isArray(item.keptPoints) ? item.keptPoints : [])];
+    const head = all.slice(0, MAX_POINTS * 2);
+    const tail = all.slice(MAX_POINTS * 2);
     const points = head.filter(
       (value): value is number => typeof value === 'number' && Number.isFinite(value),
     );
@@ -167,9 +167,17 @@ const color = (value: unknown): string | undefined =>
 export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null): CanvasData | null {
   if (!isRecord(raw)) return null;
   const nodes: CanvasNode[] = [];
-  const keptNodes: unknown[] = Array.isArray(raw.keptNodes) ? [...raw.keptNodes] : [];
+  const keptNodes: unknown[] = [];
   const ids = new Set<string>();
-  for (const item of Array.isArray(raw.nodes) ? raw.nodes : []) {
+  // wave17: kept items are candidates again, after the visible ones —
+  // once deletions bring the total under the caps they promote back
+  // into view; unknown types, duplicate ids and dangling edges fail
+  // the same checks as before and stay kept
+  const nodeCandidates = [
+    ...(Array.isArray(raw.nodes) ? raw.nodes : []),
+    ...(Array.isArray(raw.keptNodes) ? raw.keptNodes : []),
+  ];
+  for (const item of nodeCandidates) {
     if (
       nodes.length >= MAX_NODES ||
       !isRecord(item) ||
@@ -205,8 +213,10 @@ export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null
       const label = str(item.label);
       node = { ...base, type: 'group', ...(label ? { label } : {}) };
     } else if (item.type === 'drawing') {
-      const { strokes, kept } = readStrokes(item.strokes);
-      const keptStrokes = [...kept, ...(Array.isArray(item.keptStrokes) ? item.keptStrokes : [])];
+      const { strokes, kept: keptStrokes } = readStrokes([
+        ...(Array.isArray(item.strokes) ? item.strokes : []),
+        ...(Array.isArray(item.keptStrokes) ? item.keptStrokes : []),
+      ]);
       if (strokes.length)
         node = {
           ...base,
@@ -223,9 +233,13 @@ export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null
     nodes.push(node);
   }
   const edges: CanvasEdge[] = [];
-  const keptEdges: unknown[] = Array.isArray(raw.keptEdges) ? [...raw.keptEdges] : [];
+  const keptEdges: unknown[] = [];
   const edgeIds = new Set<string>();
-  for (const item of Array.isArray(raw.edges) ? raw.edges : []) {
+  const edgeCandidates = [
+    ...(Array.isArray(raw.edges) ? raw.edges : []),
+    ...(Array.isArray(raw.keptEdges) ? raw.keptEdges : []),
+  ];
+  for (const item of edgeCandidates) {
     if (
       edges.length >= MAX_NODES * 2 ||
       !isRecord(item) ||

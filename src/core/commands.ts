@@ -1,6 +1,6 @@
 // every workspace change goes through here, pure and never throwing
 import { validateDoc } from './doc';
-import { normalizeExtra, normalizeTag } from './vault/frontmatter';
+import { MANAGED_KEYS, normalizeExtra, normalizeTag } from './vault/frontmatter';
 import { normalizeDatabase } from './migrations';
 import { emptyDoc, MAX_ICON_LENGTH, MAX_TITLE_LENGTH, newPageMeta, PAGE_KINDS, validCover } from './model';
 import type { DatabaseDef, DocNode, PageId, PageKind, PageMeta, PropValue, WorkspaceState } from './model';
@@ -216,7 +216,12 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (page.value.kind === command.kind) return unchanged(state);
       const database =
         command.kind === 'database' ? (page.value.database ?? { properties: [], views: [] }) : null;
-      return updatePage(state, { ...clearSynthetic(page.value), kind: command.kind, database, updatedAt: command.now });
+      return updatePage(state, {
+        ...clearSynthetic(page.value),
+        kind: command.kind,
+        database,
+        updatedAt: command.now,
+      });
     }
     case 'page.setProperties': {
       const page = requirePage(state, command.id);
@@ -247,7 +252,22 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
         }
         next.properties = properties;
       }
-      if (command.extra !== undefined) next.extra = normalizeExtra(command.extra);
+      if (command.extra !== undefined) {
+        next.extra = normalizeExtra(command.extra);
+        // wave17: values the caller passed through unchanged from the
+        // page itself ride verbatim — normalize caps (key count, list
+        // length, nesting) must not delete frontmatter the vault file
+        // already had when an unrelated property is edited. New or
+        // changed values still go through normalize, and a key the
+        // caller omitted stays deleted.
+        for (const [key, value] of Object.entries(command.extra ?? {})) {
+          if (MANAGED_KEYS.has(key) || key === '__proto__' || key === 'constructor' || key === 'prototype')
+            continue;
+          if (!Object.hasOwn(page.value.extra, key)) continue;
+          if (JSON.stringify(value) !== JSON.stringify(page.value.extra[key])) continue;
+          if (JSON.stringify(next.extra[key]) !== JSON.stringify(value)) next.extra[key] = value;
+        }
+      }
       // properties-only field edit is a content edit (B-13); an explicit
       // extra replacement is the caller stating the frontmatter as-is
       const fieldsChanged =
@@ -445,7 +465,11 @@ export function clearSynthetic(page: PageMeta): PageMeta {
   // case-variant keys in extra/properties and l0-l3 tags — or an
   // edited page keeps an explicit low level under a variant spelling
   const claimed = Object.entries(page.extra).some(
-    ([k, v]) => k.toLowerCase() === 'synthetic' && String(v ?? '').trim().toLowerCase() === 'true',
+    ([k, v]) =>
+      k.toLowerCase() === 'synthetic' &&
+      String(v ?? '')
+        .trim()
+        .toLowerCase() === 'true',
   );
   if (!claimed) return page;
   const drop = (bag: Record<string, unknown>) =>

@@ -21,7 +21,7 @@ function read(raw: unknown): SidebarSection[] {
   if (!raw || typeof raw !== 'object') return [];
   const list = (raw as { sections?: unknown }).sections;
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 50).flatMap((item: Partial<SidebarSection>) =>
+  return list.flatMap((item: Partial<SidebarSection>) =>
     item && typeof item.id === 'string' && typeof item.name === 'string'
       ? [
           {
@@ -29,7 +29,7 @@ function read(raw: unknown): SidebarSection[] {
             name: item.name.slice(0, 60),
             hidden: item.hidden === true,
             pages: Array.isArray(item.pages)
-              ? item.pages.filter((id): id is string => typeof id === 'string').slice(0, 500)
+              ? item.pages.filter((id): id is string => typeof id === 'string')
               : [],
           },
         ]
