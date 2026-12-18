@@ -99,7 +99,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const title = normalizeTitle(command.title);
       if (title === page.value.title) return unchanged(state);
-      return updatePage(state, { ...page.value, title, updatedAt: command.now });
+      return updatePage(state, clearSynthetic({ ...page.value, title, updatedAt: command.now }));
     }
     case 'page.setIcon': {
       const page = requirePage(state, command.id);
@@ -117,7 +117,9 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const doc = validateDoc(command.doc);
       if (!doc.ok) return doc;
-      const next = withChanges(state, { pages: [{ ...page.value, updatedAt: command.now }] });
+      const changed = JSON.stringify(state.docs[command.id] ?? null) !== JSON.stringify(doc.value);
+      const edited = changed ? clearSynthetic(page.value) : page.value;
+      const next = withChanges(state, { pages: [{ ...edited, updatedAt: command.now }] });
       return setDocs(next, { [command.id]: doc.value });
     }
     case 'page.setFavorite': {
@@ -172,7 +174,9 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       const doc = state.docs[command.pageId];
       const next = doc ? setTaskChecked(doc, command.index, command.checked === true) : null;
       if (!next) return fail('That checklist item no longer exists.');
-      const withPage = withChanges(state, { pages: [{ ...page.value, updatedAt: command.now }] });
+      const withPage = withChanges(state, {
+        pages: [{ ...clearSynthetic(page.value), updatedAt: command.now }],
+      });
       return setDocs(withPage, { [command.pageId]: next });
     }
     case 'pages.insert':
@@ -223,7 +227,9 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
         else if (validValue(value)) properties[key] = value;
         else return fail('Invalid property value.');
       }
-      return updatePage(state, { ...page.value, properties, updatedAt: command.now });
+      const changed = JSON.stringify(properties) !== JSON.stringify(page.value.properties);
+      const edited = changed ? clearSynthetic({ ...page.value, properties }) : { ...page.value, properties };
+      return updatePage(state, { ...edited, updatedAt: command.now });
     }
     case 'page.setFields': {
       const page = requirePage(state, command.id);
@@ -240,7 +246,12 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
         next.properties = properties;
       }
       if (command.extra !== undefined) next.extra = normalizeExtra(command.extra);
-      return updatePage(state, next);
+      // properties-only field edit is a content edit (B-13); an explicit
+      // extra replacement is the caller stating the frontmatter as-is
+      const fieldsChanged =
+        command.properties !== undefined &&
+        JSON.stringify(next.properties) !== JSON.stringify(page.value.properties);
+      return updatePage(state, command.extra === undefined && fieldsChanged ? clearSynthetic(next) : next);
     }
     case 'database.set': {
       const page = requirePage(state, command.id);
@@ -414,6 +425,29 @@ function checkParent(state: WorkspaceState, parentId: PageId | null): Result<nul
 function requirePage(state: WorkspaceState, id: PageId): Result<PageMeta> {
   const page = typeof id === 'string' ? state.pages[id] : undefined;
   return page ? ok(page) : fail('That page no longer exists.');
+}
+
+/**
+ * B-13: a synthetic seed page that gets edited is no longer synthetic
+ * material — pasted real text must not ride out under the seed's
+ * synthetic + classification stamp. Content edits (doc, title,
+ * properties) therefore clear both markings, in extra and in
+ * properties, so the page falls back to unmarked L3 and the vault
+ * stops being synthetic until reset/reseed. Pages that never claimed
+ * synthetic keep an explicit classification untouched. A no-op doc
+ * save (editor round-trip) is not an edit and keeps the marking.
+ */
+function clearSynthetic(page: PageMeta): PageMeta {
+  const claimed =
+    page.extra.synthetic === true ||
+    String(page.extra.synthetic ?? '').trim().toLowerCase() === 'true';
+  if (!claimed) return page;
+  const extra = { ...page.extra };
+  delete extra.synthetic;
+  delete extra.classification;
+  const properties = { ...page.properties };
+  delete properties.classification;
+  return { ...page, extra, properties };
 }
 
 function updatePage(state: WorkspaceState, page: PageMeta): Result<Applied> {

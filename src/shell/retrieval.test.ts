@@ -233,7 +233,8 @@ describe('docsFromWorkspace adapter', () => {
     };
     const docs = docsFromWorkspace(state);
     expect(docs.find((d) => d.id === 'secret')?.metadata).toMatchObject({ level: 'L3', synthetic: false });
-    expect(docs.find((d) => d.id === 'demo')?.metadata).toMatchObject({ level: 'L2', synthetic: true });
+    // W-03: synthetic flag inside a mixed (real) vault does not downgrade
+    expect(docs.find((d) => d.id === 'demo')?.metadata).toMatchObject({ level: 'L3', synthetic: true });
     expect(docs.find((d) => d.id === 'pub')?.metadata).toMatchObject({ level: 'L1' });
     // a classify callback cannot blank the level out
     const blanked = docsFromWorkspace(state, () => ({ level: undefined }));

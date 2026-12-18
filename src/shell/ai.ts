@@ -19,9 +19,10 @@
 //      egress door: the level handed to it is the highest classification
 //      of the retrieved passages, the quoted passage (if any) and the
 //      question itself. L3 never goes to the cloud, with no synthetic
-//      exception: synthetic demo material is classified L2 per page
-//      (frontmatter `synthetic: true`, no explicit L3), and one synthetic
-//      page releases only itself, never the whole vault.
+//      exception: synthetic demo material is classified L2 only when
+//      the whole vault is synthetic (every live page flagged, no
+//      explicit L3) — a page's own `synthetic: true` claim inside a
+//      real vault releases nothing (W-03).
 //   3. Every call appends two disclosure lines (ai.ask intent, ai.result)
 //      to the append-only hash-chained log, whatever the outcome —
 //      answered, fallback, blocked, or failed. If the intent line cannot
@@ -105,16 +106,21 @@ export function pageIsSynthetic(page: PageMeta): boolean {
 
 /**
  * The classification a page's material carries out of the vault.
- * Synthetic demo material is L2 (M0 decision), but only page by page:
+ * Synthetic demo material is L2 (M0 decision), but the downgrade's
+ * source root is the whole vault, never the page's own say-so (W-03):
  * a page flagged `synthetic: true` with no explicit classification is
- * L2; an explicit classification always wins (explicit L3 stays L3
- * even on a synthetic page); anything unmarked is L3. One synthetic
- * page in a real vault therefore releases only its own passages.
+ * L2 only when `state` is given and vaultIsSynthetic(state) — every
+ * live page flagged. Inside a real vault (or with no vault context)
+ * the same flag is just writable frontmatter, imported or pasted, and
+ * the page stays L3. An explicit classification always wins (explicit
+ * L3 stays L3 even on a synthetic page); anything unmarked is L3.
+ * This replaces the old per-page release: one synthetic page in a
+ * real vault no longer releases even itself.
  */
-export function effectiveLevel(page: PageMeta): DataLevel {
+export function effectiveLevel(page: PageMeta, state?: WorkspaceState): DataLevel {
   const explicit = explicitLevel(page);
   if (explicit) return explicit;
-  return pageIsSynthetic(page) ? 'L2' : 'L3';
+  return pageIsSynthetic(page) && state !== undefined && vaultIsSynthetic(state) ? 'L2' : 'L3';
 }
 
 /**
@@ -197,7 +203,7 @@ export function retrieve(state: WorkspaceState, question: string, limit = 5): Pa
           title,
           anchor: block.anchor,
           text: block.text.slice(0, 600),
-          level: effectiveLevel(page),
+          level: effectiveLevel(page, state),
           synthetic: pageIsSynthetic(page),
           score,
         });
@@ -287,7 +293,7 @@ export function quoteLevel(state: WorkspaceState, quote?: AskQuote): DataLevel |
   if (!quote?.text.trim()) return null;
   const page = quote.pageId ? state.pages[quote.pageId] : undefined;
   if (!page || page.trashedAt !== null) return 'L3';
-  return effectiveLevel(page);
+  return effectiveLevel(page, state);
 }
 
 // NFKC first, so full-width Latin (ｓｅｔｔｌｅｍｅｎｔ) folds to ASCII
@@ -329,7 +335,7 @@ export function questionLevel(state: WorkspaceState, question: string): DataLeve
   for (let i = 0; i + 6 <= qSpaceless.length; i++) windows.add(qSpaceless.slice(i, i + 6));
   if (shingles.size === 0 && windows.size === 0) return 'L1';
   for (const page of livePages(state)) {
-    if (effectiveLevel(page) !== 'L3') continue;
+    if (effectiveLevel(page, state) !== 'L3') continue;
     const body = docText(state.docs[page.id]);
     const props = Object.values(page.properties).filter((v) => typeof v === 'string').join(' ');
     const hay = normaliseWords(`${body} ${props}`).join(' ');
@@ -459,9 +465,15 @@ export async function askAi(opts: {
   const quotePage = opts.quote?.pageId ? state.pages[opts.quote.pageId] : undefined;
   const quoteSynthetic =
     !opts.quote?.text.trim() ||
-    (!!quotePage && pageIsSynthetic(quotePage) && effectiveLevel(quotePage) !== 'L3');
+    (!!quotePage && pageIsSynthetic(quotePage) && effectiveLevel(quotePage, state) !== 'L3');
+  // labelling needs the same source root as the downgrade: flagged
+  // sources inside a real vault are not synthetic demo data, however
+  // their frontmatter reads (explicit-L2 forgery included)
   const allSynthetic =
-    sources.length > 0 && sources.every((p) => p.synthetic && p.level !== 'L3') && quoteSynthetic;
+    vaultIsSynthetic(state) &&
+    sources.length > 0 &&
+    sources.every((p) => p.synthetic && p.level !== 'L3') &&
+    quoteSynthetic;
   const syntheticNote = allSynthetic ? ' · synthetic demo data' : '';
 
   // intent line first: even a blocked or failed call is on the record,
@@ -520,8 +532,9 @@ export async function askAi(opts: {
   // the disclosed per-send approval for synthetic L2. A page that merely
   // declares itself synthetic inside a real vault (imported, pasted, or
   // edited seed material) does not satisfy it — the whole vault must be
-  // synthetic page by page. Real L2 material has no review sheet yet,
-  // so it is not confirmed and the gateway refuses.
+  // synthetic page by page, and since W-03 such a page classifies L3
+  // outright. Real L2 material has no review sheet yet, so it is not
+  // confirmed and the gateway refuses.
   const confirmed = mode === 'demo' && allSynthetic && vaultIsSynthetic(state);
 
   try {

@@ -188,6 +188,38 @@ describe('content', () => {
     ).toBe(false);
   });
 
+  it('editing a synthetic seed page clears synthetic + classification (B-13)', () => {
+    const base = run(emptyWorkspace(), create('a'));
+    const seeded: WorkspaceState = {
+      pages: {
+        a: {
+          ...base.pages.a!,
+          extra: { synthetic: true, classification: 'L2', keep: 'yes' },
+          properties: { classification: 'L2' },
+        },
+      },
+      docs: { a: paragraph('synthetic wording') },
+    };
+    // a no-op save keeps the marking; a real edit drops it, so pasted
+    // real text cannot ride out under the seed's synthetic L2 stamp
+    const noop = run(seeded, { type: 'page.setDoc', id: 'a', doc: paragraph('synthetic wording'), now: 2 });
+    expect(noop.pages.a!.extra).toMatchObject({ synthetic: true, classification: 'L2' });
+    const edited = run(seeded, { type: 'page.setDoc', id: 'a', doc: paragraph('pasted real wording'), now: 3 });
+    expect(edited.pages.a!.extra).toEqual({ keep: 'yes' });
+    expect(edited.pages.a!.properties).toEqual({});
+    const renamed = run(seeded, { type: 'page.rename', id: 'a', title: 'Real title', now: 4 });
+    expect(renamed.pages.a!.extra).toEqual({ keep: 'yes' });
+    const props = run(seeded, { type: 'page.setProperties', id: 'a', values: { amount: 5 }, now: 5 });
+    expect(props.pages.a!.extra).toEqual({ keep: 'yes' });
+    // a page that never claimed synthetic keeps its explicit classification
+    const plain: WorkspaceState = {
+      pages: { a: { ...base.pages.a!, extra: { classification: 'L2' } } },
+      docs: { a: paragraph('x') },
+    };
+    const plainEdited = run(plain, { type: 'page.setDoc', id: 'a', doc: paragraph('y'), now: 6 });
+    expect(plainEdited.pages.a!.extra).toEqual({ classification: 'L2' });
+  });
+
   it('duplicates a page next to the original with copied content', () => {
     const state = run(
       emptyWorkspace(),

@@ -218,8 +218,10 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
       },
     };
     expect(vaultIsSynthetic(state)).toBe(false);
-    expect(effectiveLevel(state.pages.template!)).toBe('L2');
-    expect(effectiveLevel(state.pages.secret!)).toBe('L3');
+    // W-03: a self-declared synthetic page inside a real vault is L3 —
+    // synthetic downgrade needs the whole vault as its source root
+    expect(effectiveLevel(state.pages.template!, state)).toBe('L3');
+    expect(effectiveLevel(state.pages.secret!, state)).toBe('L3');
     const log = memoryLog();
     const result = await askAi({
       state, question: 'What is the settlement reserve figure?', mode: 'demo', log, config: cloud, fetchImpl: noFetch,
@@ -240,9 +242,26 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     expect(cloudBlocked('demo', retrieve(state, 'settlement reserve figure'))).not.toHaveLength(0);
   });
 
-  it('explicit L3 stays L3 even on a synthetic page; synthetic unmarked is L2', () => {
+  it('explicit L3 stays L3 even on a synthetic page; synthetic needs a synthetic vault', () => {
     expect(effectiveLevel(page('a', 'A', { synthetic: true, classification: 'L3' }))).toBe('L3');
-    expect(effectiveLevel(page('b', 'B', { synthetic: true }))).toBe('L2');
+    // no vault context: a page's own synthetic claim proves nothing (W-03)
+    expect(effectiveLevel(page('b', 'B', { synthetic: true }))).toBe('L3');
+    const demo: WorkspaceState = {
+      pages: { b: page('b', 'B', { synthetic: true }), c: page('c', 'C', { synthetic: 'TRUE' }) },
+      docs: { b: doc('Synthetic invoice wording.'), c: doc('Synthetic order wording.') },
+    };
+    expect(vaultIsSynthetic(demo)).toBe(true);
+    expect(effectiveLevel(demo.pages.b!, demo)).toBe('L2');
+    // one unmarked page added: vault stops being synthetic, downgrade ends
+    const mixed: WorkspaceState = {
+      pages: { ...demo.pages, real: page('real', 'Real Note') },
+      docs: { ...demo.docs, real: doc('Real client wording.') },
+    };
+    expect(vaultIsSynthetic(mixed)).toBe(false);
+    expect(effectiveLevel(mixed.pages.b!, mixed)).toBe('L3');
+    expect(retrieve(mixed, 'synthetic invoice wording')[0]?.level).toBe('L3');
+    expect(quoteLevel(mixed, { text: 'Synthetic invoice wording.', pageId: 'b' })).toBe('L3');
+    expect(quoteLevel(demo, { text: 'Synthetic invoice wording.', pageId: 'b' })).toBe('L2');
     expect(effectiveLevel(page('c', 'C', { synthetic: true, classification: 'L1' }))).toBe('L1');
     expect(effectiveLevel(page('d', 'D'))).toBe('L3');
     // unparseable explicit classification fails closed, synthetic or not
@@ -480,7 +499,30 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
       log: memoryLog(), config: cloud, fetchImpl: noFetch,
     });
     expect(result.status).toBe('blocked');
-    expect(result.provenance).toContain('L2');
+    // W-03: the forged synthetic page is L3 now, not unconfirmed L2
+    expect(result.provenance).toContain('L3');
+  });
+
+  it('synthetic labelling needs a synthetic vault, not synthetic-flagged sources (B2 P2)', async () => {
+    // explicit L2 + synthetic flag forged into a real vault: level stays
+    // the explicit L2, but nothing may call it synthetic demo data
+    const state: WorkspaceState = {
+      pages: {
+        home: page('home', 'Home'),
+        forged: page('forged', 'Invoice INV-9', { synthetic: true, classification: 'L2' }),
+      },
+      docs: {
+        home: doc('Real case vault.'),
+        forged: doc('Invoice INV-9 wording pasted from a real file.'),
+      },
+    };
+    const log = memoryLog();
+    const result = await askAi({
+      state, question: 'What invoice INV-9 wording is there?', mode: 'demo',
+      log, config: readAiConfig({}), fetchImpl: noFetch,
+    });
+    expect(result.provenance).not.toContain('synthetic data only');
+    expect((await log.entries())[0]!.summary).not.toContain('synthetic demo data');
   });
 
   it('disclosure summary withholds L2/L3 question and quote text, quotes L1', async () => {

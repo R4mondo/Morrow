@@ -796,11 +796,11 @@ export function docsFromWorkspace(
       metadata: (() => {
         const metadata: Record<string, unknown> = {
           parentTitle: parent ? displayTitle(parent) : undefined,
-          level: effectiveLevel(page),
+          level: effectiveLevel(page, state),
           synthetic: pageIsSynthetic(page),
           ...(classify?.(page) ?? {}),
         };
-        if (metadata.level === undefined || metadata.level === null) metadata.level = effectiveLevel(page);
+        if (metadata.level === undefined || metadata.level === null) metadata.level = effectiveLevel(page, state);
         return metadata;
       })(),
     });
