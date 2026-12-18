@@ -18,6 +18,24 @@ import type { DocNode } from '../../core/model';
  */
 export function syncExternalContent(editor: Editor, content: unknown): void {
   if (editor.isDestroyed) return;
+  // wave13: an outside write landing the identical doc (no-op assistant
+  // edit, another view re-saving) is not a new baseline — recreating
+  // state for it cleared the undo stack and ate the user's ctrl+z for
+  // typing that had nothing to do with the sync
+  try {
+    // key order differs between writers, so compare canonically
+    const canonical = (value: unknown): string =>
+      JSON.stringify(value, (_key, v: unknown) =>
+        v && typeof v === 'object' && !Array.isArray(v)
+          ? Object.fromEntries(
+              Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
+            )
+          : v,
+      ) ?? '';
+    if (canonical(content) === canonical(editor.getJSON())) return;
+  } catch {
+    // unserialisable content goes through the sync below as before
+  }
   editor.chain().setMeta('addToHistory', false).setContent(content as never, { emitUpdate: false }).run();
   const { doc, selection, plugins } = editor.state;
   editor.view.updateState(EditorState.create({ doc, selection, plugins }));
@@ -39,10 +57,15 @@ export function mergeExternalDoc(base: DocNode, local: DocNode, external: DocNod
   const localBlocks = local.content ?? [];
   const externalBlocks = external.content ?? [];
   const key = (block: DocNode) => JSON.stringify(block);
-  // LCS is quadratic in block count; past a cap keep every local block and
-  // append external blocks that are new against both base and local —
+  const localMatch = lcsMatches(baseBlocks.map(key), localBlocks.map(key));
+  const externalMatch = lcsMatches(baseBlocks.map(key), externalBlocks.map(key));
+  // wave13: alignment is match-count-bound, not block-count-quadratic
+  // (see lcsMatches), so large docs merge properly — external deletions
+  // apply. Only a duplicate-heavy doc, where identical blocks make the
+  // match count itself quadratic, still falls back: keep every local
+  // block and append external blocks new against both base and local —
   // deletions go unapplied rather than either side being silently eaten
-  if (baseBlocks.length * Math.max(localBlocks.length, externalBlocks.length) > 4_000_000) {
+  if (!localMatch || !externalMatch) {
     const known = new Set([...baseBlocks, ...localBlocks].map(key));
     return {
       ...external,
@@ -50,8 +73,6 @@ export function mergeExternalDoc(base: DocNode, local: DocNode, external: DocNod
       content: [...localBlocks, ...externalBlocks.filter((block) => !known.has(key(block)))],
     };
   }
-  const localMatch = lcsMatches(baseBlocks.map(key), localBlocks.map(key));
-  const externalMatch = lcsMatches(baseBlocks.map(key), externalBlocks.map(key));
 
   const merged: DocNode[] = [];
   let b = 0;
@@ -117,24 +138,83 @@ export function mergeExternalDoc(base: DocNode, local: DocNode, external: DocNod
   return { ...external, type: 'doc', content: merged };
 }
 
-/** LCS alignment as base-index -> other-index for identical blocks. */
-function lcsMatches(base: string[], other: string[]): Map<number, number> {
-  const n = base.length;
-  const m = other.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      dp[i]![j] = base[i] === other[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-  const matches = new Map<number, number>();
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (base[i] === other[j]) {
-      matches.set(i, j);
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
-    else j++;
+/**
+ * LCS alignment as base-index -> other-index for identical blocks.
+ * Wave13: the DP table was quadratic in block count, so past ~2000
+ * blocks the merge fell back and external deletions silently stopped
+ * applying. Reducing to a longest increasing subsequence over match
+ * positions (each base block's positions in `other`, descending, so a
+ * strictly increasing run picks at most one match per base block) is
+ * O(K log K) in the match count K — near-linear for real documents,
+ * whose blocks are mostly distinct. K itself is quadratic only when
+ * many blocks are identical duplicates; past the cap this returns
+ * null and the caller falls back without eating either side.
+ */
+function lcsMatches(base: string[], other: string[]): Map<number, number> | null {
+  // moderate docs keep the exact DP alignment (its tie-breaking pairs
+  // duplicate blocks the way wave12's merge chunks expect); LIS
+  // tie-breaking among duplicates can pick different anchors
+  if (base.length * other.length <= 4_000_000) {
+    const n = base.length;
+    const m = other.length;
+    const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        dp[i]![j] =
+          base[i] === other[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    const matches = new Map<number, number>();
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (base[i] === other[j]) {
+        matches.set(i, j);
+        i++;
+        j++;
+      } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
+      else j++;
+    }
+    return matches;
   }
+  const positions = new Map<string, number[]>();
+  other.forEach((blockKey, index) => {
+    const list = positions.get(blockKey);
+    if (list) list.push(index);
+    else positions.set(blockKey, [index]);
+  });
+  let matchCount = 0;
+  for (const blockKey of base) {
+    matchCount += positions.get(blockKey)?.length ?? 0;
+    if (matchCount > 4_000_000) return null;
+  }
+  const seqPos = new Int32Array(matchCount);
+  const seqBase = new Int32Array(matchCount);
+  let at = 0;
+  base.forEach((blockKey, baseIndex) => {
+    const list = positions.get(blockKey);
+    if (!list) return;
+    for (let k = list.length - 1; k >= 0; k--) {
+      seqPos[at] = list[k]!;
+      seqBase[at] = baseIndex;
+      at++;
+    }
+  });
+  // patience LIS (strictly increasing positions), predecessor-linked
+  const tails: number[] = []; // seq indices, seqPos[tails[i]] increasing
+  const prev = new Int32Array(matchCount).fill(-1);
+  for (let i = 0; i < matchCount; i++) {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (seqPos[tails[mid]!]! < seqPos[i]!) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prev[i] = tails[lo - 1]!;
+    if (lo === tails.length) tails.push(i);
+    else tails[lo] = i;
+  }
+  const matches = new Map<number, number>();
+  for (let i = tails.length ? tails[tails.length - 1]! : -1; i !== -1; i = prev[i]!)
+    matches.set(seqBase[i]!, seqPos[i]!);
   return matches;
 }

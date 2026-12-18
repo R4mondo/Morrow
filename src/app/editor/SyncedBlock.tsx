@@ -78,28 +78,50 @@ export function SyncedBlock({
     },
   });
 
-  const save = (blocks: DocNode[]) => {
-    committed.current = { type: 'doc', content: blocks };
+  const save = (blocks: DocNode[], updateEditor = true) => {
     const source = getState().docs[sourceId];
     if (!source) return;
-    const next = replaceAnchorSlice(source, anchorRef.current, blocks);
+    // wave13: an external change that arrived while this block was
+    // focused/composing was gated out of the sync below, so replacing
+    // the slice with the stale editor content silently overwrote it in
+    // the source page. Merge against the slice as it stands now.
+    const slice = anchorSlice(source, anchorRef.current);
+    const merged = slice
+      ? mergeExternalDoc(committed.current, { type: 'doc', content: blocks }, slice)
+      : { type: 'doc', content: blocks };
+    const mergedBlocks = merged.content ?? [];
+    const next = replaceAnchorSlice(source, anchorRef.current, mergedBlocks);
     if (!next) return;
     writing.current = true;
     run({ type: 'page.setDoc', id: sourceId, doc: next, now: Date.now() });
     writing.current = false;
+    if (JSON.stringify(mergedBlocks) === JSON.stringify(blocks)) {
+      committed.current = merged;
+    } else if (updateEditor && editor && !editor.isDestroyed && !editor.view.composing) {
+      // the editor must show the merged slice: leaving it stale would
+      // make the next save read the external blocks as locally deleted
+      committed.current = merged;
+      syncExternalContent(editor, merged);
+    }
+    // while composing the old base is kept, so the next save re-merges
+    // instead of treating the external blocks as a local deletion
     // a heading renamed here is still the part shown, the link follows its new name
     if (!isBlockAnchor(anchorRef.current)) {
-      const heading = blocks[0];
+      const heading = mergedBlocks[0];
       const name = heading?.type === 'heading' ? inlineText(heading).trim() : '';
       if (name && name !== anchorRef.current) setAnchor(name);
     }
   };
 
-  // changes made to the block elsewhere show here, unless this is where it is being typed in
+  // changes made to the block elsewhere show here. Wave13: focus alone
+  // no longer gates this — an external change landing while the block
+  // was focused-but-idle used to be ignored, then overwritten by the
+  // next stale save. Pending typing merges (below); only an active IME
+  // composition defers, and save() merges that case instead.
   useEffect(() => {
     if (!editor) return;
     return getSession().subscribe(() => {
-      if (writing.current || editor.isDestroyed || editor.isFocused) return;
+      if (writing.current || editor.isDestroyed || editor.view.composing) return;
       const slice = anchorSlice(getState().docs[sourceId] ?? { type: 'doc' }, anchorRef.current);
       if (!slice) return;
       if (JSON.stringify(slice.content ?? []) === JSON.stringify(editor.getJSON().content ?? []))
@@ -125,7 +147,7 @@ export function SyncedBlock({
         clearTimeout(timer.current);
         timer.current = null;
         if (editor && !editor.isDestroyed)
-          save((editor.getJSON().content ?? []) as DocNode[]);
+          save((editor.getJSON().content ?? []) as DocNode[], false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
