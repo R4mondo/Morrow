@@ -191,6 +191,23 @@ export class VaultRepository implements WorkspaceRepository {
     const state = batch.state ?? this.lastState;
     if (!state) throw new Error('Nothing to write yet.');
     this.lastState = state;
+    // second layer behind the session guard: a locked page's file is never rewritten from a plain
+    // doc, an encrypted page without its key in memory has no way to be written safely, and a
+    // version of an encrypted page is never kept as plain text. an unlocked encrypted page is
+    // fine, its doc is encrypted below before it reaches disk
+    for (const record of batch.docs) {
+      if (this.locked.has(record.id)) {
+        throw new Error(`Refusing to write plain content for locked page ${record.id}.`);
+      }
+      if (state.pages[record.id]?.encrypted && !this.keys.has(record.id)) {
+        throw new Error(`Refusing to write plain content for encrypted page ${record.id} without its key.`);
+      }
+    }
+    for (const snapshot of batch.snapshots ?? []) {
+      if (this.locked.has(snapshot.pageId) || state.pages[snapshot.pageId]?.encrypted) {
+        throw new Error(`Refusing to keep a plain version of encrypted page ${snapshot.pageId}.`);
+      }
+    }
     const docChanged = new Set(batch.docs.map((record) => record.id));
     const metaChanged = new Set(batch.pages.map((page) => page.id));
     const removed = new Set(batch.removed.filter((id) => !state.pages[id]));

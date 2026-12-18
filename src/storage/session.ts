@@ -6,6 +6,7 @@ import { emptyWorkspace } from '../core/model';
 import type { DocNode, FileId, FileMeta, PageId, Snapshot, WorkspaceState } from '../core/model';
 import { fail, ok } from '../core/result';
 import type { Result } from '../core/result';
+import { descendantsOf, livePages } from '../core/tree';
 import { openRepository } from './repository';
 import type { ExternalPatch, FilePlace, StoredFile, WorkspaceRepository } from './repository';
 import { SaveQueue } from './saveQueue';
@@ -221,15 +222,46 @@ export class WorkspaceSession {
     return this.queue.status;
   }
 
-  execute(command: Command): Result<WorkspaceState> {
-    const id = 'id' in command ? command.id : 'pageId' in command ? command.pageId : null;
-    if (
-      typeof id === 'string' &&
-      this.unreadable.has(id) &&
-      (command.type === 'page.setDoc' || command.type === 'task.setChecked')
-    ) {
-      return fail('This page could not be read, so it is protected from changes.');
+  // the one guard every command passes, however it arrives: a page whose content could not be read
+  // (locked encrypted or corrupt) is never rewritten, copied or deleted, and an encrypted page is
+  // never duplicated or inserted with a plain doc, which would strand plain content with no key
+  private guard(command: Command, state: WorkspaceState): Result<null> {
+    const unreadable = (id: PageId) => this.unreadable.has(id);
+    const protectedFromChanges = fail('This page could not be read, so it is protected from changes.');
+    switch (command.type) {
+      case 'page.setDoc':
+      case 'page.trash':
+      case 'page.setEncrypted':
+        return unreadable(command.id) ? protectedFromChanges : ok(null);
+      case 'task.setChecked':
+        return unreadable(command.pageId) ? protectedFromChanges : ok(null);
+      case 'page.deleteForever': {
+        const removed = [command.id, ...descendantsOf(state.pages, command.id).map((page) => page.id)];
+        return removed.some(unreadable) ? protectedFromChanges : ok(null);
+      }
+      case 'trash.empty': {
+        const live = new Set(livePages(state.pages).map((page) => page.id));
+        return Object.keys(state.pages).some((id) => !live.has(id) && unreadable(id))
+          ? protectedFromChanges
+          : ok(null);
+      }
+      case 'page.duplicate':
+        if (unreadable(command.id)) return protectedFromChanges;
+        return state.pages[command.id]?.encrypted
+          ? fail('An encrypted page cannot be duplicated.')
+          : ok(null);
+      case 'pages.insert':
+        return command.pages.some((page) => page.encrypted)
+          ? fail('An encrypted page cannot be inserted with plain content.')
+          : ok(null);
+      default:
+        return ok(null);
     }
+  }
+
+  execute(command: Command): Result<WorkspaceState> {
+    const guarded = this.guard(command, this.state);
+    if (!guarded.ok) return guarded;
     const result = applyCommand(this.state, command);
     if (!result.ok) return result;
     const { state, changes } = result.value;
@@ -245,6 +277,8 @@ export class WorkspaceSession {
     let draft = this.state;
     const all = { pages: new Set<PageId>(), docs: new Set<PageId>(), removed: new Set<PageId>() };
     for (const command of commands) {
+      const guarded = this.guard(command, draft);
+      if (!guarded.ok) return guarded;
       const result = applyCommand(draft, command);
       if (!result.ok) return result;
       draft = result.value.state;
@@ -304,9 +338,13 @@ export class WorkspaceSession {
     return this.repository.changeSnapshot(pageId, id, change);
   }
 
-  // earlier versions brought over from another storage, written as they are
+  // earlier versions brought over from another storage, written as they are. an encrypted page
+  // never keeps a plain copy, so its versions are refused rather than imported in plain text
   async importSnapshots(snapshots: Snapshot[]): Promise<void> {
     if (snapshots.length === 0) return;
+    if (snapshots.some((snapshot) => this.state.pages[snapshot.pageId]?.encrypted)) {
+      throw new Error('Versions of an encrypted page cannot be imported as plain text.');
+    }
     await this.queue.flush();
     await this.exclusive(() =>
       this.repository.write({ pages: [], docs: [], removed: [], snapshots, state: this.state }),
@@ -316,6 +354,14 @@ export class WorkspaceSession {
   // the current content is kept as a version first, so restoring can always be undone
   async restoreSnapshot(snapshot: Snapshot): Promise<Result<WorkspaceState>> {
     if (!this.state.pages[snapshot.pageId]) return fail('That page no longer exists.');
+    // restoring keeps the current content as a plain version first, which an encrypted page must
+    // never have, and an unreadable page has no current content to keep
+    if (this.state.pages[snapshot.pageId]?.encrypted) {
+      return fail('Versions of an encrypted page cannot be restored.');
+    }
+    if (this.unreadable.has(snapshot.pageId)) {
+      return fail('This page could not be read, so it is protected from changes.');
+    }
     await this.queue.flush();
     try {
       const current = this.snapshotOf(snapshot.pageId, this.state, Date.now());

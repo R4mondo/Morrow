@@ -144,6 +144,7 @@ class IndexedDbRepository implements WorkspaceRepository {
   }
 
   async write(batch: WriteBatch): Promise<void> {
+    await this.assertNoPlainEncryptedContent(batch);
     const tx = this.db.transaction(['pages', 'docs', 'history'], 'readwrite');
     const pages = tx.objectStore('pages');
     const docs = tx.objectStore('docs');
@@ -167,6 +168,31 @@ class IndexedDbRepository implements WorkspaceRepository {
       );
     }
     await Promise.all([...requests, tx.done]);
+  }
+
+  // this storage has no way to encrypt, so a plain doc or version for an encrypted page is refused
+  // outright rather than stored readable. the batch's own meta wins over the stored one, so turning
+  // encryption off and saving the now-plain page in one batch still works
+  private async assertNoPlainEncryptedContent(batch: WriteBatch): Promise<void> {
+    const ids = new Set<PageId>([
+      ...batch.docs.map((record) => record.id),
+      ...(batch.snapshots ?? []).map((snapshot) => snapshot.pageId),
+    ]);
+    if (ids.size === 0) return;
+    const encrypted = new Map<PageId, boolean>();
+    for (const page of batch.pages) encrypted.set(page.id, page.encrypted);
+    for (const id of ids) {
+      if (!encrypted.has(id) && batch.state?.pages[id]) {
+        encrypted.set(id, batch.state.pages[id]!.encrypted);
+      }
+      if (!encrypted.has(id)) {
+        const stored = await this.db.get('pages', id);
+        if (stored) encrypted.set(id, stored.encrypted);
+      }
+      if (encrypted.get(id)) {
+        throw new Error(`Refusing to store plain content for encrypted page ${id}.`);
+      }
+    }
   }
 
   async markInitialized(): Promise<void> {
