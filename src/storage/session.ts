@@ -2,7 +2,7 @@ import { applyCommand, clearSynthetic } from '../core/commands';
 import type { Command } from '../core/commands';
 import { isDocEmpty } from '../core/doc';
 import { snapshotDue } from '../core/history';
-import { emptyWorkspace } from '../core/model';
+import { emptyWorkspace, validCover } from '../core/model';
 import type { DocNode, FileId, FileMeta, PageId, Snapshot, WorkspaceState } from '../core/model';
 import { fail, ok } from '../core/result';
 import type { Result } from '../core/result';
@@ -483,6 +483,15 @@ export class WorkspaceSession {
     const canvasNode = (snapshot.doc?.content ?? []).some((child) => child.type === 'canvas');
     if (kind === 'canvas' && !canvasNode) return fail('A canvas page can only be given canvas content.');
     if (kind !== 'canvas' && canvasNode) return fail('Canvas content can only be given to a canvas page.');
+    // wave28: a recorded cover that is not a cover morrow would accept
+    // (a scheme, a reserved path) refuses the whole restore up front,
+    // rather than restoring the doc and then failing on the cover
+    if (
+      snapshot.cover !== undefined &&
+      snapshot.cover !== null &&
+      validCover(snapshot.cover) !== snapshot.cover
+    )
+      return fail('This version records a cover that cannot be restored.');
     await this.queue.flush();
     try {
       const current = this.snapshotOf(snapshot.pageId, this.state, Date.now());
@@ -499,15 +508,28 @@ export class WorkspaceSession {
       doc: snapshot.doc,
       now: Date.now(),
     });
+    if (!restored.ok) return restored;
     // a version kept before properties were part of history leaves them as they are
-    if (!restored.ok || (!snapshot.properties && !snapshot.extra)) return restored;
-    return this.execute({
-      type: 'page.setFields',
-      id: snapshot.pageId,
-      ...(snapshot.properties ? { properties: snapshot.properties } : {}),
-      ...(snapshot.extra ? { extra: snapshot.extra } : {}),
-      now: Date.now(),
-    });
+    let result: Result<WorkspaceState> = restored;
+    if (snapshot.properties || snapshot.extra)
+      result = this.execute({
+        type: 'page.setFields',
+        id: snapshot.pageId,
+        ...(snapshot.properties ? { properties: snapshot.properties } : {}),
+        ...(snapshot.extra ? { extra: snapshot.extra } : {}),
+        now: Date.now(),
+      });
+    if (!result.ok) return result;
+    // wave28: the cover the version recorded comes back with it; a
+    // version kept before covers were part of history leaves it alone
+    if (snapshot.cover !== undefined)
+      result = this.execute({
+        type: 'page.setCover',
+        id: snapshot.pageId,
+        cover: snapshot.cover,
+        now: Date.now(),
+      });
+    return result;
   }
 
   // the page as it is now is kept in its history, before the assistant changes it for you
@@ -541,6 +563,7 @@ export class WorkspaceSession {
       createdAt: now,
       properties: page?.properties ?? {},
       extra: page?.extra ?? {},
+      cover: page?.cover ?? null,
     });
   }
 
@@ -552,6 +575,7 @@ export class WorkspaceSession {
       state.docs[pageId] ?? null,
       page?.properties ?? {},
       page?.extra ?? {},
+      page?.cover ?? null,
     ]);
   }
 
@@ -559,7 +583,13 @@ export class WorkspaceSession {
     this.lastSnapshot.set(snapshot.pageId, snapshot.createdAt);
     this.lastKept.set(
       snapshot.pageId,
-      JSON.stringify([snapshot.title, snapshot.doc, snapshot.properties ?? {}, snapshot.extra ?? {}]),
+      JSON.stringify([
+        snapshot.title,
+        snapshot.doc,
+        snapshot.properties ?? {},
+        snapshot.extra ?? {},
+        snapshot.cover ?? null,
+      ]),
     );
   }
 

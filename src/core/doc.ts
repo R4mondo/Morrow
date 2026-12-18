@@ -144,6 +144,53 @@ export function fileIdsInDoc(doc: DocNode): string[] {
   return [...ids].filter((id) => !isReservedRef(id));
 }
 
+// wave28: unlinks every stored-file reference the caller did not
+// bring with it. A restored doc whose backup carried no attachment
+// (or a hand-edited one) kept pointing at the missing id — dangling,
+// or worse, at whatever different local file held that id, the same
+// cross-wiring wave27 fixed for covers. The node stays, alt/name and
+// all, as the missing-picture placeholder the editor and the markdown
+// serializer already render; a canvas file card becomes a text card
+// under the same id so its edges survive. An image's src is dropped
+// with its fileId: it was shadowed by the file reference and must not
+// go live once that reference is unlinked.
+export function dropMissingFileRefs(
+  doc: DocNode,
+  keep: ReadonlySet<string>,
+): { doc: DocNode; dropped: string[] } {
+  const dropped: string[] = [];
+  const missing = (id: unknown): id is string => typeof id === 'string' && id !== '' && !keep.has(id);
+  const fixCards = (list: unknown): unknown =>
+    Array.isArray(list)
+      ? (list as Array<Record<string, unknown>>).map((card) => {
+          if (card?.type !== 'file' || !missing(card.file)) return card;
+          dropped.push(card.file);
+          const { file, subpath: _subpath, ...rest } = card;
+          return { ...rest, type: 'text', text: file };
+        })
+      : list;
+  const visit = (node: DocNode): DocNode => {
+    let next = node;
+    if ((node.type === 'image' || node.type === 'fileAttachment') && missing(node.attrs?.fileId)) {
+      dropped.push(node.attrs!.fileId as string);
+      const { src: _src, ...attrs } = node.attrs ?? {};
+      next = { ...node, attrs: { ...attrs, fileId: null } };
+    }
+    if (next.type === 'canvas') {
+      next = {
+        ...next,
+        attrs: {
+          ...next.attrs,
+          nodes: fixCards(next.attrs?.nodes),
+          ...(Array.isArray(next.attrs?.keptNodes) ? { keptNodes: fixCards(next.attrs.keptNodes) } : {}),
+        },
+      };
+    }
+    return next.content ? { ...next, content: next.content.map(visit) } : next;
+  };
+  return { doc: visit(cloneDoc(doc)), dropped };
+}
+
 // points images, attachments and canvas file cards at new file ids, for
 // files that were stored under a different id (wave15: canvas cards kept
 // pointing at the pre-restore id, i.e. at whatever file held it here)

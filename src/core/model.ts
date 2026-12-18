@@ -398,6 +398,11 @@ export interface Snapshot {
   // the page's database values and other frontmatter, missing from versions kept before they were
   properties?: Record<string, PropValue>;
   extra?: Record<string, unknown>;
+  // the page's cover when the version was kept, missing from versions
+  // kept before covers were part of history (wave28: without it the old
+  // cover file had no version reference keeping it alive or travelling
+  // with a backup, and restoring a version could never bring it back)
+  cover?: string | null;
 }
 
 export const CALLOUT_TONES = ['note', 'tip', 'warning', 'danger'] as const;

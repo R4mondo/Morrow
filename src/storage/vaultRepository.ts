@@ -7,7 +7,7 @@ import { snapshotsToPrune } from '../core/history';
 import { parseWikiLink } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
 import { markdownToDoc } from '../core/markdown/parse';
-import { displayTitle, emptyDoc, isGradientCover, newPageMeta } from '../core/model';
+import { displayTitle, emptyDoc, isGradientCover, newPageMeta, validCover } from '../core/model';
 import type {
   DocNode,
   FileId,
@@ -677,6 +677,13 @@ export class VaultRepository implements WorkspaceRepository {
               ? { properties: snapshot.properties as Record<string, PropValue> }
               : {}),
             ...(isRecord(snapshot.extra) ? { extra: snapshot.extra } : {}),
+            // wave28: a recorded cover is read back only if it is a
+            // cover morrow would accept; anything else (a scheme, a
+            // reserved path, a non-string) leaves the field off, so
+            // restoring that version leaves the cover as it is
+            ...(snapshot.cover === null || validCover(snapshot.cover) !== null
+              ? { cover: validCover(snapshot.cover) }
+              : {}),
           },
         ];
       });
@@ -731,7 +738,7 @@ export class VaultRepository implements WorkspaceRepository {
   private async historyOp(snapshot: Snapshot): Promise<VaultOp | null> {
     const existing = await this.historyOf(snapshot.pageId);
     const content = (item: Snapshot) =>
-      JSON.stringify([item.title, item.doc, item.properties ?? {}, item.extra ?? {}]);
+      JSON.stringify([item.title, item.doc, item.properties ?? {}, item.extra ?? {}, item.cover ?? null]);
     const newest = existing.reduce<Snapshot | null>(
       (latest, item) => (!latest || item.createdAt > latest.createdAt ? item : latest),
       null,
@@ -766,7 +773,8 @@ export class VaultRepository implements WorkspaceRepository {
     // a version of an encrypted page is never kept as plain text
     if (isEncryptedText(text) || this.lastState?.pages[pageId]?.encrypted) return;
     const page = this.lastState?.pages[pageId];
-    const doc = page?.kind === 'canvas' ? safeCanvas(text) : markdownToDoc(readPageText(text).body);
+    const read = page?.kind === 'canvas' ? null : readPageText(text);
+    const doc = page?.kind === 'canvas' ? safeCanvas(text) : markdownToDoc(read!.body);
     if (!doc) return;
     const snapshot: Snapshot = {
       id: this.newId(),
@@ -774,6 +782,8 @@ export class VaultRepository implements WorkspaceRepository {
       title: page?.title ?? '',
       doc,
       createdAt: Date.now(),
+      // the cover as the file on disk had it, not as memory last saw it
+      cover: read && !read.error ? read.cover : (page?.cover ?? null),
     };
     const op = await this.historyOp(snapshot);
     if (op) await this.bridge.apply([op]);

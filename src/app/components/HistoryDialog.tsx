@@ -89,7 +89,13 @@ export function HistoryDialog({ pageId }: { pageId: PageId }) {
       snapshot.properties || snapshot.extra
         ? propertyText(state, page, snapshot.properties ?? {}, snapshot.extra ?? {})
         : now;
-    return diffLines(then + docToMarkdown(snapshot.doc), now + docToMarkdown(current));
+    // wave28: restoring brings the recorded cover back too, so a cover
+    // change shows in the diff like a property change; a version kept
+    // before covers were recorded shows the cover as it is now
+    const coverLine = (cover: string | null) => `${t('page.cover')}: ${cover ?? ''}\n\n`;
+    const thenCover = coverLine(snapshot.cover === undefined ? page.cover : snapshot.cover);
+    const nowCover = coverLine(page.cover);
+    return diffLines(thenCover + then + docToMarkdown(snapshot.doc), nowCover + now + docToMarkdown(current));
   }, [snapshot, current, page, state]);
   const html = useMemo(() => {
     if (!snapshot) return '';

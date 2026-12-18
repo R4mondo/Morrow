@@ -1,5 +1,5 @@
 import { canvasFromDoc } from './canvas';
-import { cloneDoc, fileIdsInDoc, isRecord } from './doc';
+import { cloneDoc, dropMissingFileRefs, fileIdsInDoc, isRecord } from './doc';
 import { findDailyNote, findJournal } from './daily';
 import { readImportedFile } from './importer';
 import { refreshLinkLabels } from './links';
@@ -84,7 +84,21 @@ export function backupFileIds(state: WorkspaceState, snapshots: Snapshot[] = [])
   for (const snapshot of snapshots) {
     const page = state.pages[snapshot.pageId];
     if (!page || page.encrypted) continue;
+    for (const id of snapshotFileIds([snapshot])) ids.add(id);
+  }
+  return ids;
+}
+
+// wave28: every file a page version holds — its doc's references and
+// the cover it recorded. Garbage collection counted only the doc, so
+// a cover a version could restore was listed unused and removable,
+// and deleting the page forever never collected it once the cover had
+// changed (the history goes with the page, the file stayed behind).
+export function snapshotFileIds(snapshots: Snapshot[]): Set<FileId> {
+  const ids = new Set<FileId>();
+  for (const snapshot of snapshots) {
     for (const id of fileIdsInDoc(snapshot.doc)) ids.add(id);
+    if (snapshot.cover && !isGradientCover(snapshot.cover)) ids.add(snapshot.cover);
   }
   return ids;
 }
@@ -386,7 +400,21 @@ export function planRestore(
       dailyDate: page.dailyDate && findDailyNote(state, page.dailyDate) ? null : page.dailyDate,
     });
     const doc = backup.docs[page.id];
-    if (doc) docs[id] = remapLinks(doc, mapId);
+    if (doc) {
+      // wave28: the cover rule, inside the doc — a reference to a file
+      // the backup does not carry is unlinked and said, never left to
+      // dangle or land on a different local file holding that id
+      let restored = doc;
+      if (carriedFileIds) {
+        const unlinked = dropMissingFileRefs(doc, carriedFileIds);
+        restored = unlinked.doc;
+        if (unlinked.dropped.length > 0)
+          problems.push(
+            `${unlinked.dropped.length} attachment(s) on ${page.title || 'Untitled'} were not in the backup, so the page was restored without them.`,
+          );
+      }
+      docs[id] = remapLinks(restored, mapId);
+    }
   }
   return { pages, docs, skipped: skip.size, problems };
 }

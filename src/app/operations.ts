@@ -48,6 +48,7 @@ import {
   planRestore,
   referencedFileIds,
   safeFileName,
+  snapshotFileIds,
   workspaceMarkdownFiles,
 } from '../core/portability';
 import type { BackupFile } from '../core/portability';
@@ -581,12 +582,17 @@ export function deleteForever(id: PageId): void {
     confirmLabel: t('dialogs.confirmDelete.confirmButton'),
     danger: true,
     onConfirm: () => {
-      const files = filesOf([id, ...descendantsOf(state.pages, id).map((page) => page.id)]);
-      const result = run({ type: 'page.deleteForever', id });
-      if (result.ok) void removeFilesLeftBehind(files);
-      if (result.ok)
-        for (const pane of panesShowing((route) => route.name === 'page' && !result.value.pages[route.id]))
-          navigate({ name: 'trash' }, { pane });
+      void (async () => {
+        const files = await filesOfWithHistory([
+          id,
+          ...descendantsOf(getState().pages, id).map((page) => page.id),
+        ]);
+        const result = run({ type: 'page.deleteForever', id });
+        if (result.ok) void removeFilesLeftBehind(files);
+        if (result.ok)
+          for (const pane of panesShowing((route) => route.name === 'page' && !result.value.pages[route.id]))
+            navigate({ name: 'trash' }, { pane });
+      })();
     },
   });
 }
@@ -598,9 +604,13 @@ export function emptyTrash(count: number): void {
     confirmLabel: t('dialogs.emptyTrash.confirmButton'),
     danger: true,
     onConfirm: () => {
-      const live = new Set(livePages(getState().pages).map((page) => page.id));
-      const files = filesOf(Object.keys(getState().pages).filter((id) => !live.has(id)));
-      if (run({ type: 'trash.empty' }).ok) void removeFilesLeftBehind(files);
+      void (async () => {
+        const live = new Set(livePages(getState().pages).map((page) => page.id));
+        const files = await filesOfWithHistory(
+          Object.keys(getState().pages).filter((id) => !live.has(id)),
+        );
+        if (run({ type: 'trash.empty' }).ok) void removeFilesLeftBehind(files);
+      })();
     },
   });
 }
@@ -608,6 +618,21 @@ export function emptyTrash(count: number): void {
 // the images and files the pages hold, covers included (wave27)
 function filesOf(ids: PageId[]): Set<FileId> {
   return fileIdsOfPages(getState(), ids);
+}
+
+// wave28: the same, plus the files only the pages' versions hold —
+// an old cover, a picture edited out of the doc. Gathered before the
+// pages go, because their history goes with them and afterwards
+// nothing names those files as candidates; removeFilesLeftBehind
+// still spares anything another page or version uses.
+async function filesOfWithHistory(ids: PageId[]): Promise<Set<FileId>> {
+  const files = filesOf(ids);
+  const wanted = new Set(ids);
+  const snapshots = (await getSession().allSnapshots()).filter((snapshot) =>
+    wanted.has(snapshot.pageId),
+  );
+  for (const id of snapshotFileIds(snapshots)) files.add(id);
+  return files;
 }
 
 // once pages are deleted for good, the files only they used are deleted from the attachments folder too.
@@ -632,9 +657,8 @@ async function removeFilesLeftBehind(files: Set<FileId>): Promise<void> {
 async function usedFileIds(): Promise<Set<FileId>> {
   const session = getSession();
   const used = new Set([...referencedFileIds(getState())].map((id) => session.currentFileId(id)));
-  for (const snapshot of await session.allSnapshots()) {
-    for (const id of fileIdsInDoc(snapshot.doc)) used.add(session.currentFileId(id));
-  }
+  for (const id of snapshotFileIds(await session.allSnapshots()))
+    used.add(session.currentFileId(id));
   return used;
 }
 
@@ -649,11 +673,14 @@ export function emptyOldTrash(now = Date.now()): void {
   );
   if (!old.length) return;
   const ids = old.flatMap((page) => [page.id, ...descendantsOf(pages, page.id).map((child) => child.id)]);
-  const files = filesOf(ids);
-  let removed = false;
-  for (const page of old)
-    if (getState().pages[page.id]) removed = run({ type: 'page.deleteForever', id: page.id }).ok || removed;
-  if (removed) void removeFilesLeftBehind(files);
+  void (async () => {
+    const files = await filesOfWithHistory(ids);
+    let removed = false;
+    for (const page of old)
+      if (getState().pages[page.id])
+        removed = run({ type: 'page.deleteForever', id: page.id }).ok || removed;
+    if (removed) void removeFilesLeftBehind(files);
+  })();
 }
 
 export function duplicatePage(id: PageId): void {
