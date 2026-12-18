@@ -25,6 +25,7 @@ import {
   MORROW_DIR,
   pathKey,
   resolveRelative,
+  strandedMoveIdPrefix,
   stripExtension,
   TRASH_DIR,
 } from './paths';
@@ -160,9 +161,12 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const filed = new Set(candidates.map((candidate) => pathKey(candidate.folder)));
   for (const folder of scan.folders) {
     if (folder.path === TRASH_DIR || isHiddenPath(folder.path)) continue;
+    // wave24: a stranded mid-swap folder is a page whatever it holds —
+    // attachments only, empty, or a whole subtree; hiding it loses it
+    const stranded = strandedMoveIdPrefix(folder.path) !== null;
     // an attachments folder holds files, even emptied, it only becomes a page if someone keeps notes in it
-    if (isAttachmentFolder(folder.path) && !pageFolders.has(folder.path)) continue;
-    if (!pageFolders.has(folder.path) && !folder.empty) continue;
+    if (!stranded && isAttachmentFolder(folder.path) && !pageFolders.has(folder.path)) continue;
+    if (!stranded && !pageFolders.has(folder.path) && !folder.empty) continue;
     if (filed.has(pathKey(folder.path))) continue;
     filed.add(pathKey(folder.path));
     candidates.push({
@@ -190,6 +194,25 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
       idOf.set(candidate.key, known);
     }
   }
+  // wave24: a stranded temp name carries the first 8 chars of its
+  // page id; when exactly one registry entry matches and its old path
+  // is gone, the page keeps its id (links, order, favourite) instead
+  // of coming back as a stranger. Ambiguous or still-present: new id.
+  const recovered = new Map<string, RegistryEntry>();
+  const candidateKeys = new Set(candidates.map((candidate) => candidate.key));
+  for (const candidate of candidates) {
+    if (idOf.has(candidate.key)) continue;
+    const prefix = strandedMoveIdPrefix(candidate.folder);
+    if (!prefix) continue;
+    const matches = [...registry.entries()].filter(
+      ([key, entry]) => entry.id.startsWith(prefix) && !candidateKeys.has(key) && !usedIds.has(entry.id),
+    );
+    if (matches.length !== 1) continue;
+    usedIds.add(matches[0]![1].id);
+    idOf.set(candidate.key, matches[0]![1].id);
+    recovered.set(candidate.key, matches[0]![1]);
+    registryChanged = true;
+  }
   for (const candidate of candidates) {
     if (idOf.has(candidate.key)) continue;
     let id = newId();
@@ -215,9 +238,16 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const bodies = new Map<PageId, { body: string; file: string }>();
   const canvases = new Map<PageId, unknown>();
 
+  const strandedReported = new Set<string>();
   for (const candidate of candidates) {
     const id = idOf.get(candidate.key)!;
-    const entry = registry.get(candidate.key);
+    const entry = registry.get(candidate.key) ?? recovered.get(candidate.key);
+    if (strandedMoveIdPrefix(candidate.folder) !== null && !strandedReported.has(candidate.folder)) {
+      strandedReported.add(candidate.folder);
+      problems.push(
+        `“${candidate.folder}” was left mid-rename by an interrupted save, so it is shown here and will be renamed to its title on the next save. Nothing was deleted.`,
+      );
+    }
     const parentFolder = dirname(candidate.folder);
     const trashRoot = parentFolder === TRASH_DIR;
     let parentId: PageId | null = null;

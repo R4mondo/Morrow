@@ -50,9 +50,38 @@ export function isImagePath(path: string): boolean {
   return IMAGE_EXTENSIONS.has(extension(path));
 }
 
-// hidden folders belong to other tools, except the trash which holds trashed pages
+// wave24: the temp name planMoves steps a page aside to mid-swap,
+// `.morrow-move-<n>-<first 8 of the page id>` (plus .md/.canvas for the
+// file). A crash between the step-aside and the page's own turn strands
+// it there; that is Morrow's own namespace holding a real page, not
+// another tool's hidden folder, so scans must descend and load must
+// show it (the next save renames it back to its title) instead of the
+// page and its subtree vanishing from every scan for good.
+const STRANDED_MOVE = /^\.morrow-move-\d+-([A-Za-z0-9_-]{1,8})(\.(?:md|canvas))?$/i;
+
+export function isStrandedMoveSegment(part: string): boolean {
+  return STRANDED_MOVE.test(part);
+}
+
+export function hasStrandedMoveSegment(path: string): boolean {
+  return path.split('/').some(isStrandedMoveSegment);
+}
+
+// the page-id prefix a stranded folder was stepped aside for, null when
+// the folder is not a stranded temp name
+export function strandedMoveIdPrefix(folder: string): string | null {
+  return STRANDED_MOVE.exec(basename(folder))?.[1] ?? null;
+}
+
+// hidden folders belong to other tools, except the trash which holds
+// trashed pages and a stranded mid-swap temp folder, which holds a page
 export function isHiddenPath(path: string): boolean {
-  return path.split('/').some((part, index) => part.startsWith('.') && !(index === 0 && part === TRASH_DIR));
+  return path
+    .split('/')
+    .some(
+      (part, index) =>
+        part.startsWith('.') && !(index === 0 && part === TRASH_DIR) && !isStrandedMoveSegment(part),
+    );
 }
 
 // wave23: one spelling-insensitive key for every path comparison. APFS
@@ -76,6 +105,9 @@ export function isReservedRef(path: string): boolean {
     .split('/')
     .some((part) => {
       const clean = part.replace(/[. ]+$/, '');
+      // wave24: a stranded mid-swap folder is the page's own content,
+      // its attachments stay addressable like any other page folder's
+      if (isStrandedMoveSegment(clean)) return false;
       return clean === '' || clean === '.' || clean === '..' || clean.startsWith('.');
     });
 }

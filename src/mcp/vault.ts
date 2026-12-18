@@ -21,7 +21,15 @@ import { linkTargets, placePages } from '../core/vault/layout';
 import type { Placement } from '../core/vault/layout';
 import { composeFrontmatter, managedFrontmatter, renderPageText } from '../core/vault/pageFile';
 import type { PageSource } from '../core/vault/pageFile';
-import { basename, dirname, isInTrash, isPageFile, MORROW_DIR, TRASH_DIR } from '../core/vault/paths';
+import {
+  basename,
+  dirname,
+  isHiddenPath,
+  isInTrash,
+  isPageFile,
+  MORROW_DIR,
+  TRASH_DIR,
+} from '../core/vault/paths';
 import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages } from '../core/tree';
 import { markdownToDoc } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
@@ -113,8 +121,9 @@ export class McpVaultManager {
     const toRelative = (absolute: string) =>
       path.relative(this.vaultPath, absolute).split(path.sep).join('/');
 
-    const isHidden = (rel: string) =>
-      rel.split('/').some((part, idx) => part.startsWith('.') && !(idx === 0 && part === '.trash'));
+    // wave24: the one hidden-path rule, stranded .morrow-move-*
+    // folders included, same as the desktop scanner and load
+    const isHidden = isHiddenPath;
 
     const walk = async (dir: string, depth: number): Promise<void> => {
       if (depth > MAX_DEPTH || count > MAX_FILES) {

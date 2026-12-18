@@ -47,6 +47,7 @@ import {
   basename,
   dirname,
   extension,
+  hasStrandedMoveSegment,
   isHiddenPath,
   isAttachmentFolder,
   isImagePath,
@@ -937,6 +938,10 @@ export class VaultRepository implements WorkspaceRepository {
     const latest = new Map<string, VaultChange>();
     for (const change of changes) {
       if (isHiddenPath(change.path)) continue;
+      // wave24: .morrow-move-* churn is this save's own step-aside,
+      // held watcher reports of it must not mint a duplicate page;
+      // a truly stranded one is recovered at load, not live
+      if (hasStrandedMoveSegment(change.path)) continue;
       latest.set(change.path, change);
     }
     const arrived: string[] = [];
@@ -1055,7 +1060,17 @@ export class VaultRepository implements WorkspaceRepository {
       if (ours !== undefined && change.mtime > 0 && change.mtime < ours) continue;
       const known = byFile.get(change.path.toLowerCase()) ?? moves.get(change.path);
       const reread = again.has(change.path);
-      if (known !== undefined && text === this.texts.get(known) && !moves.has(change.path) && !reread)
+      // wave24: checked before the unchanged-text shortcut — invalid
+      // bytes can lossy-render to exactly the current text (a file
+      // legitimately holding U+FFFD), and keeping the page writable
+      // would let the next save overwrite the original bytes
+      if (
+        known !== undefined &&
+        !change.invalidUtf8 &&
+        text === this.texts.get(known) &&
+        !moves.has(change.path) &&
+        !reread
+      )
         continue;
       const folder = stripExtension(change.path);
       const parentFolder = dirname(folder);
@@ -1082,6 +1097,14 @@ export class VaultRepository implements WorkspaceRepository {
       else if (dirname(this.layout.get(id)?.folder ?? '') === TRASH_DIR) page.trashedAt = null;
       layout.set(id, { file: change.path, folder });
       texts.set(id, text);
+      if (change.invalidUtf8) {
+        // shown read only with its old meta, lossy text never parsed;
+        // a page first seen this way is named for its file
+        pages.set(id, current ? page : { ...page, title: basename(folder) });
+        unreadable.add(id);
+        readable.delete(id);
+        continue;
+      }
       const read = this.readFile(change.path, text, page, state, layout);
       if (read.ok) {
         pages.set(id, read.page);
@@ -1143,6 +1166,10 @@ export class VaultRepository implements WorkspaceRepository {
       names.add(encodeURIComponent(name).toLowerCase());
     }
     for (const [id, text] of this.texts) {
+      // wave24: a locked page's stored text may be a lossy rendering
+      // of non-UTF-8 bytes; rereading it would parse that rendering
+      // and unlock the page over the original bytes
+      if (this.locked.has(id)) continue;
       if (!isPageFile(this.layout.get(id)?.file ?? '') || isEncryptedText(text)) continue;
       const lower = text.toLowerCase();
       for (const name of names)

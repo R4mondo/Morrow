@@ -99,8 +99,15 @@ export function planMoves(previous: Layout, next: Layout): VaultOp[] {
     const others = [...(owner.get(pathKey(path)) ?? [])].filter((other) => other !== id);
     for (const other of others) {
       const placement = current.get(other)!;
-      const temp = joinPath(dirname(placement.folder), `.morrow-move-${++tempCounter}-${other.slice(0, 8)}`);
       const ext = placement.file ? placement.file.slice(placement.folder.length) : '';
+      // wave24: never step aside onto a name already in the layout —
+      // a stranded temp folder from an interrupted save keeps its
+      // name until it is renamed back, and renaming onto it fails
+      // the whole save (or worse, merges two pages' folders)
+      let temp: string;
+      do {
+        temp = joinPath(dirname(placement.folder), `.morrow-move-${++tempCounter}-${other.slice(0, 8)}`);
+      } while (owner.has(pathKey(temp)) || (ext && owner.has(pathKey(`${temp}${ext}`))));
       moveFolder(other, placement, temp);
       if (placement.file) moveFile(other, placement, `${temp}${ext}`);
     }

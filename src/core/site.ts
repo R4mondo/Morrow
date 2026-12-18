@@ -7,7 +7,7 @@ import { linksInDoc } from './links';
 import { displayTitle } from './model';
 import type { DocMark, DocNode, FileId, PageId, PageMeta, WorkspaceState } from './model';
 import { childrenOf, descendantsOf, livePages } from './tree';
-import { safeFileName } from './vault/paths';
+import { isReservedRef, pathKey, safeFileName } from './vault/paths';
 
 // the writing font picked in settings, which the page is shown in
 export type SiteFont = 'serif' | 'sans' | 'mono';
@@ -49,7 +49,7 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
 
   // short readable file names, the published root is the home page
   const names = new Map<PageId, string>();
-  const used = new Set<string>(['index']);
+  const used = new Set<string>([pathKey('index')]);
   for (const page of included) {
     if (root && page.id === root.id) {
       names.set(page.id, 'index.html');
@@ -61,20 +61,31 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
         .replace(/\s+/g, '-')
         .replace(/[^\p{L}\p{N}_-]/gu, '') || 'page';
     let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
-    used.add(name);
+    for (let n = 2; used.has(pathKey(name)); n++) name = `${base}-${n}`;
+    used.add(pathKey(name));
     names.set(page.id, `${name}.html`);
   }
 
   const assets = new Map<FileId, string>();
+  // wave24: asset names use the vault's one safeFileName rule (the old
+  // [^\w.-] scrub mangled every non-ASCII name to underscores, let a
+  // 300-char name overflow the 255-byte component cap so the zip
+  // would not extract, and kept dot-only names Windows strips). The
+  // map holds the path the file is copied to; the returned href is
+  // percent-encoded so spaces and % in the name still point at it.
+  // A reserved-folder reference is never registered or linked.
   const assetPath = (fileId: FileId) => {
+    if (isReservedRef(fileId)) return '';
     let path = assets.get(fileId);
     if (!path) {
-      const name = fileId.split('/').pop() ?? 'file';
-      path = `files/${assets.size + 1}-${name.replace(/[^\w.-]/g, '_')}`;
+      const raw = fileId.split('/').pop() ?? '';
+      const dot = raw.lastIndexOf('.');
+      const ext = dot > 0 && /^[A-Za-z0-9]{1,16}$/.test(raw.slice(dot + 1)) ? raw.slice(dot) : '';
+      const stem = safeFileName(ext ? raw.slice(0, dot) : raw, 48);
+      path = `files/${assets.size + 1}-${stem}${ext}`;
       assets.set(fileId, path);
     }
-    return path;
+    return path.split('/').map(encodeURIComponent).join('/');
   };
   const href = (id: PageId) => (ids.has(id) ? names.get(id)! : null);
 
@@ -518,6 +529,7 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
         const alt = escape(String(node.attrs?.alt ?? ''));
         if (typeof node.attrs?.fileId === 'string') {
           const src = context.assetPath(node.attrs.fileId);
+          if (!src) return '';
           const width = Number(node.attrs?.width);
           const style = width > 0 ? ` style="width:${Math.round(width)}px"` : '';
           const align =
@@ -546,7 +558,9 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
       }
       case 'fileAttachment': {
         const fileId = String(node.attrs?.fileId ?? '');
-        return `<p class="file"><a href="${context.assetPath(fileId)}" download>${escape(String(node.attrs?.name ?? 'file'))}</a></p>`;
+        const href = context.assetPath(fileId);
+        const label = escape(String(node.attrs?.name ?? 'file'));
+        return href ? `<p class="file"><a href="${href}" download>${label}</a></p>` : `<p class="file">${label}</p>`;
       }
       default:
         return children();
@@ -614,8 +628,14 @@ function canvasHtml(doc: DocNode | undefined, context: RenderContext): string {
         return SAFE_HREF.test(node.url)
           ? `<div class="card"><a href="${escape(node.url)}" rel="noopener noreferrer">${escape(node.url)}</a></div>`
           : '';
-      if (node.type === 'file')
-        return `<div class="card"><a href="${context.assetPath(node.file)}">${escape(node.file.split('/').pop() ?? '')}</a></div>`;
+      if (node.type === 'file') {
+        const href = context.assetPath(node.file);
+        // no href (reserved or missing): the name alone would leak a
+        // reserved path into the published page, so show nothing
+        return href
+          ? `<div class="card"><a href="${href}">${escape(node.file.split('/').pop() ?? '')}</a></div>`
+          : '';
+      }
       return '';
     })
     .join('');

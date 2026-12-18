@@ -434,11 +434,43 @@ fn to_relative(root: &Path, absolute: &Path) -> String {
         .unwrap_or_default()
 }
 
+// wave24: the temp name a page is stepped aside to mid-swap,
+// `.morrow-move-<n>-<first 8 of the page id>` (plus .md/.canvas).
+// A crash strands a real page there; scans must descend and show it
+// (load renames it back on the next save), not hide it for good.
+fn is_stranded_move_segment(part: &str) -> bool {
+    let Some(rest) = part.strip_prefix(".morrow-move-") else {
+        return false;
+    };
+    let Some((counter, tail)) = rest.split_once('-') else {
+        return false;
+    };
+    if counter.is_empty() || !counter.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let lower = tail.to_ascii_lowercase();
+    let id = if lower.ends_with(".md") {
+        &tail[..tail.len() - 3]
+    } else if lower.ends_with(".canvas") {
+        &tail[..tail.len() - 7]
+    } else {
+        tail
+    };
+    !id.is_empty()
+        && id.len() <= 8
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn has_stranded_move_segment(relative: &str) -> bool {
+    relative.split('/').any(is_stranded_move_segment)
+}
+
 fn is_hidden(relative: &str) -> bool {
-    relative
-        .split('/')
-        .enumerate()
-        .any(|(index, part)| part.starts_with('.') && !(index == 0 && part == ".trash"))
+    relative.split('/').enumerate().any(|(index, part)| {
+        part.starts_with('.')
+            && !(index == 0 && part == ".trash")
+            && !is_stranded_move_segment(part)
+    })
 }
 
 fn is_page(relative: &str) -> bool {
@@ -563,10 +595,17 @@ pub fn scan() -> Result<Value> {
     }))
 }
 
-fn read_text_or_none(absolute: &Path) -> Result<Option<String>> {
+// the lossy text plus whether the bytes were valid UTF-8 at all:
+// wave24, a lossy rendering must never pass an expect check or be
+// handed back as the file's text, or the next write overwrites the
+// original bytes with U+FFFD
+fn read_text_or_none(absolute: &Path) -> Result<(Option<String>, bool)> {
     match fs::read(absolute) {
-        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(bytes) => {
+            let invalid_utf8 = std::str::from_utf8(&bytes).is_err();
+            Ok((Some(String::from_utf8_lossy(&bytes).into_owned()), invalid_utf8))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((None, false)),
         Err(error) => Err(err(error)),
     }
 }
@@ -639,8 +678,10 @@ fn apply_one(op: VaultOp) -> Result<Value> {
             // final-component link out of the vault into `current`
             check_write_target(&absolute)?;
             if let Some(expect) = expect {
-                let current = read_text_or_none(&absolute)?;
-                if current != expect {
+                let (current, invalid_utf8) = read_text_or_none(&absolute)?;
+                // invalid bytes can lossy-render to exactly `expect`;
+                // that is still a conflict, never a licence to overwrite
+                if invalid_utf8 || current != expect {
                     return Ok(json!({
                         "ok": false,
                         "code": "conflict",
@@ -776,7 +817,14 @@ pub fn read_text(relative: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     check_real_self(&absolute)?;
-    read_text_or_none(&absolute)
+    let (text, invalid_utf8) = read_text_or_none(&absolute)?;
+    if invalid_utf8 {
+        // callers treat an error as "nothing readable kept yet" and
+        // leave the file alone; a lossy string would parse as empty
+        // settings and the next save would overwrite the bytes
+        return Err(format!("{relative} is not valid UTF-8 text."));
+    }
+    Ok(text)
 }
 
 pub fn read_bytes(relative: &str) -> Option<Vec<u8>> {
@@ -1397,7 +1445,13 @@ fn start_watching(
         let mut changes = Vec::new();
         for absolute in pending {
             let relative = to_relative(&root, &absolute);
-            if relative.is_empty() || relative.contains(TEMP_MARK) || is_hidden(&relative) {
+            // stranded-temp churn is this save's own step-aside; a
+            // truly stranded page is recovered at load, not live
+            if relative.is_empty()
+                || relative.contains(TEMP_MARK)
+                || is_hidden(&relative)
+                || has_stranded_move_segment(&relative)
+            {
                 continue;
             }
             describe(&root, &absolute, &relative, &mut changes, 0);
@@ -1436,7 +1490,9 @@ fn describe(root: &Path, absolute: &Path, relative: &str, changes: &mut Vec<Valu
         for entry in entries.flatten() {
             let child = entry.path();
             let child_relative = to_relative(root, &child);
-            if entry.file_name().to_string_lossy().contains(TEMP_MARK) || is_hidden(&child_relative)
+            if entry.file_name().to_string_lossy().contains(TEMP_MARK)
+                || is_hidden(&child_relative)
+                || has_stranded_move_segment(&child_relative)
             {
                 continue;
             }
@@ -1449,9 +1505,12 @@ fn describe(root: &Path, absolute: &Path, relative: &str, changes: &mut Vec<Valu
             changes.push(json!({ "path": relative, "text": "", "mtime": mtime, "birthtime": birthtime, "other": true }));
         } else if info.len() <= MAX_TEXT_BYTES {
             if let Ok(bytes) = fs::read(absolute) {
+                // wave24: mark non-UTF-8 so the page goes read only
+                // instead of the lossy text being parsed and saved back
                 changes.push(json!({
                     "path": relative,
                     "text": String::from_utf8_lossy(&bytes),
+                    "invalidUtf8": std::str::from_utf8(&bytes).is_err(),
                     "mtime": mtime,
                     "birthtime": birthtime,
                 }));
@@ -1504,6 +1563,15 @@ mod tests {
         assert!(is_hidden(".morrow/history/x.json"));
         assert!(!is_hidden(".trash/Old.md"));
         assert!(is_hidden("a/.trash/x"));
+        // wave24: a stranded mid-swap page is shown, not hidden
+        assert!(!is_hidden(".morrow-move-1-abcd1234"));
+        assert!(!is_hidden(".morrow-move-1-abcd1234.md"));
+        assert!(!is_hidden("Parent/.morrow-move-2-zzzz9999/Child.md"));
+        assert!(!is_hidden(".morrow-move-1-abcd1234/attachments/pic.png"));
+        assert!(is_hidden(".morrow-move-x-abcd1234"));
+        assert!(is_hidden(".morrow-move-1-"));
+        assert!(has_stranded_move_segment("a/.morrow-move-3-abc/Child.md"));
+        assert!(!has_stranded_move_segment("Notes/Page.md"));
         assert!(is_synced_path(".morrow/workspace.json"));
         assert!(!is_synced_path(".morrow/recent.json"));
         assert!(is_synced_path(".morrow/tag-colors.json"));

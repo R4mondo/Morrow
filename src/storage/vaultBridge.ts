@@ -11,6 +11,9 @@ export interface VaultChange {
   dir?: boolean;
   // set for files other than pages, such as images
   other?: boolean;
+  // wave24: the bytes were not valid UTF-8; text is a lossy rendering
+  // and the page must go read only, never be parsed or overwritten
+  invalidUtf8?: boolean;
 }
 
 export interface VaultFileInfo {
