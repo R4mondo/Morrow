@@ -376,17 +376,35 @@ interface Carrier {
   titleSpaceless: string;
 }
 
-function carriersOf(state: WorkspaceState): Carrier[] {
+function carriersOf(state: WorkspaceState): { carriers: Carrier[]; overflow: boolean } {
   const carriers: Carrier[] = [];
+  let overflow = false;
   for (const page of Object.values(state.pages)) {
     const level = effectiveLevel(page, state);
     if (level !== 'L2' && level !== 'L3') continue;
-    // recursive (bounded): nested frontmatter objects are carriers too (wave3)
+    // recursive (bounded): nested frontmatter objects are carriers too
+    // (wave3). R4: hitting the depth/node budget is never a silent
+    // truncation — unscanned text could be quoted verbatim, so the
+    // whole question fails closed at L3. A visited set keeps circular
+    // or shared references bounded instead of exponential.
+    let budget = 20_000;
+    const seen = new WeakSet<object>();
     const deep = (v: unknown, depth = 0): string[] => {
-      if (depth > 6 || v === null || v === undefined) return [];
+      if (v === null || v === undefined) return [];
+      if (depth > 6 || budget-- <= 0) {
+        overflow = true;
+        return [];
+      }
       if (typeof v === 'string' || typeof v === 'number') return [String(v)];
-      if (Array.isArray(v)) return v.flatMap((x) => deep(x, depth + 1));
-      if (typeof v === 'object') return Object.entries(v).flatMap(([k, x]) => [k, ...deep(x, depth + 1)]);
+      if (typeof v === 'object') {
+        if (seen.has(v)) {
+          overflow = true;
+          return [];
+        }
+        seen.add(v);
+        if (Array.isArray(v)) return v.flatMap((x) => deep(x, depth + 1));
+        return Object.entries(v).flatMap(([k, x]) => [k, ...deep(x, depth + 1)]);
+      }
       return [];
     };
     const props = [...deep(page.properties), ...deep(page.extra), ...deep(page.database), page.icon ?? '', page.cover ?? '', ...page.tags].join(' ');
@@ -400,7 +418,7 @@ function carriersOf(state: WorkspaceState): Carrier[] {
       titleSpaceless: spacelessChars(page.title),
     });
   }
-  return carriers;
+  return { carriers, overflow };
 }
 
 function matchLevel(carriers: Carrier[], text: string): DataLevel {
@@ -454,7 +472,10 @@ function decodedTokens(question: string): string[] {
 }
 
 export function questionLevel(state: WorkspaceState, question: string): DataLevel {
-  const carriers = carriersOf(state);
+  const { carriers, overflow } = carriersOf(state);
+  // R4 fail-closed: some L2/L3 carrier text was never scanned, so no
+  // question from this vault is cleared for the cloud
+  if (overflow) return 'L3';
   let best = matchLevel(carriers, question);
   if (best === 'L3') return best;
   for (const decoded of decodedTokens(question)) {

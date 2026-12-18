@@ -116,7 +116,18 @@ export class WorkspaceSession {
   async unprotectPage(id: PageId): Promise<Result<WorkspaceState>> {
     const result = this.execute({ type: 'page.setEncrypted', id, encrypted: false, now: Date.now() });
     if (!result.ok) return result;
-    if (!(await this.queue.flush())) return fail('Save failed; key kept, page still encrypted on disk.');
+    if (!(await this.queue.flush())) {
+      // R1: never leave memory claiming plain while disk still holds
+      // ciphertext — the save queue retries with the latest state, so
+      // roll the flag back before that retry can write plain text out
+      this.protecting = true;
+      try {
+        this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
+      } finally {
+        this.protecting = false;
+      }
+      return fail('Save failed; key kept, page still encrypted on disk.');
+    }
     this.repository.unprotectPage?.(id);
     return result;
   }

@@ -777,3 +777,39 @@ describe('wave3 carriers (kimi26)', () => {
     expect(questionLevel(state, 'counsel reserve ceiling remains confidential')).toBe('L3');
   });
 });
+
+describe('R4 carrier depth overflow fails closed; R3 canvas title (kimi26)', () => {
+  const nest = (levels: number, leaf: string): Record<string, unknown> =>
+    levels === 0 ? { note: leaf } : { a: nest(levels - 1, leaf) };
+  const phrase = 'nightingale reserve mandate figure details';
+  const stateWith = (properties: Record<string, unknown>): WorkspaceState => ({
+    pages: { a: { ...page('a', 'A', { classification: 'L2' }), properties } as PageMeta },
+    docs: { a: doc('Internal.') },
+  });
+
+  it('a carrier leaf at depth 6 still classifies at the page level', () => {
+    // properties(0) -> a x5 -> note leaf at depth 6
+    expect(questionLevel(stateWith(nest(5, phrase)), phrase)).toBe('L2');
+  });
+
+  it('a carrier leaf past depth 6 fails closed at L3, even for an unrelated question', () => {
+    // leaf at depth 7: unscanned text could be quoted verbatim, so
+    // nothing leaves the machine until the nesting is flattened
+    expect(questionLevel(stateWith(nest(6, phrase)), phrase)).toBe('L3');
+    expect(questionLevel(stateWith(nest(6, phrase)), 'When is the hearing?')).toBe('L3');
+  });
+
+  it('circular carrier objects are bounded and fail closed', () => {
+    const loop: Record<string, unknown> = { note: phrase };
+    loop.self = loop;
+    expect(questionLevel(stateWith(loop), 'When is the hearing?')).toBe('L3');
+  });
+
+  it('R3: a canvas title quoted verbatim classifies L3 (canvas has no frontmatter downgrade)', () => {
+    const state: WorkspaceState = {
+      pages: { board: { ...page('board', 'Settlement Reserve Board'), kind: 'canvas' } as PageMeta },
+      docs: { board: doc('cards') },
+    };
+    expect(questionLevel(state, 'What about the Settlement Reserve Board?')).toBe('L3');
+  });
+});

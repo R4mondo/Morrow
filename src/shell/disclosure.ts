@@ -348,6 +348,12 @@ export class DisclosureLog {
       const run = () => this.appendAttempt(actor, kind, summary, 0);
       const locks = (globalThis.navigator as { locks?: { request<T>(n: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
       if (locks) return locks.request('whoop-disclosure-append', run);
+      // R2 (annotated residual, P2, not fixed in this slice): without
+      // Web Locks the shared queue only serialises appends sharing
+      // this adapter object in this realm; another tab/instance can
+      // still race the chain. Fix direction when scheduled: an
+      // idempotency key + storage CAS, or refuse concurrent appends
+      // visibly — never silent double-append.
       const prior = DisclosureLog.sharedQueues.get(this.adapter) ?? Promise.resolve();
       const next = prior.then(run, run);
       DisclosureLog.sharedQueues.set(this.adapter, next.catch(() => {}));

@@ -63,11 +63,11 @@ async function openStub(
   pages: PageMeta[],
   docs: Record<PageId, DocNode>,
   unreadable: PageId[],
-): Promise<{ session: WorkspaceSession; writes: WriteBatch[] }> {
+): Promise<{ session: WorkspaceSession; writes: WriteBatch[]; repository: WorkspaceRepository }> {
   const { repository, writes } = stubRepository(pages, docs, unreadable);
   const opened = await WorkspaceSession.open(repository, { delayMs: 0 });
   if (!opened.ok) throw new Error(opened.error);
-  return { session: opened.value, writes };
+  return { session: opened.value, writes, repository };
 }
 
 const lockedPage = () =>
@@ -301,5 +301,68 @@ describe('wave2 session guard (kimi26)', () => {
     });
     expect(inserted.ok).toBe(true);
     expect(second.session.execute({ type: 'page.setDoc', id: 'gone', doc: doc('edit'), now: 2 }).ok).toBe(true);
+  });
+});
+
+describe('R1 flush failure never flips encryption state open (kimi26)', () => {
+  it('unprotect rolls back to encrypted when the save fails; key kept', async () => {
+    const secret = { ...normalPage(), id: 'secret', encrypted: true };
+    const { session, writes, repository } = await openStub([secret], { secret: doc('secret') }, []);
+    let failWrites = true;
+    let unprotectCalls = 0;
+    repository.write = (batch) => {
+      if (failWrites) return Promise.reject(new Error('disk full'));
+      writes.push(batch);
+      return Promise.resolve();
+    };
+    repository.unprotectPage = () => {
+      unprotectCalls += 1;
+    };
+    const result = await session.unprotectPage('secret');
+    expect(result.ok).toBe(false);
+    // memory must not claim plain while disk still holds ciphertext:
+    // a later retry would otherwise write the page out in plain text
+    expect(session.getState().pages.secret?.encrypted).toBe(true);
+    expect(unprotectCalls).toBe(0);
+    failWrites = false;
+    expect(await session.flush()).toBe(true);
+    const lastPages = writes.flatMap((batch) => batch.pages).filter((p) => p.id === 'secret');
+    expect(lastPages.at(-1)?.encrypted).toBe(true);
+    await session.close();
+  });
+
+  it('lock leaves the page unlocked and readable when the save fails', async () => {
+    const secret = { ...normalPage(), id: 'secret', encrypted: true };
+    const { session, repository } = await openStub([secret], { secret: doc('secret') }, []);
+    let lockCalls = 0;
+    repository.write = () => Promise.reject(new Error('disk full'));
+    repository.lockPage = () => {
+      lockCalls += 1;
+    };
+    session.execute({ type: 'page.setDoc', id: 'secret', doc: doc('edited secret'), now: 2 });
+    await expect(session.lockPage('secret')).rejects.toThrow(/left unlocked/);
+    expect(session.getState().docs.secret).toEqual(doc('edited secret'));
+    expect(lockCalls).toBe(0);
+    await session.close();
+  });
+
+  it('protect stays encrypted in memory when the post-flip save fails', async () => {
+    const { session, writes, repository } = await openStub([normalPage()], { normal: doc('hi') }, []);
+    let failWrites = true;
+    repository.write = (batch) => {
+      if (failWrites) return Promise.reject(new Error('disk full'));
+      writes.push(batch);
+      return Promise.resolve();
+    };
+    repository.protectPage = () => Promise.resolve();
+    const result = await session.protectPage('normal', 'hunter2 but longer');
+    expect(result.ok).toBe(false);
+    // fail-closed direction: never fall back to plain once a key exists
+    expect(session.getState().pages.normal?.encrypted).toBe(true);
+    failWrites = false;
+    expect(await session.flush()).toBe(true);
+    const lastPages = writes.flatMap((batch) => batch.pages).filter((p) => p.id === 'normal');
+    expect(lastPages.at(-1)?.encrypted).toBe(true);
+    await session.close();
   });
 });
