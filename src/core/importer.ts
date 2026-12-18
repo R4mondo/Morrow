@@ -1,6 +1,6 @@
 import { unzipSync } from 'fflate';
 import { canvasDoc, readCanvas } from './canvas';
-import { databaseFromTable, parseCellValue } from './database';
+import { databaseFromTable, mapPropertyFileIds, parseCellValue } from './database';
 import { inlineText } from './doc';
 import { markdownToDoc, MAX_MARKDOWN_INPUT } from './markdown/parse';
 import type { ParseOptions } from './markdown/parse';
@@ -489,6 +489,33 @@ export function planArchiveImport(
   });
   for (const row of newRows) row.order += counters.get(row.parentId) ?? 0;
   claimRowValues(pages, newId);
+
+  // wave29: a row's files values name archive assets the way its
+  // cover does — claimRowValues runs after assets were referenced, so
+  // the named file was reported unreferenced and left behind while
+  // the row kept pointing at its path. Resolve each value against
+  // the archive (relative to the row's folder, then as written, the
+  // cover rule); one naming nothing here is dropped and said.
+  {
+    const byId = new Map([...pages, ...newRows].map((page) => [page.id, page] as const));
+    const baseOf = new Map<PageId, string>();
+    for (const entry of markdown) baseOf.set(keys.get(entryKeys.get(entry)!)!.id, dirname(entry.path));
+    for (const page of [...pages, ...newRows]) {
+      const parent = page.parentId ? byId.get(page.parentId) : undefined;
+      if (parent?.kind !== 'database' || !parent.database) continue;
+      const base = baseOf.get(page.id) ?? '';
+      const resolved = mapPropertyFileIds(parent.database, page.properties, (value) => {
+        const target = resolveHref(base, value);
+        const asset = (target ? assets.get(target) : undefined) ?? assets.get(value);
+        return asset ? referAsset(asset).id : null;
+      });
+      page.properties = resolved.properties;
+      for (const dropped of resolved.dropped)
+        problems.push(
+          `A file named by ${page.title || 'Untitled'} (${dropped}) was not in the archive, so the row was imported without it.`,
+        );
+    }
+  }
 
   // wave16: files no imported page references used to vanish silently
   const unreferenced = [...assets.keys()].filter((assetPath) => !referenced.has(assetPath));

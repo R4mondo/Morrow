@@ -9,8 +9,9 @@ import {
   Video,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { fileIdsInProperties } from '../../core/database';
 import { fileIdsInDoc } from '../../core/doc';
-import { displayTitle } from '../../core/model';
+import { displayTitle, isGradientCover } from '../../core/model';
 import type { FileMeta, PageMeta } from '../../core/model';
 import { livePages } from '../../core/tree';
 import { t } from '../i18n';
@@ -53,9 +54,18 @@ export function FilesView() {
     const map = new Map<string, PageMeta[]>();
     for (const page of livePages(state.pages)) {
       const doc = state.docs[page.id];
-      if (!doc) continue;
+      // wave29: cover and files-property references count as use too,
+      // or a file only a row names was listed here as unused
+      const parent = page.parentId ? state.pages[page.parentId] : undefined;
+      const refs = [
+        ...(doc ? fileIdsInDoc(doc) : []),
+        ...(page.cover && !isGradientCover(page.cover) ? [page.cover] : []),
+        ...(parent?.kind === 'database' && parent.database
+          ? fileIdsInProperties(parent.database, page.properties)
+          : []),
+      ];
       // by where each file is now, its folder may have been renamed with a page
-      for (const fileId of new Set(fileIdsInDoc(doc))) {
+      for (const fileId of new Set(refs)) {
         const id = getSession().currentFileId(fileId);
         map.set(id, [...(map.get(id) ?? []), page]);
       }

@@ -1,5 +1,6 @@
 import { applyCommand, clearSynthetic } from '../core/commands';
 import type { Command } from '../core/commands';
+import { filesPropIds } from '../core/database';
 import { isDocEmpty } from '../core/doc';
 import { snapshotDue } from '../core/history';
 import { emptyWorkspace, validCover } from '../core/model';
@@ -555,6 +556,7 @@ export class WorkspaceSession {
   // a version is a copy, nothing done to the page afterwards can reach into it
   private snapshotOf(pageId: PageId, state: WorkspaceState, now: number): Snapshot {
     const page = state.pages[pageId];
+    const parent = page?.parentId ? state.pages[page.parentId] : undefined;
     return structuredClone({
       id: crypto.randomUUID(),
       pageId,
@@ -564,6 +566,11 @@ export class WorkspaceSession {
       properties: page?.properties ?? {},
       extra: page?.extra ?? {},
       cover: page?.cover ?? null,
+      // wave29: which recorded properties were files, so the version
+      // keeps those files alive even if the database later retypes
+      // or drops the property
+      fileProperties:
+        parent?.kind === 'database' && parent.database ? filesPropIds(parent.database) : [],
     });
   }
 

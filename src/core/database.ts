@@ -22,6 +22,7 @@ import type {
 import { computeFormula } from './formula';
 import type { FormulaValue } from './formula';
 import { childrenOf } from './tree';
+import { isReservedRef } from './vault/paths';
 
 // pseudo properties every row has
 export const TITLE_PROP = 'title';
@@ -191,6 +192,82 @@ export function rowsOf(state: WorkspaceState, databaseId: PageId): PageMeta[] {
 export function findDatabaseOf(state: WorkspaceState, page: PageMeta): PageMeta | null {
   const parent = page.parentId ? state.pages[page.parentId] : undefined;
   return parent?.kind === 'database' && parent.database ? parent : null;
+}
+
+// wave29: a files property's values are vault file paths the row
+// opens, but only the parent database's definition says which
+// properties are files — a text or relation value that looks like a
+// path is not a file reference. Every collector (backup, garbage
+// collection, delete-forever, snapshots) went by doc and cover alone,
+// so the file was left out of backups, listed unused while in use,
+// and never collected with its row. Reserved refs are not attachments
+// (wave23) and never count.
+export function fileValuesOf(
+  properties: Record<string, PropValue> | undefined,
+  propIds: Iterable<string>,
+): string[] {
+  const ids: string[] = [];
+  for (const propId of propIds) {
+    const value = properties?.[propId];
+    const list = Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : [];
+    for (const item of list)
+      if (typeof item === 'string' && item && !isReservedRef(item)) ids.push(item);
+  }
+  return ids;
+}
+
+export function filesPropIds(database: DatabaseDef | null | undefined): string[] {
+  return (database?.properties ?? []).filter((prop) => prop.type === 'files').map((prop) => prop.id);
+}
+
+export function fileIdsInProperties(
+  database: DatabaseDef | null | undefined,
+  properties: Record<string, PropValue> | undefined,
+): string[] {
+  return fileValuesOf(properties, filesPropIds(database));
+}
+
+// rewrites a row's files values through map: a string is the new id,
+// null unlinks the value, undefined keeps it as it is. The shape is
+// preserved (a lone string stays a string) unless unlinking empties
+// it, which lands on null the way removing the last file in the cell
+// does. Other properties are untouched, and the input is not mutated.
+export function mapPropertyFileIds(
+  database: DatabaseDef | null | undefined,
+  properties: Record<string, PropValue>,
+  map: (fileId: string) => string | null | undefined,
+): { properties: Record<string, PropValue>; dropped: string[] } {
+  const dropped: string[] = [];
+  let next = properties;
+  for (const propId of filesPropIds(database)) {
+    const value = properties[propId];
+    if (typeof value === 'string' && value) {
+      const mapped = map(value);
+      if (mapped === undefined || mapped === value) continue;
+      if (mapped === null) dropped.push(value);
+      next = { ...next, [propId]: mapped };
+    } else if (Array.isArray(value) && value.length > 0) {
+      const kept: string[] = [];
+      let changed = false;
+      for (const item of value) {
+        if (typeof item !== 'string' || !item) {
+          kept.push(item as string);
+          continue;
+        }
+        const mapped = map(item);
+        if (mapped === undefined) kept.push(item);
+        else if (mapped === null) {
+          dropped.push(item);
+          changed = true;
+        } else {
+          kept.push(mapped);
+          if (mapped !== item) changed = true;
+        }
+      }
+      if (changed) next = { ...next, [propId]: kept.length ? kept : null };
+    }
+  }
+  return { properties: next, dropped };
 }
 
 export function valueOf(page: PageMeta, propId: string, database?: DatabaseDef): PropValue {

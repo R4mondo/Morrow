@@ -16,9 +16,18 @@ import { parseCsv, planArchiveImport, unzipAll } from '../core/importer';
 import type { ArchiveEntry } from '../core/importer';
 import { canvasDoc, emptyCanvas } from '../core/canvas';
 import type { Command } from '../core/commands';
-import { defaultDatabase, tableIntoDatabase } from '../core/database';
+import { defaultDatabase, mapPropertyFileIds, tableIntoDatabase } from '../core/database';
 import { displayTitle } from '../core/model';
-import type { FileId, FileMeta, PageId, PageKind, PropValue, Snapshot, WorkspaceState } from '../core/model';
+import type {
+  FileId,
+  FileMeta,
+  PageId,
+  PageKind,
+  PageMeta,
+  PropValue,
+  Snapshot,
+  WorkspaceState,
+} from '../core/model';
 // wave8: Morrow exports must not carry Whoop revision deletions; the
 // revision parser is pure (core/model types only), so app can use it
 import { finalDoc } from '../shell/trackchanges';
@@ -620,6 +629,28 @@ function filesOf(ids: PageId[]): Set<FileId> {
   return fileIdsOfPages(getState(), ids);
 }
 
+// wave29: covers and a row's files values ride on the page, not in
+// the doc — when stored files land under different ids (a restore
+// conflict, a vault import), they remap with the docs or point at
+// whatever holds the old id here. The parent database's definition
+// says which properties are files; it may be among the incoming
+// pages or already in the workspace.
+function remapPageFiles(pages: PageMeta[], fileIds: ReadonlyMap<string, string>): PageMeta[] {
+  if (fileIds.size === 0) return pages;
+  const byId = new Map(
+    [...Object.values(getState().pages), ...pages].map((page) => [page.id, page] as const),
+  );
+  return pages.map((page) => {
+    const parent = page.parentId ? byId.get(page.parentId) : undefined;
+    const database = parent?.kind === 'database' ? parent.database : null;
+    const { properties } = mapPropertyFileIds(database, page.properties, (id) => fileIds.get(id));
+    const cover = page.cover && fileIds.has(page.cover) ? fileIds.get(page.cover)! : page.cover;
+    return properties === page.properties && cover === page.cover
+      ? page
+      : { ...page, cover, properties };
+  });
+}
+
 // wave28: the same, plus the files only the pages' versions hold —
 // an old cover, a picture edited out of the doc. Gathered before the
 // pages go, because their history goes with them and afterwards
@@ -631,7 +662,7 @@ async function filesOfWithHistory(ids: PageId[]): Promise<Set<FileId>> {
   const snapshots = (await getSession().allSnapshots()).filter((snapshot) =>
     wanted.has(snapshot.pageId),
   );
-  for (const id of snapshotFileIds(snapshots)) files.add(id);
+  for (const id of snapshotFileIds(snapshots, getState())) files.add(id);
   return files;
 }
 
@@ -657,7 +688,7 @@ async function removeFilesLeftBehind(files: Set<FileId>): Promise<void> {
 async function usedFileIds(): Promise<Set<FileId>> {
   const session = getSession();
   const used = new Set([...referencedFileIds(getState())].map((id) => session.currentFileId(id)));
-  for (const id of snapshotFileIds(await session.allSnapshots()))
+  for (const id of snapshotFileIds(await session.allSnapshots(), getState()))
     used.add(session.currentFileId(id));
   return used;
 }
@@ -1112,7 +1143,10 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
       if (!stored.ok) throw new Error(stored.error);
       archive.files.forEach((file, index) => fileIds.set(file.meta.id, stored.value[index]!.id));
     }
-    const pages = [...(archive?.pages ?? []), ...(loose?.pages ?? [])];
+    const pages = remapPageFiles(
+      [...(archive?.pages ?? []), ...(loose?.pages ?? [])],
+      fileIds,
+    );
     if (pages.length === 0) throw new Error(t('toasts.noMarkdownFound'));
     const docs = Object.fromEntries(
       Object.entries({ ...archive?.docs, ...loose?.docs }).map(([id, doc]) => [
@@ -1191,10 +1225,9 @@ export async function restoreBackup(): Promise<void> {
       const docs = Object.fromEntries(
         Object.entries(plan.docs).map(([id, doc]) => [id, remapFileIds(doc, fileIds)]),
       );
-      // covers ride on the page, not in the doc: remap them with the docs
-      const pages = plan.pages.map((page) =>
-        page.cover && fileIds.has(page.cover) ? { ...page, cover: fileIds.get(page.cover)! } : page,
-      );
+      // covers and files values ride on the page, not in the doc:
+      // remap them with the docs (wave29)
+      const pages = remapPageFiles(plan.pages, fileIds);
       const result = run({ type: 'pages.insert', pages, docs });
       if (!result.ok) return;
     }

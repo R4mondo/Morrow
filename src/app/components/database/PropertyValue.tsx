@@ -6,7 +6,7 @@ import { fileName, formatValue, formulaResult } from '../../../core/database';
 import { displayTitle } from '../../../core/model';
 import { findPagesByTitle, resolveLinkTarget } from '../../../core/search';
 import { openPage } from '../../router';
-import { propertyChangeCount, stepProperties, useWorkspace } from '../../workspace';
+import { getSession, propertyChangeCount, stepProperties, useWorkspace } from '../../workspace';
 import { PageIcon } from '../Sidebar';
 import { PROP_TYPES } from '../../../core/model';
 import { reservedPropertyName } from '../../../core/vault/pageFile';
@@ -92,7 +92,9 @@ function openStoredFile(path: string): void {
     void downloadFile(path);
     return;
   }
-  void vault.openFile(path).then((opened) => {
+  // wave29: by where the file is now — its folder may have been
+  // renamed with a page since the row named it
+  void vault.openFile(getSession().currentFileId(path)).then((opened) => {
     if (!opened) toast(t('toasts.fileMissing'), { tone: 'error' });
   });
 }

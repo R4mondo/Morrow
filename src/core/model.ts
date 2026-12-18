@@ -403,6 +403,13 @@ export interface Snapshot {
   // cover file had no version reference keeping it alive or travelling
   // with a backup, and restoring a version could never bring it back)
   cover?: string | null;
+  // which of the recorded properties were files properties when the
+  // version was kept (wave29: the values alone do not say — the parent
+  // database may since have retyped or dropped the property, and then
+  // nothing kept the file a version names alive). Missing from versions
+  // kept before this was recorded; those fall back to the parent
+  // database's current definition.
+  fileProperties?: string[];
 }
 
 export const CALLOUT_TONES = ['note', 'tip', 'warning', 'danger'] as const;

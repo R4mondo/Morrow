@@ -160,7 +160,8 @@ describe('wave28 a snapshot records the cover it versions', () => {
 
   it('GC and delete-forever candidates go through the snapshot collector (wiring)', () => {
     const source = read('src/app/operations.ts');
-    expect(source).toMatch(/snapshotFileIds\(await session\.allSnapshots\(\)\)/);
+    // wave29: state rides along so snapshot files-property values resolve
+    expect(source).toMatch(/snapshotFileIds\(await session\.allSnapshots\(\), getState\(\)\)/);
     expect(source).toMatch(/filesOfWithHistory/);
   });
 

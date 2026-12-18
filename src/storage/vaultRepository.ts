@@ -1,5 +1,6 @@
 // stores the workspace as a folder of markdown files, one file per page with metadata in frontmatter
 import { canvasDoc, canvasFromDoc, readCanvas, writeCanvas } from '../core/canvas';
+import { fileIdsInProperties, mapPropertyFileIds } from '../core/database';
 import { decryptPage, encryptPage, isEncryptedText, newPageKey } from '../core/crypto';
 import type { PageKey } from '../core/crypto';
 import { fileIdsInDoc, isDocEmpty, isRecord, validateDoc, walk } from '../core/doc';
@@ -279,7 +280,14 @@ export class VaultRepository implements WorkspaceRepository {
     // pages anywhere that show a file which moves in this save are written again with its new place
     if (planned !== this.fileMoves)
       for (const [id, page] of Object.entries(state.pages)) {
-        const refs = fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas');
+        // wave29: a row naming the moved file in a files property is
+        // rewritten too — it was the one reference rename never saw
+        const parent = page.parentId ? state.pages[page.parentId] : undefined;
+        const propertyFiles =
+          parent?.kind === 'database' && parent.database
+            ? fileIdsInProperties(parent.database, page.properties)
+            : [];
+        const refs = fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas', propertyFiles);
         if (refs.some((fileId) => fileAt(fileId) !== fileWas(fileId))) candidates.add(id);
       }
 
@@ -476,8 +484,15 @@ export class VaultRepository implements WorkspaceRepository {
     }
     const parent = page.parentId ? state.pages[page.parentId] : undefined;
     const cover = page.cover && !isGradientCover(page.cover) ? fileAt(page.cover) : page.cover;
+    // wave29: files values are written where the file will be after
+    // this save, like the cover — a folder rename used to leave the
+    // row naming the file's old place
+    const properties =
+      parent?.kind === 'database' && parent.database
+        ? mapPropertyFileIds(parent.database, page.properties, (fileId) => fileAt(fileId)).properties
+        : page.properties;
     const managed = managedFrontmatter(
-      cover === page.cover ? page : { ...page, cover },
+      cover === page.cover && properties === page.properties ? page : { ...page, cover, properties },
       basename(placement.folder),
       parent?.kind === 'database' ? parent.database : null,
     );
@@ -684,6 +699,13 @@ export class VaultRepository implements WorkspaceRepository {
             ...(snapshot.cover === null || validCover(snapshot.cover) !== null
               ? { cover: validCover(snapshot.cover) }
               : {}),
+            // wave29: which recorded properties were files, kept only
+            // as a bounded list of property ids; anything else leaves
+            // the field off and the parent definition decides
+            ...(Array.isArray(snapshot.fileProperties) &&
+            snapshot.fileProperties.every((id) => typeof id === 'string' && id.length <= 128)
+              ? { fileProperties: snapshot.fileProperties.slice(0, 512) }
+              : {}),
           },
         ];
       });
@@ -738,7 +760,14 @@ export class VaultRepository implements WorkspaceRepository {
   private async historyOp(snapshot: Snapshot): Promise<VaultOp | null> {
     const existing = await this.historyOf(snapshot.pageId);
     const content = (item: Snapshot) =>
-      JSON.stringify([item.title, item.doc, item.properties ?? {}, item.extra ?? {}, item.cover ?? null]);
+      JSON.stringify([
+        item.title,
+        item.doc,
+        item.properties ?? {},
+        item.extra ?? {},
+        item.cover ?? null,
+        item.fileProperties ?? null,
+      ]);
     const newest = existing.reduce<Snapshot | null>(
       (latest, item) => (!latest || item.createdAt > latest.createdAt ? item : latest),
       null,
@@ -1288,9 +1317,15 @@ function linksTo(doc: DocNode, ids: Set<PageId>): boolean {
   return found;
 }
 
-// the vault paths of the pictures and files a page shows: in its words, as its cover, or on a canvas
-function fileRefsOf(doc: DocNode | undefined, cover: string | null, canvas: boolean): string[] {
-  const refs = cover && !isGradientCover(cover) ? [cover] : [];
+// the vault paths of the pictures and files a page shows: in its
+// words, as its cover, on a canvas, or in a files property (wave29)
+function fileRefsOf(
+  doc: DocNode | undefined,
+  cover: string | null,
+  canvas: boolean,
+  propertyFiles: string[] = [],
+): string[] {
+  const refs = [...(cover && !isGradientCover(cover) ? [cover] : []), ...propertyFiles];
   if (!doc) return refs;
   if (canvas) {
     const data = canvasFromDoc(doc);

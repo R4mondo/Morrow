@@ -1,4 +1,5 @@
 import { canvasFromDoc } from './canvas';
+import { fileIdsInProperties, fileValuesOf, mapPropertyFileIds } from './database';
 import { cloneDoc, dropMissingFileRefs, fileIdsInDoc, isRecord } from './doc';
 import { findDailyNote, findJournal } from './daily';
 import { readImportedFile } from './importer';
@@ -84,7 +85,7 @@ export function backupFileIds(state: WorkspaceState, snapshots: Snapshot[] = [])
   for (const snapshot of snapshots) {
     const page = state.pages[snapshot.pageId];
     if (!page || page.encrypted) continue;
-    for (const id of snapshotFileIds([snapshot])) ids.add(id);
+    for (const id of snapshotFileIds([snapshot], state)) ids.add(id);
   }
   return ids;
 }
@@ -94,11 +95,23 @@ export function backupFileIds(state: WorkspaceState, snapshots: Snapshot[] = [])
 // a cover a version could restore was listed unused and removable,
 // and deleting the page forever never collected it once the cover had
 // changed (the history goes with the page, the file stayed behind).
-export function snapshotFileIds(snapshots: Snapshot[]): Set<FileId> {
+// wave29: and the files its recorded properties name. Which
+// properties were files is read from the version's own record when it
+// has one (the parent database may since have retyped the property),
+// else from the parent database's current definition in state.
+export function snapshotFileIds(snapshots: Snapshot[], state?: WorkspaceState): Set<FileId> {
   const ids = new Set<FileId>();
   for (const snapshot of snapshots) {
     for (const id of fileIdsInDoc(snapshot.doc)) ids.add(id);
     if (snapshot.cover && !isGradientCover(snapshot.cover)) ids.add(snapshot.cover);
+    if (snapshot.fileProperties !== undefined)
+      for (const id of fileValuesOf(snapshot.properties, snapshot.fileProperties)) ids.add(id);
+    else if (state && snapshot.properties) {
+      const page = state.pages[snapshot.pageId];
+      const parent = page?.parentId ? state.pages[page.parentId] : undefined;
+      if (parent?.kind === 'database' && parent.database)
+        for (const id of fileIdsInProperties(parent.database, snapshot.properties)) ids.add(id);
+    }
   }
   return ids;
 }
@@ -133,6 +146,11 @@ function collectFileIds(
           ids.add((item as { file: string }).file);
     }
     if (page.cover && !isGradientCover(page.cover)) ids.add(page.cover);
+    // wave29: a row's files property values, by the parent database's
+    // definition — the one reference shape doc and cover never named
+    const parent = page.parentId ? state.pages[page.parentId] : undefined;
+    if (parent?.kind === 'database' && parent.database)
+      for (const id of fileIdsInProperties(parent.database, page.properties)) ids.add(id);
   }
   return ids;
 }
@@ -327,8 +345,20 @@ export function planRestore(
   const problems = [...backup.problems];
   const remap = new Map<PageId, PageId>();
   const skip = new Set<PageId>();
+  // wave29: a row's files values are read by its parent database's
+  // definition — the backup's own copy when the parent travels with
+  // it, else the database already here the row will sit under
+  const incomingByIdEarly = new Map(backup.pages.map((page) => [page.id, page]));
+  const databaseOf = (page: PageMeta) => {
+    const parent = page.parentId
+      ? (incomingByIdEarly.get(page.parentId) ?? state.pages[page.parentId])
+      : undefined;
+    return parent?.kind === 'database' ? parent.database : null;
+  };
   const pointsAtDifferingFile = (page: PageMeta): boolean => {
     if (page.cover && !isGradientCover(page.cover) && differingFileIds.has(page.cover)) return true;
+    if (fileIdsInProperties(databaseOf(page), page.properties).some((id) => differingFileIds.has(id)))
+      return true;
     const doc = backup.docs[page.id];
     return doc ? fileIdsInDoc(doc).some((id) => differingFileIds.has(id)) : false;
   };
@@ -377,9 +407,24 @@ export function planRestore(
       );
       cover = null;
     }
+    // wave29: the same rule for a row's files values — one the backup
+    // does not carry is unlinked and said, never left to dangle or
+    // land on a different local file holding that path
+    let properties = page.properties;
+    if (carriedFileIds) {
+      const unlinked = mapPropertyFileIds(databaseOf(page), properties, (fileId) =>
+        carriedFileIds.has(fileId) ? undefined : null,
+      );
+      properties = unlinked.properties;
+      if (unlinked.dropped.length > 0)
+        problems.push(
+          `${unlinked.dropped.length} attachment(s) on ${page.title || 'Untitled'} were not in the backup, so the page was restored without them.`,
+        );
+    }
     pages.push({
       ...page,
       cover,
+      properties,
       // wave11: a relation property points at a database page by id;
       // leaving it unremapped wired the restored database to the
       // pre-existing page it was supposed to be a copy beside

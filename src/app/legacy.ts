@@ -1,4 +1,5 @@
 // pages kept by earlier builds of morrow inside the app's own storage, copied once into a vault folder
+import { mapPropertyFileIds } from '../core/database';
 import { dropMissingFileRefs, remapFileIds } from '../core/doc';
 import { isGradientCover } from '../core/model';
 import { referencedFileIds, snapshotFileIds } from '../core/portability';
@@ -56,7 +57,11 @@ export async function copyLegacyInto(session: WorkspaceSession): Promise<Result<
       pages: Object.fromEntries(pages.map((page) => [page.id, page])),
       docs,
     });
-    for (const id of snapshotFileIds(versions)) used.add(id);
+    for (const id of snapshotFileIds(versions, {
+      pages: Object.fromEntries(pages.map((page) => [page.id, page])),
+      docs,
+    }))
+      used.add(id);
     const ids = new Map<FileId, FileId>();
     for (const id of used) {
       const file = await repository.getFile(id);
@@ -70,15 +75,44 @@ export async function copyLegacyInto(session: WorkspaceSession): Promise<Result<
     // the restore rule — left as-is it dangled at an id from the old
     // storage that no file here holds
     const stored = new Set(ids.values());
+    // wave29: a row's files values follow the same rule, read by the
+    // parent database's definition — copied files remap to their new
+    // id, uncopied ones unlink instead of dangling at the old storage
+    const legacyById = new Map(pages.map((page) => [page.id, page] as const));
+    const databaseOf = (page: PageMeta) => {
+      const parent = page.parentId
+        ? (legacyById.get(page.parentId) ?? session.getState().pages[page.parentId])
+        : undefined;
+      return parent?.kind === 'database' ? parent.database : null;
+    };
+    const remapProperties = (page: PageMeta, properties: PageMeta['properties'], fileProperties?: string[]) =>
+      mapPropertyFileIds(
+        fileProperties !== undefined
+          ? {
+              properties: fileProperties.map((id) => ({
+                id,
+                name: id,
+                type: 'files' as const,
+                options: [],
+              })),
+              views: [],
+            }
+          : databaseOf(page),
+        properties,
+        (id) => ids.get(id) ?? null,
+      ).properties;
     const incoming: PageMeta[] = pages
       .filter((page) => !taken.has(page.id))
-      .map((page) =>
-        page.cover && ids.has(page.cover)
-          ? { ...page, cover: ids.get(page.cover)! }
-          : page.cover && !isGradientCover(page.cover)
-            ? { ...page, cover: null }
-            : page,
-      );
+      .map((page) => ({
+        ...page,
+        properties: remapProperties(page, page.properties),
+        cover:
+          page.cover && ids.has(page.cover)
+            ? ids.get(page.cover)!
+            : page.cover && !isGradientCover(page.cover)
+              ? null
+              : page.cover,
+      }));
     const incomingDocs = Object.fromEntries(
       incoming.map((page) => [
         page.id,
@@ -97,6 +131,15 @@ export async function copyLegacyInto(session: WorkspaceSession): Promise<Result<
       .map((snapshot) => ({
         ...snapshot,
         doc: dropMissingFileRefs(remapFileIds(snapshot.doc, ids), stored).doc,
+        ...(snapshot.properties
+          ? {
+              properties: remapProperties(
+                legacyById.get(snapshot.pageId)!,
+                snapshot.properties,
+                snapshot.fileProperties,
+              ),
+            }
+          : {}),
         ...(snapshot.cover !== undefined
           ? {
               cover:
