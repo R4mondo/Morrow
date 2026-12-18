@@ -118,18 +118,27 @@ export function cloneDoc(doc: DocNode): DocNode {
   return JSON.parse(JSON.stringify(doc)) as DocNode;
 }
 
-// every stored file a document points at, through images and attachments
+// every stored file a document points at: images, attachments, and
+// pictures placed on a canvas (wave15: canvas file nodes were left out,
+// so a canvas-only file counted as unused and never travelled)
 export function fileIdsInDoc(doc: DocNode): string[] {
   const ids = new Set<string>();
   walk(doc, (node) => {
     if ((node.type === 'image' || node.type === 'fileAttachment') && typeof node.attrs?.fileId === 'string') {
       ids.add(node.attrs.fileId);
     }
+    if (node.type === 'canvas' && Array.isArray(node.attrs?.nodes)) {
+      for (const card of node.attrs.nodes as Array<{ type?: unknown; file?: unknown }>) {
+        if (card.type === 'file' && typeof card.file === 'string') ids.add(card.file);
+      }
+    }
   });
   return [...ids];
 }
 
-// points images and attachments at new file ids, for files that were stored under a different id
+// points images, attachments and canvas file cards at new file ids, for
+// files that were stored under a different id (wave15: canvas cards kept
+// pointing at the pre-restore id, i.e. at whatever file held it here)
 export function remapFileIds(doc: DocNode, ids: ReadonlyMap<string, string>): DocNode {
   if (ids.size === 0) return doc;
   const visit = (node: DocNode): DocNode => {
@@ -137,6 +146,19 @@ export function remapFileIds(doc: DocNode, ids: ReadonlyMap<string, string>): Do
     if ((node.type === 'image' || node.type === 'fileAttachment') && typeof node.attrs?.fileId === 'string') {
       const id = ids.get(node.attrs.fileId);
       if (id) next = { ...node, attrs: { ...node.attrs, fileId: id } };
+    }
+    if (next.type === 'canvas' && Array.isArray(next.attrs?.nodes)) {
+      next = {
+        ...next,
+        attrs: {
+          ...next.attrs,
+          nodes: (next.attrs.nodes as Array<Record<string, unknown>>).map((card) =>
+            card.type === 'file' && typeof card.file === 'string' && ids.has(card.file)
+              ? { ...card, file: ids.get(card.file) }
+              : card,
+          ),
+        },
+      };
     }
     return next.content ? { ...next, content: next.content.map(visit) } : next;
   };

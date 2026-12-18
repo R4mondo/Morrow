@@ -41,6 +41,7 @@ import {
   createBackup,
   pageMarkdown,
   parseBackup,
+  planBackupFiles,
   planMarkdownImport,
   planRestore,
   referencedFileIds,
@@ -995,6 +996,8 @@ export async function importCsvIntoDatabase(dbId: PageId): Promise<void> {
     toast(t('toasts.csvEmpty'), { tone: 'error' });
     return;
   }
+  // wave15: rows past the cap used to vanish with a success toast;
+  // say so, the way archive import's problems do
   const kept = body.slice(0, 5000);
   const merged = tableIntoDatabase(page.database, header, kept, newId);
   const now = Date.now();
@@ -1011,7 +1014,13 @@ export async function importCsvIntoDatabase(dbId: PageId): Promise<void> {
       index: last + index,
     })),
   ]);
-  if (result.ok) toast(t('toasts.csvImported', { count: merged.rows.length, database: displayTitle(page) }));
+  if (result.ok) {
+    const note =
+      body.length > kept.length
+        ? ` Only the first ${kept.length} of ${body.length} rows were imported.`
+        : '';
+    toast(`${t('toasts.csvImported', { count: merged.rows.length, database: displayTitle(page) })}${note}`);
+  }
 }
 
 export async function importMarkdown(parentId: PageId | null = null): Promise<void> {
@@ -1025,6 +1034,7 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
   try {
     const entries: ArchiveEntry[] = [];
     const texts: Array<{ name: string; text: string }> = [];
+    const importNotes: string[] = [];
     for (const file of files) {
       if (/\.zip$/i.test(file.name)) entries.push(...unzipAll(new Uint8Array(await file.arrayBuffer())));
       // a csv becomes a database with a row for each line, the way notion's csv export does
@@ -1034,10 +1044,12 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
       else if (/\.pdf$/i.test(file.name)) {
         const { pdfToMarkdown } = await import('./pdfImport');
         const title = file.name.replace(/\.pdf$/i, '');
-        texts.push({
-          name: `${title}.md`,
-          text: `# ${title}\n\n${await pdfToMarkdown(new Uint8Array(await file.arrayBuffer()))}`,
-        });
+        const pdf = await pdfToMarkdown(new Uint8Array(await file.arrayBuffer()));
+        if (pdf.readPages < pdf.totalPages)
+          importNotes.push(
+            `only the first ${pdf.readPages} of ${pdf.totalPages} pages of ${file.name} were imported`,
+          );
+        texts.push({ name: `${title}.md`, text: `# ${title}\n\n${pdf.text}` });
       }
       // html pages come in as the markdown they say, named the same
       else if (/\.html?$/i.test(file.name))
@@ -1087,6 +1099,7 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
     const notes = [
       tooLarge.length ? `${plural(tooLarge.length, 'file')} too large` : '',
       archive?.files.length ? plural(archive.files.length, 'attachment') : '',
+      ...importNotes,
       ...(archive?.problems ?? []),
     ].filter(Boolean);
     const notesStr = notes.length ? ` (${notes.join(', ')})` : '';
@@ -1116,27 +1129,46 @@ export async function restoreBackup(): Promise<void> {
       toast(parsed.error, { tone: 'error' });
       return;
     }
-    const plan = planRestore(getState(), parsed.value, newId);
+    // wave15: attachment identity is content, not id — compare bytes
+    // before deciding a backup file is already present, and let a page
+    // pointing at differing bytes restore as a copy (planRestore)
     const existing = new Set((await getSession().listFiles()).map((meta) => meta.id));
-    const missing = parsed.value.files.filter((backupFile) => !existing.has(backupFile.id));
-    if (plan.pages.length === 0 && missing.length === 0) {
+    const existingBytes = new Map<string, Uint8Array>();
+    for (const backupFile of parsed.value.files) {
+      if (!existing.has(backupFile.id)) continue;
+      const here = await getSession()
+        .getFile(backupFile.id)
+        .catch(() => null);
+      if (here) existingBytes.set(backupFile.id, new Uint8Array(here.data));
+    }
+    const filePlan = planBackupFiles(parsed.value.files, existing, existingBytes);
+    const plan = planRestore(getState(), parsed.value, newId, filePlan.differingIds);
+    if (plan.pages.length === 0 && filePlan.store.length === 0) {
       toast(t('toasts.backupAlreadyPresent'));
       return;
     }
-    // files go first, so no restored page ever points at something that is not saved yet
+    // files go first, so no restored page ever points at something that is not saved yet;
+    // a conflicting id is stored under a fresh id, never over the file here
     const fileIds = new Map<string, string>();
-    if (missing.length > 0) {
+    if (filePlan.store.length > 0) {
       const stored = await getSession().addFiles(
-        missing.map(({ data, ...meta }) => ({ meta, data: base64ToBytes(data).buffer as ArrayBuffer })),
+        filePlan.store.map(({ file: { data, ...meta }, freshId }) => ({
+          meta: freshId ? { ...meta, id: newId() } : meta,
+          data: base64ToBytes(data).buffer as ArrayBuffer,
+        })),
       );
       if (!stored.ok) throw new Error(stored.error);
-      missing.forEach((backupFile, index) => fileIds.set(backupFile.id, stored.value[index]!.id));
+      filePlan.store.forEach(({ file }, index) => fileIds.set(file.id, stored.value[index]!.id));
     }
     if (plan.pages.length > 0) {
       const docs = Object.fromEntries(
         Object.entries(plan.docs).map(([id, doc]) => [id, remapFileIds(doc, fileIds)]),
       );
-      const result = run({ type: 'pages.insert', pages: plan.pages, docs });
+      // covers ride on the page, not in the doc: remap them with the docs
+      const pages = plan.pages.map((page) =>
+        page.cover && fileIds.has(page.cover) ? { ...page, cover: fileIds.get(page.cover)! } : page,
+      );
+      const result = run({ type: 'pages.insert', pages, docs });
       if (!result.ok) return;
     }
     const notes = [

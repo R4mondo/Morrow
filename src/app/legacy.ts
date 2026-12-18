@@ -1,5 +1,6 @@
 // pages kept by earlier builds of morrow inside the app's own storage, copied once into a vault folder
-import { fileIdsInDoc, remapFileIds } from '../core/doc';
+import { remapFileIds } from '../core/doc';
+import { referencedFileIds } from '../core/portability';
 import type { FileId, PageMeta } from '../core/model';
 import { fail, ok } from '../core/result';
 import type { Result } from '../core/result';
@@ -45,8 +46,12 @@ export async function copyLegacyInto(session: WorkspaceSession): Promise<Result<
       localStorage.setItem(MIGRATED_KEY, new Date().toISOString());
       return ok(0);
     }
-    const used = new Set<FileId>();
-    for (const doc of Object.values(docs)) for (const id of fileIdsInDoc(doc)) used.add(id);
+    // wave15: canvas cards and covers point at files too, not only
+    // image/attachment nodes in the doc body
+    const used = referencedFileIds({
+      pages: Object.fromEntries(pages.map((page) => [page.id, page])),
+      docs,
+    });
     const ids = new Map<FileId, FileId>();
     for (const id of used) {
       const file = await repository.getFile(id);
@@ -56,7 +61,11 @@ export async function copyLegacyInto(session: WorkspaceSession): Promise<Result<
       ids.set(id, stored.value[0]!.id);
     }
     const taken = new Set(Object.keys(session.getState().pages));
-    const incoming: PageMeta[] = pages.filter((page) => !taken.has(page.id));
+    const incoming: PageMeta[] = pages
+      .filter((page) => !taken.has(page.id))
+      .map((page) =>
+        page.cover && ids.has(page.cover) ? { ...page, cover: ids.get(page.cover)! } : page,
+      );
     const incomingDocs = Object.fromEntries(
       incoming.map((page) => [
         page.id,

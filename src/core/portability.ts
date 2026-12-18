@@ -63,7 +63,8 @@ export function referencedFileIds(state: WorkspaceState): Set<FileId> {
     for (const id of fileIdsInDoc(doc)) ids.add(id);
     for (const node of canvasFromDoc(doc).nodes) if (node.type === 'file') ids.add(node.file);
   }
-  for (const page of Object.values(state.pages)) if (page.cover) ids.add(page.cover);
+  for (const page of Object.values(state.pages))
+    if (page.cover && !page.cover.startsWith('gradient-')) ids.add(page.cover);
   return ids;
 }
 
@@ -125,7 +126,22 @@ export function parseBackup(text: string, limits: BackupLimits = {}): Result<Par
 }
 
 function readBackupFile(raw: unknown): BackupFile | null {
-  if (!isRecord(raw) || typeof raw.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) return null;
+  // wave15: a vault file's id is its vault path (attachments/exhibit.pdf),
+  // which the old id alphabet rejected — every attachment in a vault
+  // backup was skipped on restore. Accept a safe relative path (the
+  // cover rule), never a scheme, traversal or absolute path.
+  if (
+    !isRecord(raw) ||
+    typeof raw.id !== 'string' ||
+    raw.id.length === 0 ||
+    raw.id.length > 500 ||
+    /^[a-z][a-z0-9+.-]*:/i.test(raw.id) ||
+    raw.id.startsWith('/') ||
+    raw.id.includes('\\') ||
+    raw.id.split('/').includes('..') ||
+    [...raw.id].some((char) => char.charCodeAt(0) < 32)
+  )
+    return null;
   if (typeof raw.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw.data)) return null;
   return {
     id: raw.id,
@@ -150,6 +166,51 @@ export function base64ToBytes(text: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+export interface BackupFilePlan {
+  // files to store; freshId ones must be stored under a new id so the
+  // file already holding their id here is never overwritten
+  store: Array<{ file: BackupFile; freshId: boolean }>;
+  identical: number;
+  conflicts: number;
+  // ids whose backup bytes are not what this workspace already holds
+  // under that id (missing, different, or unreadable here)
+  differingIds: Set<string>;
+}
+
+/** wave15: attachment identity is content, not id. Restore used to drop
+ *  any backup file whose id already existed, without comparing bytes —
+ *  the restored page then pointed at whatever different file held that
+ *  id here, and the backup's bytes vanished silently. Identical bytes
+ *  skip; missing bytes store under their id; different (or unreadable)
+ *  existing bytes store beside, under a fresh id. */
+export function planBackupFiles(
+  files: BackupFile[],
+  existingIds: ReadonlySet<string>,
+  existingBytes: ReadonlyMap<string, Uint8Array>,
+): BackupFilePlan {
+  const store: BackupFilePlan['store'] = [];
+  const differingIds = new Set<string>();
+  let identical = 0;
+  let conflicts = 0;
+  for (const file of files) {
+    if (!existingIds.has(file.id)) {
+      differingIds.add(file.id);
+      store.push({ file, freshId: false });
+      continue;
+    }
+    const here = existingBytes.get(file.id);
+    const incoming = base64ToBytes(file.data);
+    if (here && here.length === incoming.length && here.every((byte, index) => byte === incoming[index])) {
+      identical++;
+      continue;
+    }
+    differingIds.add(file.id);
+    conflicts++;
+    store.push({ file, freshId: true });
+  }
+  return { store, identical, conflicts, differingIds };
 }
 
 const canonical = (value: unknown): string =>
@@ -177,14 +238,29 @@ function samePageContent(
   );
 }
 
-// restoring only ever adds pages, conflicting ids get fresh ids and identical pages are skipped
-export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: () => PageId): InsertPlan {
+// restoring only ever adds pages, conflicting ids get fresh ids and identical pages are skipped.
+// wave15: differingFileIds are attachments whose backup bytes are not
+// what this workspace holds under that id; a page pointing at one is
+// not identical here even when page+doc match, so it restores as a copy
+// that can point at the stored backup bytes instead of the local file
+export function planRestore(
+  state: WorkspaceState,
+  backup: ParsedBackup,
+  newId: () => PageId,
+  differingFileIds: ReadonlySet<string> = new Set(),
+): InsertPlan {
   const remap = new Map<PageId, PageId>();
   const skip = new Set<PageId>();
+  const pointsAtDifferingFile = (page: PageMeta): boolean => {
+    if (page.cover && !page.cover.startsWith('gradient-') && differingFileIds.has(page.cover)) return true;
+    const doc = backup.docs[page.id];
+    return doc ? fileIdsInDoc(doc).some((id) => differingFileIds.has(id)) : false;
+  };
   for (const page of backup.pages) {
     const existing = state.pages[page.id];
     if (!existing) continue;
-    if (samePageContent(existing, state.docs[page.id], page, backup.docs[page.id])) skip.add(page.id);
+    if (samePageContent(existing, state.docs[page.id], page, backup.docs[page.id]) && !pointsAtDifferingFile(page))
+      skip.add(page.id);
     else remap.set(page.id, newId());
   }
   // wave12: an identical page may only skip if its restored ancestors are
