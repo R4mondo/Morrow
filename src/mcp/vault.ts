@@ -15,7 +15,7 @@ import { collectTags } from '../core/tags';
 import type { TagSummary } from '../core/tags';
 import { buildGraph, DEFAULT_GRAPH_OPTIONS } from '../core/graph';
 import type { GraphOptions, GraphNode, GraphLink } from '../core/graph';
-import { loadVault } from '../core/vault/load';
+import { loadVault, MAX_PAGE_BYTES } from '../core/vault/load';
 import type { ScannedFile, ScannedFolder, VaultScan, RegistryEntry } from '../core/vault/load';
 import { linkTargets, placePages } from '../core/vault/layout';
 import type { Placement } from '../core/vault/layout';
@@ -256,16 +256,25 @@ export class McpVaultManager {
       throw new Error(`Failed to create page: ${applied.error}`);
     }
 
+    // wave20: a refused write (oversized page) must not leave the
+    // in-memory vault claiming a page the disk does not have
+    const checkpoint = this.checkpoint();
     this.state = applied.value.state;
     this.layout = placePages(this.state, this.layout, this.folderOnly, this.reserved);
 
     const page = this.state.pages[id]!;
     const placement = this.layout.get(id);
     if (!placement?.file) {
+      this.restore(checkpoint);
       throw new Error(`Failed to calculate file placement for new page ${id}.`);
     }
 
-    await this.writePageFile(id, params.content ?? '');
+    try {
+      await this.writePageFile(id, params.content ?? '');
+    } catch (error) {
+      this.restore(checkpoint);
+      throw error;
+    }
     await this.saveRegistry();
 
     return { page, path: placement.file };
@@ -295,9 +304,11 @@ export class McpVaultManager {
       throw new Error(`Failed to update page: ${applied.error}`);
     }
 
+    const checkpoint = this.checkpoint();
     this.state = applied.value.state;
     const placement = this.layout.get(page.id);
     if (!placement?.file) {
+      this.restore(checkpoint);
       throw new Error(`Page ${page.id} has no file placement.`);
     }
 
@@ -307,7 +318,12 @@ export class McpVaultManager {
       this.sources.set(page.id, { ...source, body: null });
     }
 
-    await this.writePageFile(page.id, params.content);
+    try {
+      await this.writePageFile(page.id, params.content);
+    } catch (error) {
+      this.restore(checkpoint);
+      throw error;
+    }
     return { page: this.state.pages[page.id]!, path: placement.file };
   }
 
@@ -427,6 +443,28 @@ export class McpVaultManager {
     };
   }
 
+  // enough of the in-memory vault to undo a mutation whose write was
+  // refused, so memory never claims content the disk does not hold
+  private checkpoint() {
+    return {
+      state: this.state,
+      layout: new Map(this.layout),
+      sources: new Map(this.sources),
+      texts: new Map(this.texts),
+      folderOnly: new Set(this.folderOnly),
+      reserved: new Set(this.reserved),
+    };
+  }
+
+  private restore(checkpoint: ReturnType<McpVaultManager['checkpoint']>): void {
+    this.state = checkpoint.state;
+    this.layout = checkpoint.layout;
+    this.sources = checkpoint.sources;
+    this.texts = checkpoint.texts;
+    this.folderOnly = checkpoint.folderOnly;
+    this.reserved = checkpoint.reserved;
+  }
+
   private async writePageFile(pageId: PageId, bodyText: string): Promise<void> {
     const page = this.state.pages[pageId];
     const placement = this.layout.get(pageId);
@@ -440,6 +478,18 @@ export class McpVaultManager {
     const frontmatter = composeFrontmatter(managed, page.extra, source);
 
     const fullText = renderPageText(frontmatter, source, bodyText);
+    // wave20: the exact rendered text, frontmatter included, must stay
+    // within the size Morrow reopens; past it the loader marks the page
+    // unreadable and it can no longer be edited, trashed or deleted in
+    // the app. Refuse before writing so the old file survives.
+    if (fullText.length > MAX_PAGE_BYTES) {
+      throw new Error(
+        `Page "${displayTitle(page)}" is too large to save: ` +
+          `${fullText.length.toLocaleString('en-US')} characters, past the ` +
+          `${MAX_PAGE_BYTES.toLocaleString('en-US')} limit Morrow can reopen. ` +
+          'Nothing was written; shorten the content and try again.',
+      );
+    }
     const absolutePath = path.join(this.vaultPath, placement.file);
 
     await this.writeAtomic(absolutePath, fullText);

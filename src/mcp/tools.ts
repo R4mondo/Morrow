@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpVaultManager } from './vault';
 import { displayTitle } from '../core/model';
+import { MAX_PAGE_BYTES } from '../core/vault/load';
 import { childrenOf } from '../core/tree';
 
 export function registerMcpTools(server: McpServer, vault: McpVaultManager): void {
@@ -134,12 +135,19 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
         'Create a new page in the vault with a title, optional Markdown content, optional parent page, and optional tags.',
       inputSchema: {
         title: z.string().describe('Title of the new page.'),
-        content: z.string().optional().describe('Initial Markdown content of the page.'),
+        content: z
+          .string()
+          .max(MAX_PAGE_BYTES)
+          .optional()
+          .describe('Initial Markdown content of the page.'),
         parent: z
           .string()
           .optional()
           .describe('ID or title of the parent page. If omitted, created at vault root.'),
-        tags: z.array(z.string()).optional().describe('List of tags to assign to the page.'),
+        tags: z
+          .array(z.string().max(100))
+          .optional()
+          .describe('List of tags to assign to the page.'),
       },
     },
     async ({ title, content, parent, tags }) => {
@@ -180,7 +188,7 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
       description: 'Replace the full Markdown content of an existing page in the vault.',
       inputSchema: {
         page: z.string().describe('ID or title of the page to edit.'),
-        content: z.string().describe('New Markdown content to set.'),
+        content: z.string().max(MAX_PAGE_BYTES).describe('New Markdown content to set.'),
       },
     },
     async ({ page, content }) => {
@@ -221,7 +229,7 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
       description: 'Append Markdown content to the end of an existing page in the vault.',
       inputSchema: {
         page: z.string().describe('ID or title of the page to append to.'),
-        content: z.string().describe('Markdown content to append.'),
+        content: z.string().max(MAX_PAGE_BYTES).describe('Markdown content to append.'),
       },
     },
     async ({ page, content }) => {

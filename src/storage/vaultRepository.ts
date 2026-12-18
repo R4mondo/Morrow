@@ -300,6 +300,24 @@ export class VaultRepository implements WorkspaceRepository {
         written = await encryptPage(text, pageKey);
         this.pendingPlain.set(id, text);
       } else if (text === this.texts.get(id)) continue;
+      // wave20: never write a page file Morrow would refuse to reopen.
+      // Past MAX_PAGE_BYTES the loader marks the page unreadable and the
+      // session guard then blocks editing, trashing and deleting it, so
+      // writing it would freeze the page with no in-app recovery. The
+      // check is on the exact text headed for disk (ciphertext for an
+      // encrypted page, whose base64 expansion crosses sooner), before
+      // any op runs: the old file stays, the save queue surfaces this
+      // error and keeps the change dirty, and shortening the page lets
+      // the retry land. Command-layer caps are not a substitute —
+      // wave19 showed they freeze values a file legitimately holds.
+      if (written.length > MAX_PAGE_BYTES) {
+        throw new Error(
+          `“${state.pages[id]!.title || placement.file}” is too large to save: ` +
+            `${written.length.toLocaleString('en-US')} characters, past the ` +
+            `${MAX_PAGE_BYTES.toLocaleString('en-US')} limit Morrow can reopen. ` +
+            'Nothing was written; shorten the page and it will save.',
+        );
+      }
       ops.push({
         op: 'write',
         path: placement.file,
