@@ -102,7 +102,12 @@ function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
     command.type === 'page.setFields' ||
     command.type === 'page.create'
       ? [command.id]
-      : [],
+      : // wave33: a duplicated row carries its relation values with it,
+        // so the other side learns the copy's name the way a created
+        // row's links already reach it
+        command.type === 'page.duplicate'
+        ? [command.newId]
+        : [],
   );
   if (!ids.length) return;
   const updates = backRelationUpdates(prior, getState(), ids);

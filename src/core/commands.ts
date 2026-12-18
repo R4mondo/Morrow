@@ -354,9 +354,18 @@ function duplicatePage(
     ...source,
     id: command.newId,
     title: normalizeTitle(source.title ? `${source.title} (copy)` : ''),
-    kind: 'page',
+    // wave33: a canvas copy stays a canvas — as a text page its canvas
+    // doc is the shape every other path refuses, and the vault would
+    // write it as markdown and drop the cards. Other kinds duplicate
+    // as plain pages (journal/templates are singletons, a database's
+    // rows are children and do not come along), so no schema rides
+    // along on a page either. An archived copy comes back visible,
+    // like the cleared favourite and dailyDate.
+    kind: source.kind === 'canvas' ? 'canvas' : 'page',
+    database: null,
     dailyDate: null,
     favorite: false,
+    archivedAt: null,
     createdAt: command.now,
     updatedAt: command.now,
     lastOpenedAt: null,
