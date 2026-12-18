@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Command } from '../core/commands';
 import { automationValues } from '../core/automations';
 import { backRelationUpdates, relationRenameUpdates } from '../core/backRelations';
+import { wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
 import { displayTitle } from '../core/model';
@@ -58,6 +59,7 @@ export function runAll(commands: Command[]): Result<WorkspaceState> {
     runAutomations(prior, result.value, commands);
     syncBackRelations(prior, commands);
     syncRelationRenames(prior, commands);
+    syncWikiRenames(prior, commands);
     checkNames(commands);
   }
   return result;
@@ -118,6 +120,22 @@ function syncRelationRenames(prior: WorkspaceState, commands: Command[]): void {
   if (!updates.length) return;
   const now = Date.now();
   getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave31: unresolved [[links]] and the templateFor/repeat-into extra
+// values name their page by title, so a rename rewrites them or they
+// dangle. these changes go straight to the session, so they don't set
+// off the same again
+function syncWikiRenames(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.rename' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = wikiRenameUpdates(prior, getState(), ids);
+  if (!updates.docs.length && !updates.extras.length) return;
+  const now = Date.now();
+  getSession().executeAll([
+    ...updates.docs.map(({ id, doc }) => ({ type: 'page.setDoc' as const, id, doc, now })),
+    ...updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
+  ]);
 }
 
 // rows whose properties a command changed set off their database's automations, which set others
