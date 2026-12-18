@@ -280,8 +280,24 @@ export function planArchiveImport(
 
   // every page is keyed by its path without the extension, which is also the folder holding its subpages
   const keys = new Map<string, { id: PageId; title: string }>();
-  for (const entry of markdown)
-    keys.set(stripExtension(entry.path), { id: newId(), title: cleanName(entry.path) });
+  const problems: string[] = [];
+  // wave14: A.md and A.markdown share a stem — keying both by it let
+  // the second silently overwrite the first, one page imported and
+  // the other lost with no problem reported. Later same-stem files
+  // get their own key (and a problem note), so both import.
+  const entryKeys = new Map<(typeof markdown)[number], string>();
+  for (const entry of markdown) {
+    const stem = stripExtension(entry.path);
+    let key = stem;
+    if (keys.has(key)) {
+      for (let n = 2; keys.has(key); n++) key = `${stem} (${n})`;
+      problems.push(
+        `${entry.path} has the same name as another imported file; it was imported as a separate page.`,
+      );
+    }
+    entryKeys.set(entry, key);
+    keys.set(key, { id: newId(), title: cleanName(entry.path) });
+  }
   for (const entry of tables) {
     const key = stripExtension(entry.path).replace(/_all$/, '');
     if (!keys.has(key)) keys.set(key, { id: newId(), title: cleanName(key) });
@@ -298,12 +314,11 @@ export function planArchiveImport(
   const referenced = new Map<string, FileMeta>();
   const extras = new Map<PageId, Partial<PageMeta>>();
   const merge = (id: PageId, fields: Partial<PageMeta>) => extras.set(id, { ...extras.get(id), ...fields });
-  const problems: string[] = [];
   const docs: Record<PageId, DocNode> = {};
   const titles = new Map<PageId, string>();
 
   for (const entry of markdown) {
-    const key = stripExtension(entry.path);
+    const key = entryKeys.get(entry)!;
     const page = keys.get(key)!;
     const base = dirname(entry.path);
     const parsed = readImportedFile(decoder.decode(entry.data), page.title, {

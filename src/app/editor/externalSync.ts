@@ -110,8 +110,23 @@ export function mergeExternalDoc(base: DocNode, local: DocNode, external: DocNod
       };
       const localChanged = changedOnly(localSlice);
       const externalChanged = changedOnly(externalSlice);
-      if (same(localChanged, externalChanged)) merged.push(...localChanged);
-      else merged.push(...localChanged, ...externalChanged);
+      // wave14: a change both sides made identically (same insertion, or
+      // same rewrite alongside different insertions) is one change, not
+      // two — and a re-merge against an already-merged slice (SyncedBlock
+      // composing save) must not read the local blocks it already
+      // contains as fresh external changes. Subtract the local changes
+      // from the external ones as a multiset, so a block one side
+      // inserted twice and the other once still lands twice.
+      const alreadyLocal = new Map<string, number>();
+      for (const block of localChanged)
+        alreadyLocal.set(key(block), (alreadyLocal.get(key(block)) ?? 0) + 1);
+      const externalOnly = externalChanged.filter((block) => {
+        const count = alreadyLocal.get(key(block)) ?? 0;
+        if (count === 0) return true;
+        alreadyLocal.set(key(block), count - 1);
+        return false;
+      });
+      merged.push(...localChanged, ...externalOnly);
     }
   };
 

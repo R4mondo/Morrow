@@ -4,7 +4,7 @@ import { findDailyNote, findJournal } from './daily';
 import { readImportedFile } from './importer';
 import { refreshLinkLabels } from './links';
 import { pageToMarkdown } from './markdown/serialize';
-import { displayTitle, newPageMeta, SCHEMA_VERSION } from './model';
+import { displayTitle, MAX_TREE_DEPTH, newPageMeta, SCHEMA_VERSION } from './model';
 import type { DocNode, FileId, FileMeta, PageId, PageMeta, WorkspaceState } from './model';
 import { readWorkspace } from './migrations';
 import { errorMessage, fail, ok } from './result';
@@ -384,7 +384,10 @@ export function workspaceMarkdownFiles(
   );
   const files: ExportFile[] = [];
   const visit = (parentId: PageId | null, folder: string, depth: number) => {
-    if (depth > 32) return;
+    // wave14: the cap is the tree model's own depth limit (and a cycle
+    // guard) — at 32 a deeper subtree silently vanished from what
+    // looked like a full export
+    if (depth > MAX_TREE_DEPTH) return;
     const used = new Set<string>(['attachments']);
     const up = '../'.repeat(depth);
     for (const page of childrenOf(state.pages, parentId)) {

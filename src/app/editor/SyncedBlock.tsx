@@ -40,6 +40,13 @@ export function SyncedBlock({
   const committed = useRef<DocNode>(
     anchorSlice(getState().docs[sourceId] ?? { type: 'doc' }, anchor) ?? { type: 'doc', content: [] },
   );
+  // wave14: a composing save persists the merged slice but cannot write
+  // it back into the editor, so the next save re-merges with the old
+  // base. The slice it re-reads already contains the local blocks;
+  // merging against it resurrects the stale local version next to any
+  // further typing. Remember the pre-merge external slice and merge
+  // against that while the stored slice is exactly what we persisted.
+  const pendingExternal = useRef<{ persisted: string; external: DocNode } | null>(null);
 
   const editor = useEditor({
     extensions: createExtensions({
@@ -86,8 +93,14 @@ export function SyncedBlock({
     // the slice with the stale editor content silently overwrote it in
     // the source page. Merge against the slice as it stands now.
     const slice = anchorSlice(source, anchorRef.current);
-    const merged = slice
-      ? mergeExternalDoc(committed.current, { type: 'doc', content: blocks }, slice)
+    const externalSide =
+      slice &&
+      pendingExternal.current &&
+      JSON.stringify(slice.content ?? []) === pendingExternal.current.persisted
+        ? pendingExternal.current.external
+        : slice;
+    const merged = externalSide
+      ? mergeExternalDoc(committed.current, { type: 'doc', content: blocks }, externalSide)
       : { type: 'doc', content: blocks };
     const mergedBlocks = merged.content ?? [];
     const next = replaceAnchorSlice(source, anchorRef.current, mergedBlocks);
@@ -97,14 +110,23 @@ export function SyncedBlock({
     writing.current = false;
     if (JSON.stringify(mergedBlocks) === JSON.stringify(blocks)) {
       committed.current = merged;
+      pendingExternal.current = null;
     } else if (updateEditor && editor && !editor.isDestroyed && !editor.view.composing) {
       // the editor must show the merged slice: leaving it stale would
       // make the next save read the external blocks as locally deleted
       committed.current = merged;
+      pendingExternal.current = null;
       syncExternalContent(editor, merged);
+    } else if (externalSide) {
+      // while composing the old base is kept, so the next save re-merges
+      // instead of treating the external blocks as a local deletion —
+      // against the pre-merge external slice (wave14), since the stored
+      // slice now already contains the local blocks
+      pendingExternal.current = {
+        persisted: JSON.stringify(mergedBlocks),
+        external: externalSide,
+      };
     }
-    // while composing the old base is kept, so the next save re-merges
-    // instead of treating the external blocks as a local deletion
     // a heading renamed here is still the part shown, the link follows its new name
     if (!isBlockAnchor(anchorRef.current)) {
       const heading = mergedBlocks[0];
@@ -126,6 +148,16 @@ export function SyncedBlock({
       if (!slice) return;
       if (JSON.stringify(slice.content ?? []) === JSON.stringify(editor.getJSON().content ?? []))
         return;
+      if (
+        timer.current &&
+        pendingExternal.current &&
+        JSON.stringify(slice.content ?? []) === pendingExternal.current.persisted
+      )
+        // our own composing-merged slice: the pending save re-merges
+        // against the pre-merge external side, syncing here would
+        // resurrect the stale local version (wave14)
+        return;
+      pendingExternal.current = null;
       if (timer.current) {
         // typing is still inside its save window: merge, and let the
         // pending timer persist the merged slice
