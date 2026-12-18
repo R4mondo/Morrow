@@ -187,6 +187,27 @@ export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: 
     if (samePageContent(existing, state.docs[page.id], page, backup.docs[page.id])) skip.add(page.id);
     else remap.set(page.id, newId());
   }
+  // wave12: an identical page may only skip if its restored ancestors are
+  // the originals too. When a parent restores as a copy, skipping the
+  // identical child left it solely under the original parent — the
+  // restored tree silently came back missing that subtree. Such pages
+  // restore as copies under the copied ancestor instead (the original
+  // stays untouched; restoring only ever adds).
+  const incomingById = new Map(backup.pages.map((page) => [page.id, page]));
+  for (const page of backup.pages) {
+    if (!skip.has(page.id)) continue;
+    const seen = new Set<PageId>([page.id]);
+    let ancestor = page.parentId;
+    while (ancestor !== null && !seen.has(ancestor)) {
+      if (remap.has(ancestor)) {
+        skip.delete(page.id);
+        remap.set(page.id, newId());
+        break;
+      }
+      seen.add(ancestor);
+      ancestor = incomingById.get(ancestor)?.parentId ?? null;
+    }
+  }
   const hasJournal = findJournal(state) !== null;
   const mapId = (id: PageId) => remap.get(id) ?? id;
   const incomingIds = new Set(backup.pages.map((page) => page.id));

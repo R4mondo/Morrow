@@ -11,7 +11,7 @@ import { createPage, openToday } from '../operations';
 import { navigate, openPage } from '../router';
 import { getSession, getState, run } from '../workspace';
 import { createExtensions } from './extensions';
-import { syncExternalContent } from './externalSync';
+import { mergeExternalDoc, syncExternalContent } from './externalSync';
 
 const SAVE_AFTER_MS = 400;
 
@@ -33,6 +33,13 @@ export function SyncedBlock({
   }, [anchor]);
   const writing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // wave12: the slice as last committed here, so an external change
+  // landing inside the save window can merge with pending typing
+  // instead of replacing it (blur + sync ate the keystrokes, and the
+  // timer then saved the external slice over them)
+  const committed = useRef<DocNode>(
+    anchorSlice(getState().docs[sourceId] ?? { type: 'doc' }, anchor) ?? { type: 'doc', content: [] },
+  );
 
   const editor = useEditor({
     extensions: createExtensions({
@@ -64,11 +71,15 @@ export function SyncedBlock({
     editorProps: { attributes: { class: 'prose synced-block-body', 'aria-label': t('editor.synced.label') } },
     onUpdate: ({ editor: current }) => {
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => save((current.getJSON().content ?? []) as DocNode[]), SAVE_AFTER_MS);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        save((current.getJSON().content ?? []) as DocNode[]);
+      }, SAVE_AFTER_MS);
     },
   });
 
   const save = (blocks: DocNode[]) => {
+    committed.current = { type: 'doc', content: blocks };
     const source = getState().docs[sourceId];
     if (!source) return;
     const next = replaceAnchorSlice(source, anchorRef.current, blocks);
@@ -91,16 +102,34 @@ export function SyncedBlock({
       if (writing.current || editor.isDestroyed || editor.isFocused) return;
       const slice = anchorSlice(getState().docs[sourceId] ?? { type: 'doc' }, anchorRef.current);
       if (!slice) return;
-      if (JSON.stringify(slice.content ?? []) !== JSON.stringify(editor.getJSON().content ?? []))
+      if (JSON.stringify(slice.content ?? []) === JSON.stringify(editor.getJSON().content ?? []))
+        return;
+      if (timer.current) {
+        // typing is still inside its save window: merge, and let the
+        // pending timer persist the merged slice
+        const base = committed.current;
+        committed.current = slice;
+        syncExternalContent(editor, mergeExternalDoc(base, editor.getJSON() as DocNode, slice));
+      } else {
+        committed.current = slice;
         syncExternalContent(editor, slice);
+      }
     });
   }, [editor, sourceId]);
 
+  // wave12: unmounting inside the save window used to drop the typing;
+  // flush it into the source page instead
   useEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+        if (editor && !editor.isDestroyed)
+          save((editor.getJSON().content ?? []) as DocNode[]);
+      }
     },
-    [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editor],
   );
 
   return (

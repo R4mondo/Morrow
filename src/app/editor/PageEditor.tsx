@@ -34,7 +34,7 @@ import { CODE_LANGUAGES, codeLanguageName, setCodeLanguage } from './Extras';
 import { Lightbox, picturesIn } from './Lightbox';
 import type { LightboxPicture } from './Lightbox';
 import { SyncedBlock } from './SyncedBlock';
-import { syncExternalContent } from './externalSync';
+import { mergeExternalDoc, syncExternalContent } from './externalSync';
 import { forgetSpelling, misspelledAt, ownSpelling } from './Spelling';
 import { desktop } from '../platform/desktop';
 import { Menu } from '../components/Menu';
@@ -555,6 +555,10 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   const [finding, setFinding] = useState<{ text: string; n: number } | null>(null);
   const pane = usePane();
   const committed = useRef<DocNode>(doc);
+  // wave12: lets the external-sync effect see (and re-arm) a pending
+  // 250ms commit, so an outside change merges with uncommitted typing
+  // instead of replacing it
+  const pendingCommit = useRef<{ dirty: () => boolean; schedule: () => void } | null>(null);
   // the editor that already holds its page
   const filled = useRef<Editor | null>(null);
   const callbacks = useRef({ onExitTop, onDirty, onReady, onCommit });
@@ -761,6 +765,15 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       },
     });
 
+    pendingCommit.current = {
+      dirty: () => dirty,
+      schedule: () => {
+        if (!dirty) callbacks.current.onDirty(true);
+        dirty = true;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(commit, COMMIT_DELAY_MS);
+      },
+    };
     instance.on('focus', () => setFocusedEditor(instance));
     const unregister = registerCommit(commit);
     setEditor(instance);
@@ -768,6 +781,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
 
     return () => {
       commit();
+      pendingCommit.current = null;
       unregister();
       setFocusedEditor(null);
       setEditor(null);
@@ -796,9 +810,20 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
     }
   }, [editor]);
 
-  // content changed outside this editor, for example a task ticked in the tasks view
+  // content changed outside this editor, for example a task ticked in the tasks view.
+  // wave12: while typing is still inside its 250ms commit window, replacing
+  // wholesale ate the keystrokes — merge base/local/external instead and
+  // re-arm the commit so the merged doc is what persists
   useEffect(() => {
     if (!editor || editor.isDestroyed || doc === committed.current) return;
+    const pending = pendingCommit.current;
+    if (pending?.dirty()) {
+      const merged = mergeExternalDoc(committed.current, editor.getJSON() as DocNode, doc);
+      committed.current = doc;
+      syncExternalContent(editor, merged);
+      pending.schedule();
+      return;
+    }
     committed.current = doc;
     syncExternalContent(editor, doc);
   }, [doc, editor]);
