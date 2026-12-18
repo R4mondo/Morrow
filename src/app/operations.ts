@@ -18,7 +18,10 @@ import { canvasDoc, emptyCanvas } from '../core/canvas';
 import type { Command } from '../core/commands';
 import { defaultDatabase, tableIntoDatabase } from '../core/database';
 import { displayTitle } from '../core/model';
-import type { FileId, FileMeta, PageId, PageKind, PropValue, Snapshot } from '../core/model';
+import type { FileId, FileMeta, PageId, PageKind, PropValue, Snapshot, WorkspaceState } from '../core/model';
+// wave8: Morrow exports must not carry Whoop revision deletions; the
+// revision parser is pure (core/model types only), so app can use it
+import { finalDoc } from '../shell/trackchanges';
 import { databaseFromSubpages, fieldsForMove, releaseRow } from '../core/properties';
 import { buildSite, docToHtml, standalonePage } from '../core/site';
 import {
@@ -693,6 +696,16 @@ function zipBytes(entries: Record<string, Uint8Array>): Uint8Array<ArrayBuffer> 
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
 }
 
+// wave8: every text export serialises the No-Markup final view, so
+// `{--deleted--}` wording never leaves in md/html/docx/zip/site.
+// Backup is the deliberate exception (faithful vault copy).
+function finalState(state: WorkspaceState): WorkspaceState {
+  return {
+    ...state,
+    docs: Object.fromEntries(Object.entries(state.docs).map(([id, doc]) => [id, finalDoc(doc)])),
+  };
+}
+
 // a page with attachments exports as a zip so its images travel with it
 export async function exportPageMarkdown(id: PageId): Promise<void> {
   commitEditors();
@@ -709,13 +722,13 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
   const name = safeFileName(displayTitle(page));
   const ids = fileIdsInDoc(doc);
   if (ids.length === 0) {
-    saveFile(`${name}.md`, pageMarkdown(state, id), 'text/markdown;charset=utf-8');
+    saveFile(`${name}.md`, pageMarkdown(finalState(state), id), 'text/markdown;charset=utf-8');
     return;
   }
   const names = attachmentNames(ids, await fileIndex());
   const paths = new Map([...names].map(([fileId, file]) => [fileId, `attachments/${file}`]));
   const entries: Record<string, Uint8Array> = {
-    [`${name}/${name}.md`]: strToU8(pageMarkdown(state, id, (fileId) => paths.get(fileId) ?? null)),
+    [`${name}/${name}.md`]: strToU8(pageMarkdown(finalState(state), id, (fileId) => paths.get(fileId) ?? null)),
   };
   await zipAttachments(paths, entries, `${name}/`);
   saveFile(`${name}.zip`, zipBytes(entries), 'application/zip');
@@ -738,7 +751,7 @@ export async function exportPageHtml(id: PageId): Promise<void> {
     if (file)
       pictures.set(fileId, `data:${file.meta.type};base64,${bytesToBase64(new Uint8Array(file.data))}`);
   }
-  const body = docToHtml(doc, {
+  const body = docToHtml(finalDoc(doc), {
     titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
     // other pages are not in the file, their links stay as their names
     href: () => null,
@@ -798,7 +811,7 @@ export async function exportPageDocx(id: PageId): Promise<void> {
     }
   }
   const title = displayTitle(page);
-  const files = docToDocx(doc, {
+  const files = docToDocx(finalDoc(doc), {
     title,
     picture: (fileId) => pictures.get(fileId) ?? null,
     titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
@@ -891,7 +904,7 @@ export async function exportBackup(): Promise<void> {
 
 export async function exportAllMarkdown(): Promise<void> {
   commitEditors();
-  const { files, attachments } = workspaceMarkdownFiles(getState(), await fileIndex());
+  const { files, attachments } = workspaceMarkdownFiles(finalState(getState()), await fileIndex());
   if (files.length === 0) {
     toast(t('toasts.noPagesToExport'));
     return;
@@ -914,7 +927,7 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
       ? (location.split(/[\\/]/).filter(Boolean).pop() ?? 'Morrow')
       : 'Morrow';
   try {
-    const site = buildSite(state, {
+    const site = buildSite(finalState(state), {
       font: getPreferences().font,
       rootId,
       title,

@@ -58,11 +58,11 @@ import {
   rowsOfTitle,
 } from './data';
 import type { FileNode, Screen } from './data';
-import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, exportGate } from './disclosure';
+import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, editPropSummary, exportGate, recordedExport, summaryForLog } from './disclosure';
 import { safeFileName } from '../core/vault/paths';
 import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
-import { askAi } from './ai';
+import { askAi, effectiveLevel, vaultIsSynthetic } from './ai';
 import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
@@ -343,9 +343,9 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
 ];
 function DocRevisions({ page, text, onEvent, onApply }: {
   page: PageMeta; text: string;
-  /** disclosure line: real revision kind + redacted summary (ids, no
-   *  deleted wording — the log must not become a plaintext copy) */
-  onEvent: (kind: string, summary: string, actor: DisclosureActor) => void;
+  /** disclosure line: real revision kind + ids suffix only (no title,
+   *  no deleted wording — the call site gates the title by level) */
+  onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
   /** E transaction (S52) behind A's disclosure gate (S11): resolves
    *  refused when stale/unsafe or the log does not verify */
   onApply: (request: RevisionRequest) => Promise<{ status: string; reason?: string }>;
@@ -394,8 +394,10 @@ function DocRevisions({ page, text, onEvent, onApply }: {
     });
   };
   const logEvent = (event: RevisionEvent) => {
+    // wave8: ids only — the call site adds the title through the
+    // level-aware logSummary gate, never raw into the exported log
     const ids = event.revisionIds.length ? ` [${event.revisionIds.join(', ')}]` : '';
-    onEvent(event.kind, `${event.kind} in "${displayTitle(page)}"${ids}`, event.actor);
+    onEvent(event.kind, ids, event.actor);
   };
   const current = state?.marked ?? text;
   const suggest = () => {
@@ -984,6 +986,20 @@ export function Shell({ webDemo }: ShellProps) {
   };
   const record = (kind: string, summary: string) => recordAs('user', kind, summary);
 
+  // wave8: title/value-bearing summaries are level-aware (see
+  // summaryForLog) — the exported log must not become a plaintext copy
+  // of L3 case material. `page` null = a just-created page with no
+  // classification of its own: synthetic vault reads L2, real vault L3.
+  const logSummary = (
+    page: PageMeta | null | undefined,
+    full: string,
+    withheld: (level: string) => string,
+  ): string => {
+    const synthetic = vaultIsSynthetic(state);
+    const level = page ? effectiveLevel(page, state) : synthetic ? 'L2' : 'L3';
+    return summaryForLog(level, synthetic, full, withheld(level));
+  };
+
   // pending edits flush when the tab hides/closes or the screen changes,
   // instead of waiting out the save queue's debounce
   useEffect(() => {
@@ -1117,7 +1133,9 @@ export function Shell({ webDemo }: ShellProps) {
       setSelectedFolder(id);
     }
     const where = pending.parentId ? ` in "${displayTitle(state.pages[pending.parentId]!)}"` : ' at vault root';
-    record('edit', `Created ${pending.folder ? 'folder' : 'file'} "${name}"${where}`);
+    record('edit', logSummary(pending.parentId ? state.pages[pending.parentId] : null,
+      `Created ${pending.folder ? 'folder' : 'file'} "${name}"${where}`,
+      (level) => `Created ${pending.folder ? 'folder' : 'file'} (name withheld at level ${level})`));
     setCreating(null);
     setCreateName('');
     setCreateError('');
@@ -1162,7 +1180,7 @@ export function Shell({ webDemo }: ShellProps) {
             if (!check.ok) { setCreateError(check.reason); return; }
             guardedEdit(() => {
               const r = run({ type: 'page.move', id: dragId, parentId: page.id });
-              if (r.ok) record('edit', `File moved into "${title}"`);
+              if (r.ok) record('edit', logSummary(page, `File moved into "${title}"`, (level) => `File moved into a folder (name withheld at level ${level})`));
             });
           }}
           onContextMenu={(e) => { e.preventDefault(); setFileMenu({ x: e.clientX, y: e.clientY, page, folder: node.folder }); }}
@@ -1267,7 +1285,7 @@ export function Shell({ webDemo }: ShellProps) {
     const after =
       optionsOf(parent, key).find((o) => o.id === value)?.name ?? String(value ?? '');
     if (before !== after) {
-      record('edit', `${screenName}: "${displayTitle(row)}" ${key} ${before || '(empty)'} -> ${after || '(empty)'}`);
+      record('edit', editPropSummary(screenName, displayTitle(row), key, before, after, effectiveLevel(row, state), vaultIsSynthetic(state)));
     }
     });
   };
@@ -1296,7 +1314,7 @@ export function Shell({ webDemo }: ShellProps) {
       const name = nextCanvasTitle(boards.map((b) => displayTitle(b)), title);
       const r = run({ type: 'page.create', id, parentId: null, now: Date.now(), title: name, kind: 'canvas', doc: emptyCanvasDoc() } as never);
       if (r.ok) {
-        record('create', `Canvas: "${name}" created`);
+        record('create', logSummary(null, `Canvas: "${name}" created`, (level) => `Canvas created (name withheld at level ${level})`));
         setCanvasBoardId(id);
         goScreen('canvas');
       }
@@ -1643,10 +1661,25 @@ export function Shell({ webDemo }: ShellProps) {
                   return;
                 }
                 const name = `${safeFileName(displayTitle(open))}.md`;
-                // wave7: a cancelled save dialog records a cancel,
-                // never a Saved line for a file that does not exist
-                const saved = await saveFile(name, docText(state.docs[open.id]), 'text/markdown');
-                record('export', saved ? `Saved as “${name}”` : `Save as “${name}” cancelled — nothing exported`);
+                // wave8: intent line lands before the file does; a
+                // cancelled dialog records a cancel (wave7), and an
+                // outcome-append failure still leaves the intent line
+                // proving the egress attempt
+                try {
+                  const result = await recordedExport(
+                    log,
+                    logSummary(open, `Export started: “${name}”`, (level) => `Export started (filename withheld at level ${level})`),
+                    () => saveFile(name, docText(state.docs[open.id]), 'text/markdown'),
+                    (saved) => logSummary(open,
+                      saved ? `Saved as “${name}”` : `Save as “${name}” cancelled — nothing exported`,
+                      (level) => saved ? `Saved as Markdown (filename withheld at level ${level})` : `Save as cancelled — nothing exported (filename withheld at level ${level})`),
+                  );
+                  if (!result.outcomeRecorded)
+                    setLogError('The file was saved, but the export outcome could not be recorded — the export intent line is in the disclosure log.');
+                } catch (error) {
+                  setLogError(`Export blocked: the disclosure intent line could not be recorded (${error instanceof Error ? error.message : String(error)}). Nothing was exported.`);
+                }
+                void refreshLog();
               })();
             }}
           >
@@ -1704,8 +1737,8 @@ export function Shell({ webDemo }: ShellProps) {
             boardId={canvasBoardId}
             onBoardChange={setCanvasBoardId}
             onCreate={(title) => createCanvas(title)}
-            onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', `Canvas renamed to "${title}"`); })}
-            onSave={(title) => record('edit', `Canvas: "${title}" layout updated`)}
+            onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', logSummary(state.pages[id], `Canvas renamed to "${title}"`, (level) => `Canvas renamed (name withheld at level ${level})`)); })}
+            onSave={(title) => record('edit', logSummary(canvasBoardId ? state.pages[canvasBoardId] : null, `Canvas: "${title}" layout updated`, (level) => `Canvas layout updated (name withheld at level ${level})`))}
             onAddCard={(boardId) =>
               guardedEdit(() => {
                 const board = state.pages[boardId];
@@ -1717,7 +1750,7 @@ export function Shell({ webDemo }: ShellProps) {
                 if (r.ok)
                   record(
                     'create',
-                    `Canvas: card manually added to "${board ? displayTitle(board) : 'canvas'}" (Manual · no AI invoked)`,
+                    logSummary(board, `Canvas: card manually added to "${board ? displayTitle(board) : 'canvas'}" (Manual · no AI invoked)`, (level) => `Canvas: card manually added (board name withheld at level ${level}) (Manual · no AI invoked)`),
                   );
               })
             }
@@ -1763,10 +1796,10 @@ export function Shell({ webDemo }: ShellProps) {
               const target = state.pages[id];
               if (target) openDoc(target);
             }}
-            onCommit={() => record('edit', `Document: "${displayTitle(open)}" edited`)}
+            onCommit={() => record('edit', logSummary(open, `Document: "${displayTitle(open)}" edited`, (level) => `Document edited (title withheld at level ${level})`))}
           />
           <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
-            onEvent={(kind, summary, actor) => recordAs(actor, kind, summary)}
+            onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
             onApply={async (request) => {
               // A gate first: a broken disclosure log blocks the write-back
               if (!(await logWritable()))
@@ -1774,12 +1807,12 @@ export function Shell({ webDemo }: ShellProps) {
               const latest = stateRef.current;
               const result = applyRevision(latest.docs[open.id], latest.pages[open.id]?.updatedAt ?? open.updatedAt, request, open.id);
               if (result.status !== 'applied') {
-                recordAs('system', 'revision.blocked', `Revision blocked in "${displayTitle(open)}": ${result.reason}`);
+                recordAs('system', 'revision.blocked', logSummary(open, `Revision blocked in "${displayTitle(open)}": ${result.reason}`, (level) => `Revision blocked (title withheld at level ${level}): ${result.reason}`));
                 return result;
               }
               const r = run({ type: 'page.setDoc', id: open.id, doc: result.doc as never, now: Date.now() });
               if (!r.ok) return { status: 'conflict', reason: r.error };
-              record('revision.accepted', `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`);
+              record('revision.accepted', logSummary(open, `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`, (level) => `Document revision accepted into text (title withheld at level ${level})${result.versionMoved ? ' (applied to the latest version)' : ''}`));
               return result;
             }} />
           </>
@@ -1838,12 +1871,12 @@ export function Shell({ webDemo }: ShellProps) {
               if (next && next.trim()) {
                 const err = checkRename(pages, page.id, next.trim());
                 if (err) setCreateError(err);
-                else guardedEdit(() => { const r = run({ type: 'page.rename', id: page.id, title: next.trim(), now: Date.now() }); if (r.ok) record('edit', `Renamed to "${next.trim()}"`); });
+                else guardedEdit(() => { const r = run({ type: 'page.rename', id: page.id, title: next.trim(), now: Date.now() }); if (r.ok) record('edit', logSummary(page, `Renamed to "${next.trim()}"`, (level) => `Renamed (name withheld at level ${level})`)); });
               }
-            } else if (action === 'duplicate') guardedEdit(() => { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', `Duplicated "${displayTitle(page)}"`); });
+            } else if (action === 'duplicate') guardedEdit(() => { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', logSummary(page, `Duplicated "${displayTitle(page)}"`, (level) => `Duplicated a page (title withheld at level ${level})`)); });
             else if (action === 'toggle-favorite') guardedEdit(() => run({ type: 'page.setFavorite', id: page.id, favorite: !page.favorite }));
-            else if (action === 'move-to-root') guardedEdit(() => { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', `Moved "${displayTitle(page)}" to vault root`); });
-            else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) guardedEdit(() => { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', `Trashed "${displayTitle(page)}"`); }); }
+            else if (action === 'move-to-root') guardedEdit(() => { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', logSummary(page, `Moved "${displayTitle(page)}" to vault root`, (level) => `Moved a page to vault root (title withheld at level ${level})`)); });
+            else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) guardedEdit(() => { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', logSummary(page, `Trashed "${displayTitle(page)}"`, (level) => `Trashed a page (title withheld at level ${level})`)); }); }
             else if (action === 'copy-citation') void navigator.clipboard?.writeText(displayTitle(page));
           }} />
       )}
@@ -1902,7 +1935,7 @@ export function Shell({ webDemo }: ShellProps) {
               properties,
             });
             if (result.ok)
-              record('create', `Chronology: manually added "${title}" on ${date} (Manual · no AI invoked)`);
+              record('create', logSummary(parent, `Chronology: manually added "${title}" on ${date} (Manual · no AI invoked)`, (level) => `Chronology: manually added a row (title and date withheld at level ${level}) (Manual · no AI invoked)`));
           });
         }}
         onOpenRow={openDoc}
@@ -1946,7 +1979,7 @@ export function Shell({ webDemo }: ShellProps) {
             properties: { due, stage, owner, status: 'todo', milestone: false },
           });
           if (result.ok)
-            record('create', `Timetable: manually added "${title}" due ${due} (Manual · no AI invoked)`);
+            record('create', logSummary(parent, `Timetable: manually added "${title}" due ${due} (Manual · no AI invoked)`, (level) => `Timetable: manually added a row (title and due date withheld at level ${level}) (Manual · no AI invoked)`));
           });
         }}
         renderSelect={(r, propKey) => (
@@ -1982,9 +2015,21 @@ export function Shell({ webDemo }: ShellProps) {
         setLogError(gate.reason);
         return;
       }
-      const fresh = await log.entries();
-      const saved = await saveFile('Disclosure Log.md', disclosureMarkdown(fresh, true), 'text/markdown');
-      record('export', saved ? 'Disclosure log exported as Disclosure Log.md' : 'Disclosure log export cancelled — nothing exported');
+      // wave8: intent first (it is included in the exported log),
+      // then save, then the outcome line
+      try {
+        const result = await recordedExport(
+          log,
+          'Export started: “Disclosure Log.md”',
+          async () => saveFile('Disclosure Log.md', disclosureMarkdown(await log.entries(), true), 'text/markdown'),
+          (saved) => saved ? 'Disclosure log exported as Disclosure Log.md' : 'Disclosure log export cancelled — nothing exported',
+        );
+        if (!result.outcomeRecorded)
+          setLogError('The disclosure log file was saved, but the export outcome could not be recorded — the export intent line is in the log.');
+      } catch (error) {
+        setLogError(`Export blocked: the disclosure intent line could not be recorded (${error instanceof Error ? error.message : String(error)}). Nothing was exported.`);
+      }
+      void refreshLog();
     };
     return (
       <section>

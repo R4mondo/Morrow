@@ -226,6 +226,72 @@ export async function exportGate(
   return { ok: true };
 }
 
+export type LogLevel = 'L0' | 'L1' | 'L2' | 'L3';
+
+/**
+ * wave8: disclosure summaries are level-aware, same rule as askAi
+ * (wave6): the log is exported as Disclosure Log.md and shown to
+ * others, so it must not become a plaintext copy of case material.
+ * L0/L1 lines quote freely; L2 quotes only inside a wholly synthetic
+ * vault (demo data); L3 — which is every unmarked page — withholds
+ * titles and values, leaving the action and the level.
+ */
+export function summaryForLog(
+  level: LogLevel,
+  syntheticVault: boolean,
+  full: string,
+  withheld: string,
+): string {
+  return level === 'L0' || level === 'L1' || (level === 'L2' && syntheticVault) ? full : withheld;
+}
+
+/** editProp line: row title, property key and before/after values are
+ *  all case material at L3 (a chronology title is an event description,
+ *  a free-text property can carry figures), so all three are withheld */
+export function editPropSummary(
+  screenName: string,
+  rowTitle: string,
+  key: string,
+  before: string,
+  after: string,
+  level: LogLevel,
+  syntheticVault: boolean,
+): string {
+  return summaryForLog(
+    level,
+    syntheticVault,
+    `${screenName}: "${rowTitle}" ${key} ${before || '(empty)'} -> ${after || '(empty)'}`,
+    `${screenName}: a row property changed (title, property and values withheld at level ${level})`,
+  );
+}
+
+/**
+ * wave8: export is egress, so the record precedes it — two-phase like
+ * askAi's intent line. The intent line is appended (and awaited)
+ * before `save` runs: if that append fails, nothing is saved. The
+ * outcome line follows the save dialog, so a cancel is recorded as a
+ * cancel (wave7), never as Saved. If the outcome append itself fails
+ * (disk full, chain broke mid-dialog) the file may exist, but the
+ * intent line already proves the egress attempt — the caller surfaces
+ * `outcomeRecorded: false` instead of the export vanishing from the
+ * record entirely, which is what save-then-fire-and-forget-record did.
+ */
+export async function recordedExport(
+  log: DisclosureLog,
+  intentSummary: string,
+  save: () => Promise<boolean>,
+  outcomeSummary: (saved: boolean) => string,
+): Promise<{ saved: boolean; outcomeRecorded: boolean }> {
+  await log.append('user', 'export', intentSummary);
+  const saved = await save();
+  try {
+    await log.append('user', 'export', outcomeSummary(saved));
+    return { saved, outcomeRecorded: true };
+  } catch {
+    return { saved, outcomeRecorded: false };
+  }
+}
+
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
   // instances sharing one adapter (or, via Web Locks, one origin across

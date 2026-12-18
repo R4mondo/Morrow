@@ -272,9 +272,12 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(text()).toContain('hash chain verified');
     expect(text()).toContain('status Disputed -> Agreed');
     expect(text()).toContain('layout updated');
-    expect(text()).toContain('added "Costs submissions"');
+    // wave8: the first edit cleared the row's synthetic flag (wave6
+    // anti-forgery), so the vault no longer reads synthetic and later
+    // title-bearing lines withhold — same rule as AI source names
+    expect(text()).toContain('Timetable: manually added a row (title and due date withheld at level L2)');
     expect(text()).toContain('Read-only');
-    expect(text()).toContain('manually added "Extension requested by respondent"');
+    expect(text()).toContain('Chronology: manually added a row (title and date withheld at level L2)');
     expect(text()).toContain('card manually added');
     expect(text()).toContain('Manual · no AI invoked');
     // both AI questions logged intent + result (Demo fallback, Local failure)
@@ -305,8 +308,9 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await session.flush();
     const rowFile = [...vault.files.keys()].find((p) => p.includes('Impersonation email'))!;
     expect(vault.text(rowFile)).toContain('Agreed');
-    // 6 shell edits (incl. 2 manual adds) + 2 AI questions x intent/result
-    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(10);
+    // 9 lines before export (shell edits incl. 2 manual adds + 2 AI
+    // questions x intent/result) + wave8 export intent + outcome
+    expect(vault.text(`.morrow/${DISCLOSURE_FILE}`)!.trim().split('\n')).toHaveLength(11);
     const canvasFile = [...vault.files.keys()].find((p) => p.endsWith('.canvas'))!;
     const diskCanvas = JSON.parse(vault.text(canvasFile)!) as { nodes: { id: string; x: number; y: number }[] };
     const diskIssue1 = diskCanvas.nodes.find((n) => n.id === 'issue1')!;

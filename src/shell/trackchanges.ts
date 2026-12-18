@@ -469,6 +469,40 @@ export function plainText(text: string, mode: 'final' | 'original' = 'final'): s
     .join('');
 }
 
+// string attrs that can carry wording out of the vault (same carrier
+// list as shell/data.ts docAttrText, plus generic title/name)
+const FINAL_ATTR_KEYS = ['alt', 'title', 'name', 'label', 'description', 'latex', 'text', 'href', 'src', 'date'];
+
+/**
+ * wave8: the whole document in No-Markup final view, for exporters
+ * that serialise DocNodes directly (Morrow md/html/docx/zip/site).
+ * Those paths used to carry `{--deleted--}` segments verbatim — the
+ * shell export gate never covered swapping shells. Text nodes, text-
+ * bearing attrs and mark hrefs all go through plainText('final');
+ * the vault doc is not mutated. Backup deliberately does not use
+ * this: a backup is a faithful vault copy, revisions included.
+ */
+export function finalDoc(doc: DocNode): DocNode {
+  const out: DocNode = { ...doc };
+  if (typeof doc.text === 'string') out.text = plainText(doc.text);
+  if (doc.attrs) {
+    const attrs = { ...doc.attrs };
+    for (const key of FINAL_ATTR_KEYS) {
+      if (typeof attrs[key] === 'string') attrs[key] = plainText(attrs[key] as string);
+    }
+    out.attrs = attrs;
+  }
+  if (doc.marks) {
+    out.marks = doc.marks.map((mark) => {
+      const href = (mark as { attrs?: Record<string, unknown> }).attrs?.href;
+      if (typeof href !== 'string') return mark;
+      return { ...mark, attrs: { ...(mark as { attrs: Record<string, unknown> }).attrs, href: plainText(href) } } as typeof mark;
+    });
+  }
+  if (doc.content) out.content = doc.content.map(finalDoc);
+  return out;
+}
+
 // ---------------------------------------------------------------- events
 
 const snippet = (s: string | undefined, max = 60): string => {
