@@ -87,3 +87,59 @@ export function fillBackRelation(
     return merged.length === current.length ? [] : [{ id: other.id, values: { [backId]: merged } }];
   });
 }
+
+// wave30: a relation value is the target row's title, so renaming that
+// row left every value naming it dangling — the chip went missing,
+// rollup() dropped the row, the two-way back side kept the old name.
+// What relation values have to change to after a rename: scoped
+// relations follow only rows of their target database, an any-page
+// relation follows any page, and neither rewrites while another live
+// page in scope still carries the old title, since which row the
+// value names is then unknowable. Trashed holders follow too, so a
+// restored row's links still land; encrypted holders are never
+// rewritten by a plain rename (a locked page is never rewritten).
+export function relationRenameUpdates(
+  prior: WorkspaceState,
+  next: WorkspaceState,
+  renamedIds: Iterable<PageId>,
+): Array<{ id: PageId; values: Record<string, PropValue> }> {
+  const changes = new Map<PageId, Record<string, PropValue>>();
+  for (const id of renamedIds) {
+    const before = prior.pages[id];
+    const after = next.pages[id];
+    if (!before || !after) continue;
+    const oldName = displayTitle(before);
+    const newName = displayTitle(after);
+    if (oldName === newName) continue;
+    for (const holder of Object.values(next.pages)) {
+      if (holder.encrypted || !holder.parentId) continue;
+      const database = next.pages[holder.parentId]?.database;
+      if (!database) continue;
+      for (const prop of database.properties) {
+        if (prop.type !== 'relation') continue;
+        if (prop.relation && before.parentId !== prop.relation) continue;
+        const keptByOther = Object.values(next.pages).some(
+          (page) =>
+            page.id !== id &&
+            page.trashedAt === null &&
+            (!prop.relation || page.parentId === prop.relation) &&
+            same(displayTitle(page), oldName),
+        );
+        if (keptByOther) continue;
+        const pending = changes.get(holder.id) ?? {};
+        const current = pending[prop.id] ?? holder.properties[prop.id];
+        const titles = titlesOf(current);
+        if (!titles.some((title) => same(title, oldName))) continue;
+        const mapped = titles.map((title) => (same(title, oldName) ? newName : title));
+        const deduped = mapped.filter(
+          (title, index) => !mapped.some((other, at) => at < index && same(other, title)),
+        );
+        const value: PropValue =
+          typeof current === 'string' ? (deduped[0] ?? null) : deduped.length ? deduped : null;
+        if (JSON.stringify(value) === JSON.stringify(current ?? null)) continue;
+        changes.set(holder.id, { ...pending, [prop.id]: value });
+      }
+    }
+  }
+  return [...changes].map(([id, values]) => ({ id, values }));
+}

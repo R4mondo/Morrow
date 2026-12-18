@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Command } from '../core/commands';
 import { automationValues } from '../core/automations';
-import { backRelationUpdates } from '../core/backRelations';
+import { backRelationUpdates, relationRenameUpdates } from '../core/backRelations';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
 import { displayTitle } from '../core/model';
@@ -57,6 +57,7 @@ export function runAll(commands: Command[]): Result<WorkspaceState> {
     if (before) recordProperties(before);
     runAutomations(prior, result.value, commands);
     syncBackRelations(prior, commands);
+    syncRelationRenames(prior, commands);
     checkNames(commands);
   }
   return result;
@@ -102,6 +103,18 @@ function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
   );
   if (!ids.length) return;
   const updates = backRelationUpdates(prior, getState(), ids);
+  if (!updates.length) return;
+  const now = Date.now();
+  getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave30: relation values name their target row by title, so a rename
+// rewrites the values naming it or they dangle. these changes go
+// straight to the session, so they don't set off the same again
+function syncRelationRenames(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.rename' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = relationRenameUpdates(prior, getState(), ids);
   if (!updates.length) return;
   const now = Date.now();
   getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
