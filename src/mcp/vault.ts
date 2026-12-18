@@ -2,7 +2,7 @@ import { isMcpConfigEnabled } from './config';
 // Standalone vault manager for Morrow MCP server.
 // Directly interacts with the file system and uses Morrow's core pure logic without requiring Electron.
 
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { displayTitle, emptyDoc } from '../core/model';
@@ -22,7 +22,7 @@ import type { Placement } from '../core/vault/layout';
 import { composeFrontmatter, managedFrontmatter, renderPageText } from '../core/vault/pageFile';
 import type { PageSource } from '../core/vault/pageFile';
 import { basename, dirname, isInTrash, isPageFile, MORROW_DIR, TRASH_DIR } from '../core/vault/paths';
-import { childrenOf, livePages } from '../core/tree';
+import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages } from '../core/tree';
 import { markdownToDoc } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
 import {
@@ -46,6 +46,11 @@ export class McpVaultManager {
   private texts: Map<PageId, string> = new Map();
   private folderOnly: Set<PageId> = new Set();
   private reserved: Set<string> = new Set();
+  // wave21: pages whose content could not be read at load (locked
+  // encrypted, corrupt, oversized, broken canvas). The session guard and
+  // the assistant tools refuse to read or change them; MCP must too, or
+  // an external caller overwrites ciphertext/corrupt files it cannot see.
+  private unreadable: Set<PageId> = new Set();
 
   private constructor(public readonly vaultPath: string) {}
 
@@ -81,6 +86,7 @@ export class McpVaultManager {
       docs: loaded.docs,
     };
     this.folderOnly = loaded.folderOnly;
+    this.unreadable = new Set(loaded.unreadable);
     this.sources = loaded.sources;
     this.texts = loaded.texts;
     this.reserved = loaded.reserved;
@@ -168,8 +174,12 @@ export class McpVaultManager {
   public resolvePage(identifier: string): PageMeta | null {
     const trimmed = identifier.trim();
     if (!trimmed) return null;
-    if (this.state.pages[trimmed]) {
-      return this.state.pages[trimmed]!;
+    // wave21: a trashed page is not addressable by id either, same as
+    // the assistant's findPage; it cannot be read back or edited in
+    // .trash behind the app's back
+    const byId = this.state.pages[trimmed];
+    if (byId && !isEffectivelyTrashed(this.state.pages, byId.id)) {
+      return byId;
     }
     const lower = trimmed.toLowerCase();
     for (const page of livePages(this.state.pages)) {
@@ -178,6 +188,30 @@ export class McpVaultManager {
       }
     }
     return null;
+  }
+
+  // same口径 as the assistant tools' guarded(): a locked or unreadable
+  // page is private and protected, never reported as empty or rewritten
+  private guarded(page: PageMeta): PageMeta {
+    if (page.encrypted || this.unreadable.has(page.id)) {
+      throw new Error(
+        `"${displayTitle(page)}" is locked. Its content could not be read, ` +
+          'so it is protected from changes and cannot be read or changed over MCP.',
+      );
+    }
+    return page;
+  }
+
+  // same口径 as the assistant tools' writable(): markdown edits only
+  // ever land on text pages, never inside a .canvas file or a database
+  private writable(page: PageMeta): PageMeta {
+    this.guarded(page);
+    if (page.kind === 'canvas' || page.kind === 'database') {
+      throw new Error(
+        `"${displayTitle(page)}" is a ${page.kind}, only its text pages can be changed over MCP.`,
+      );
+    }
+    return page;
   }
 
   public listPages(parentId?: string | null): PageMeta[] {
@@ -190,6 +224,7 @@ export class McpVaultManager {
     if (!page) {
       throw new Error(`Page "${identifier}" not found in vault.`);
     }
+    this.guarded(page);
 
     const doc = this.state.docs[page.id] ?? emptyDoc();
     const source = this.sources.get(page.id);
@@ -234,6 +269,7 @@ export class McpVaultManager {
       if (!parentPage) {
         throw new Error(`Parent page "${params.parent}" not found.`);
       }
+      this.guarded(parentPage);
       parentId = parentPage.id;
     }
 
@@ -288,6 +324,7 @@ export class McpVaultManager {
     if (!page) {
       throw new Error(`Page "${params.page}" not found.`);
     }
+    this.writable(page);
 
     const now = Date.now();
     const doc = markdownToDoc(params.content);
@@ -344,8 +381,8 @@ export class McpVaultManager {
     if (!page) {
       throw new Error(`Page "${identifier}" not found.`);
     }
+    this.guarded(page);
 
-    const previousPlacement = this.layout.get(page.id);
     const now = Date.now();
     const command: Command = {
       type: 'page.trash',
@@ -358,19 +395,53 @@ export class McpVaultManager {
       throw new Error(`Failed to trash page: ${applied.error}`);
     }
 
+    // wave21: the whole subtree travels into .trash, as the tool
+    // promises; moving only the target file left subpage files behind
+    // to resurrect as ghost folders on reload. A failed move rolls the
+    // files and the in-memory state back instead of drifting apart.
+    const checkpoint = this.checkpoint();
+    const previousLayout = this.layout;
     this.state = applied.value.state;
     this.layout = placePages(this.state, this.layout, this.folderOnly, this.reserved);
 
-    // Move file to .trash directory
-    const newPlacement = this.layout.get(page.id);
-    if (previousPlacement?.file && newPlacement?.file && previousPlacement.file !== newPlacement.file) {
-      const fromPath = path.join(this.vaultPath, previousPlacement.file);
-      const toPath = path.join(this.vaultPath, newPlacement.file);
-      await mkdir(path.dirname(toPath), { recursive: true });
-      await rename(fromPath, toPath).catch(() => null);
+    const subtree = [page, ...descendantsOf(this.state.pages, page.id)];
+    const moves: Array<{ from: string; to: string }> = [];
+    for (const member of subtree) {
+      const from = previousLayout.get(member.id)?.file;
+      const to = this.layout.get(member.id)?.file;
+      if (from && to && from !== to) moves.push({ from, to });
     }
-
-    await this.saveRegistry();
+    const done: Array<{ from: string; to: string }> = [];
+    try {
+      for (const move of moves) {
+        const toPath = path.join(this.vaultPath, move.to);
+        await mkdir(path.dirname(toPath), { recursive: true });
+        await rename(path.join(this.vaultPath, move.from), toPath);
+        done.push(move);
+      }
+      // the emptied source folders must go too, or reload resurrects
+      // them as ghost folder pages; non-empty folders stay untouched
+      for (const move of moves) {
+        let dir = dirname(move.from);
+        while (dir) {
+          const pruned = await rmdir(path.join(this.vaultPath, dir)).then(
+            () => true,
+            () => false,
+          );
+          if (!pruned) break;
+          dir = dirname(dir);
+        }
+      }
+      await this.saveRegistry();
+    } catch (error) {
+      for (const move of done.reverse()) {
+        await rename(path.join(this.vaultPath, move.to), path.join(this.vaultPath, move.from)).catch(
+          () => null,
+        );
+      }
+      this.restore(checkpoint);
+      throw error;
+    }
     return this.state.pages[page.id]!;
   }
 
@@ -453,6 +524,7 @@ export class McpVaultManager {
       texts: new Map(this.texts),
       folderOnly: new Set(this.folderOnly),
       reserved: new Set(this.reserved),
+      unreadable: new Set(this.unreadable),
     };
   }
 
@@ -463,6 +535,7 @@ export class McpVaultManager {
     this.texts = checkpoint.texts;
     this.folderOnly = checkpoint.folderOnly;
     this.reserved = checkpoint.reserved;
+    this.unreadable = checkpoint.unreadable;
   }
 
   private async writePageFile(pageId: PageId, bodyText: string): Promise<void> {
