@@ -10,8 +10,20 @@ export const SCREENS: { id: Screen; label: string }[] = [
   { id: 'disclosure', label: 'Disclosure' },
 ];
 
+// wave5: a trashed/archived ancestor hides the whole subtree in the
+// shell too (core tree.ts already did) — otherwise material the user
+// deleted via its folder page stayed retrievable and exportable here
 export const livePages = (s: WorkspaceState): PageMeta[] =>
-  Object.values(s.pages).filter((p) => p.trashedAt === null && p.archivedAt === null);
+  Object.values(s.pages).filter((p) => {
+    let cur: PageMeta | undefined = p;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      if (cur.trashedAt !== null || cur.archivedAt !== null) return false;
+      seen.add(cur.id);
+      cur = cur.parentId ? s.pages[cur.parentId] : undefined;
+    }
+    return true;
+  });
 
 export const pageByTitle = (s: WorkspaceState, title: string): PageMeta | undefined =>
   livePages(s).find((p) => displayTitle(p).toLowerCase() === title.toLowerCase());
@@ -42,6 +54,31 @@ export function propLabel(page: PageMeta, parent: PageMeta | undefined, key: str
  * dropped. The review UI reads marked text from the revision sidecar,
  * never from here.
  */
+const ATTR_TEXT_KEYS = ['alt', 'title', 'name', 'label', 'description', 'latex', 'text', 'href', 'src', 'date'];
+/**
+ * wave5: text that lives in node attrs (bookmark title, image alt,
+ * attachment name, link href, math) — invisible to docText, so it was
+ * a carrier/retrieval blind spot: quoting it classified L1. Carriers
+ * and retrieval blocks include it; export stays docText (clean read).
+ */
+export function docAttrText(node: DocNode | undefined): string {
+  if (!node) return '';
+  const parts: string[] = [];
+  const walk = (n: DocNode) => {
+    for (const key of ATTR_TEXT_KEYS) {
+      const v = n.attrs?.[key];
+      if (typeof v === 'string' && v.trim()) parts.push(v);
+    }
+    for (const mark of n.marks ?? []) {
+      const href = (mark as { attrs?: Record<string, unknown> }).attrs?.href;
+      if (typeof href === 'string' && href.trim()) parts.push(href);
+    }
+    n.content?.forEach(walk);
+  };
+  walk(node);
+  return parts.join(' ');
+}
+
 export function docText(node: DocNode | undefined): string {
   if (!node) return '';
   const parts: string[] = [];

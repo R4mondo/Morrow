@@ -17,7 +17,11 @@ export { MANAGED_KEYS };
 const FILE_KINDS = new Set<PageKind>(['journal', 'templates', 'database']);
 // a database property can not use a name morrow already gives a meaning to
 export function reservedPropertyName(name: string): boolean {
-  return MANAGED_KEYS.has(name.trim()) || name.trim() === 'aliases';
+  const key = name.trim().toLowerCase();
+  // wave5: classification/synthetic are Whoop security stamps — a
+  // database column with either name swallowed the row's L3 stamp
+  // into properties[uuid] where explicitLevel never looks by name
+  return MANAGED_KEYS.has(name.trim()) || key === 'aliases' || key === 'classification' || key === 'synthetic';
 }
 
 export interface PageSource {
@@ -60,7 +64,8 @@ export function readPageText(text: string): ReadPage {
     typeof data.icon === 'string' && data.icon && [...data.icon].length <= MAX_ICON_LENGTH ? data.icon : null;
   const kind = FILE_KINDS.has(data.kind as PageKind) ? (data.kind as PageKind) : null;
   const extra: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) if (!MANAGED_KEYS.has(key)) extra[key] = value;
+  for (const [key, value] of Object.entries(data))
+    if (!MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') extra[key] = value;
   const aliases = (
     Array.isArray(data.aliases) ? data.aliases : typeof data.aliases === 'string' ? [data.aliases] : []
   )
@@ -267,7 +272,7 @@ export function takeProperties(
   newOptionId: () => string,
 ): void {
   for (const prop of database.properties) {
-    if (prop.type === 'formula') continue;
+    if (prop.type === 'formula' || reservedPropertyName(prop.name)) continue;
     const key = findKey(extra, prop.name);
     if (key === undefined) continue;
     const raw = extra[key];

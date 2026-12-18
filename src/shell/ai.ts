@@ -35,7 +35,7 @@
 import { linksInDoc } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
-import { daysUntil, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
+import { daysUntil, docAttrText, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
 import { GatewayError, chatCompletion, highestLevel } from './gateway';
 import type { ProviderConfig } from './gateway';
@@ -186,6 +186,13 @@ function docBlocks(doc: DocNode | undefined): Block[] {
       if (text) blocks.push({ anchor: heading || `¶${++n}`, text });
       return;
     }
+    // wave5: attr-only nodes (bookmark/image/attachment/math) are
+    // retrievable blocks too, at the page's level like any passage
+    const attrText = docAttrText(node).replace(/\s+/g, ' ').trim();
+    if (attrText && !node.content?.length) {
+      blocks.push({ anchor: heading || node.type, text: attrText });
+      return;
+    }
     node.content?.forEach(walk);
   };
   if (doc) walk(doc);
@@ -330,7 +337,7 @@ export interface AskQuote {
 export function quoteLevel(state: WorkspaceState, quote?: AskQuote): DataLevel | null {
   if (!quote?.text.trim()) return null;
   const page = quote.pageId ? state.pages[quote.pageId] : undefined;
-  if (!page || page.trashedAt !== null) return 'L3';
+  if (!page || !livePages(state).some((p) => p.id === page.id)) return 'L3';
   return effectiveLevel(page, state);
 }
 
@@ -434,7 +441,7 @@ function carriersOf(state: WorkspaceState): { carriers: Carrier[]; overflow: boo
       return [];
     };
     const props = [...deep(page.properties), ...deep(page.extra), ...deep(page.database), page.icon ?? '', page.cover ?? '', ...page.tags].join(' ');
-    const text = `${page.title} ${docText(state.docs[page.id])} ${props}`;
+    const text = `${page.title} ${docText(state.docs[page.id])} ${docAttrText(state.docs[page.id])} ${props}`;
     const titleWordList = normaliseWords(page.title);
     carriers.push({
       level,
@@ -495,6 +502,24 @@ function decodedTokens(question: string): string[] {
     }
   }
   return out;
+}
+
+/**
+ * wave5: everything assembled into the prompt is carrier-scanned, not
+ * just the typed question — an L1 page quoting L3 verbatim, or a
+ * quote sourceTitle carrying an L3 sentence, used to travel at the
+ * host page's level. Same shingles, same fail-closed overflow.
+ */
+export function assembledLevel(state: WorkspaceState, texts: string[]): DataLevel {
+  const { carriers, overflow } = carriersOf(state);
+  if (overflow) return 'L3';
+  let best: DataLevel = 'L1';
+  for (const text of texts) {
+    const level = matchLevel(carriers, text);
+    if (LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
+    if (best === 'L3') break;
+  }
+  return best;
 }
 
 export function questionLevel(state: WorkspaceState, question: string): DataLevel {
@@ -622,6 +647,12 @@ export async function askAi(opts: {
     ...sources.map((p) => p.level),
     ...(qLevel ? [qLevel] : []),
     questionLevel(state, opts.question),
+    assembledLevel(state, [
+      ...sources.flatMap((p) => [p.title, p.anchor, p.text]),
+      opts.quote?.text ?? '',
+      opts.quote?.sourceTitle ?? '',
+      opts.quote?.anchor ?? '',
+    ]),
   ]);
   // synthetic labelling covers everything that would be sent, quote
   // included, and never a passage classified L3 however it is flagged:

@@ -21,6 +21,7 @@ export function normalizeExtra(raw: unknown): Record<string, unknown> {
     if (Object.keys(out).length >= MAX_EXTRA_KEYS) break;
     const clean = key.trim();
     if (!clean || clean !== key || key.length > MAX_KEY_LENGTH || MANAGED_KEYS.has(key)) continue;
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     const plain = plainValue(value, 0);
     if (plain !== undefined) out[key] = plain;
   }
@@ -39,6 +40,7 @@ function plainValue(value: unknown, depth: number): unknown {
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
       const plain = plainValue(item, depth + 1);
       if (plain !== undefined) out[key] = plain;
     }

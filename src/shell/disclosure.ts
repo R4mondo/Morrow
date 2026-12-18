@@ -111,16 +111,23 @@ export function parseDisclosure(text: string | null): DisclosureEntry[] {
       throw new Error(`Disclosure log is unreadable: line ${i + 1} is not valid JSON.`);
     }
     const e = parsed as Partial<DisclosureEntry> | null;
+    // wave5: actor is an enum, hash is hex, ts parses, and no unhashed
+    // extra fields ride along (they could be edited undetectably)
+    const keys = e && typeof e === 'object' ? Object.keys(e).sort().join(',') : '';
     if (
       !e ||
       typeof e !== 'object' ||
+      keys !== 'actor,hash,kind,prev,seq,summary,ts' ||
       typeof e.seq !== 'number' ||
+      !Number.isInteger(e.seq) ||
       typeof e.ts !== 'string' ||
-      typeof e.actor !== 'string' ||
+      Number.isNaN(Date.parse(e.ts)) ||
+      (e.actor !== 'user' && e.actor !== 'ai' && e.actor !== 'system') ||
       typeof e.kind !== 'string' ||
       typeof e.summary !== 'string' ||
       typeof e.prev !== 'string' ||
-      typeof e.hash !== 'string'
+      typeof e.hash !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(e.hash)
     ) {
       throw new Error(`Disclosure log is unreadable: line ${i + 1} is not a disclosure entry.`);
     }
@@ -150,7 +157,15 @@ export async function verifyDisclosure(
   return true;
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+// wave5: escape backslash first (a\|b used to re-open the column),
+// and neutralise markdown image/link/html so an exported log cannot
+// beacon or forge structure when rendered elsewhere
+const cell = (text: string) =>
+  text
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/([[\]<>`])/g, '\\$1')
+    .replace(/\s*\n\s*/g, ' ');
 
 /**
  * One-click human-readable export of the log (Disclosure Log.md).
@@ -180,12 +195,30 @@ export function disclosureMarkdown(
     lines.push('| # | Time (UTC) | Actor | Kind | Summary | Hash |', '|---|---|---|---|---|---|');
     for (const e of entries) {
       lines.push(
-        `| ${e.seq} | ${e.ts.slice(0, 19).replace('T', ' ')} | ${e.actor} | ${cell(e.kind)} | ${cell(e.summary)} | \`${e.hash.slice(0, 12)}\` |`,
+        `| ${e.seq} | ${cell(e.ts.slice(0, 19).replace('T', ' '))} | ${cell(e.actor)} | ${cell(e.kind)} | ${cell(e.summary)} | \`${cell(e.hash.slice(0, 12))}\` |`,
       );
     }
     lines.push('');
   }
   return lines.join('\n');
+}
+
+/**
+ * wave5 export gate: egress fails closed. A broken chain must not
+ * become an export blackout (file leaves, line cannot be recorded),
+ * and a document with a pending revision must not export its
+ * pre-revision wording as if it were the No-Markup final.
+ */
+export async function exportGate(
+  log: DisclosureLog,
+  hasPendingRevision: boolean,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (hasPendingRevision)
+    return { ok: false, reason: 'A revision is pending on this document — accept or reject it before exporting. Nothing was exported.' };
+  const ok = await log.verify().catch(() => false);
+  if (!ok)
+    return { ok: false, reason: 'Disclosure log chain is broken — export is blocked until the log is restored. Nothing was exported.' };
+  return { ok: true };
 }
 
 export class DisclosureLog {
@@ -313,7 +346,8 @@ export class DisclosureLog {
   }
 
   append(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
-    if (kind !== 'edit' && kind !== 'create' && kind !== 'export') {
+    // wave5: export is egress — every export gets its own line, never deduped
+    if (kind !== 'edit' && kind !== 'create') {
       return this.appendNow(actor, kind, summary);
     }
     const key = `${actor}:${kind}:${summary}`;

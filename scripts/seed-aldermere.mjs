@@ -82,17 +82,21 @@ const WHITELIST = [
 ];
 const allowed = new Set(WHITELIST);
 
-function readVault(dir, prefix = '') {
-  const out = {};
+function listVault(dir, prefix = '') {
+  const out = [];
   for (const name of readdirSync(dir).sort()) {
     if (name.startsWith('.')) continue; // engine state, not case material, never seeded
     const full = path.join(dir, name);
     const rel = prefix ? `${prefix}/${name}` : name;
+    const stat = lstatSync(full);
     // a whitelisted name that is a symlink would stamp vault-external
     // content synthetic into the public bundle; refuse any link
-    if (lstatSync(full).isSymbolicLink()) throw new Error(`seed-aldermere: symlink refused: ${rel}`);
-    if (lstatSync(full).isDirectory()) Object.assign(out, readVault(full, rel));
-    else out[rel] = readFileSync(full, 'utf8');
+    if (stat.isSymbolicLink()) throw new Error(`seed-aldermere: symlink refused: ${rel}`);
+    if (stat.isDirectory()) out.push(...listVault(full, rel));
+    // wave5: refuse FIFO/socket/device before any read — an unknown
+    // FIFO used to hang the seed forever, read before whitelist check
+    else if (!stat.isFile()) throw new Error(`seed-aldermere: not a regular file, refusing: ${rel}`);
+    else out.push(rel);
   }
   return out;
 }
@@ -122,7 +126,15 @@ function markSynthetic(text, name) {
   // key variants the app/seed parse differently (quoted, spaced,
   // capitalised, duplicated) could shadow an explicit L3 with our L2
   for (const key of ['synthetic', 'classification']) {
-    const hits = head.filter((l) => new RegExp(`^\\s*"?${key}"?\\s*:`, 'i').test(l));
+    // wave5: any line mentioning the key in a spelling the app YAML
+    // parser would read as that key ('key':, !!str key:, ? key,
+    // "key\x74":) but we cannot see as a bare key could shadow an
+    // explicit L3/false under our appended stamp (duplicate keys,
+    // last wins) — refuse unless it is the one bare spelling
+    const unescaped = (l) =>
+      l.replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    const hits = head.filter((l) => new RegExp(key, 'i').test(unescaped(l)));
     if (hits.length > 1 || hits.some((l) => !new RegExp(`^${key}:`).test(l)))
       throw new Error(`${name}: ambiguous ${key} key — refusing to stamp synthetic over it`);
   }
@@ -131,22 +143,26 @@ function markSynthetic(text, name) {
   return bom + ['---', ...head, ...lines.slice(end)].join(eol);
 }
 
-let found;
+let listed;
 try {
-  found = readVault(vaultDir);
+  listed = listVault(vaultDir);
 } catch (error) {
   console.error(String(error?.message ?? error));
   console.error('seed-aldermere: output not written.');
   process.exit(1);
 }
-const unknown = Object.keys(found).filter((name) => !allowed.has(name));
-const missing = WHITELIST.filter((name) => !(name in found));
+const unknown = listed.filter((name) => !allowed.has(name));
+const missing = WHITELIST.filter((name) => !listed.includes(name));
 if (unknown.length || missing.length) {
   for (const name of unknown) console.error(`seed-aldermere: not on the whitelist, refusing to seed: ${name}`);
   for (const name of missing) console.error(`seed-aldermere: whitelisted file missing from vault: ${name}`);
   console.error('seed-aldermere: output not written. Add demo files to WHITELIST deliberately, or remove them from the vault.');
   process.exit(1);
 }
+// contents are read only after the whitelist passes (wave5)
+const found = Object.fromEntries(
+  WHITELIST.map((name) => [name, readFileSync(path.join(vaultDir, name), 'utf8')]),
+);
 
 const files = Object.fromEntries(
   WHITELIST.map((name) => [name, name.endsWith('.md') ? markSynthetic(found[name], name) : found[name]]),

@@ -58,7 +58,8 @@ import {
   rowsOfTitle,
 } from './data';
 import type { FileNode, Screen } from './data';
-import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown } from './disclosure';
+import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, exportGate } from './disclosure';
+import { safeFileName } from '../core/vault/paths';
 import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
 import { askAi } from './ai';
@@ -1629,8 +1630,22 @@ export function Shell({ webDemo }: ShellProps) {
             disabled={!open}
             onClick={() => {
               if (!open) return;
-              saveFile(`${displayTitle(open)}.md`, docText(state.docs[open.id]), 'text/markdown');
-              record('export', `Saved as “${displayTitle(open)}.md”`);
+              void (async () => {
+                // wave5: egress gate — broken chain / pending revision
+                // blocks export; filename goes through safeFileName
+                const revisions = await new RevisionStore({
+                  read: () => getSession().readMeta(REVISIONS_FILE),
+                  write: (next) => getSession().writeMeta(REVISIONS_FILE, next),
+                }).load(open.id).catch(() => null);
+                const gate = await exportGate(log, Boolean(revisions?.pending));
+                if (!gate.ok) {
+                  setLogError(gate.reason);
+                  return;
+                }
+                const name = `${safeFileName(displayTitle(open))}.md`;
+                saveFile(name, docText(state.docs[open.id]), 'text/markdown');
+                record('export', `Saved as “${name}”`);
+              })();
             }}
           >
             <SaveAll size={16} aria-hidden />
@@ -1957,11 +1972,16 @@ export function Shell({ webDemo }: ShellProps) {
       'demo.seed': 'Demo seed',
     };
     const exportLog = async () => {
-      // fresh read so the export never lags the screen; the export itself
-      // is then recorded as the next line (it appears in the next export)
-      const fresh = await log.entries().catch(() => entries);
-      const ok = await log.verify().catch(() => false);
-      saveFile('Disclosure Log.md', disclosureMarkdown(fresh, ok), 'text/markdown');
+      // wave5: no stale fallback — an unreadable log blocks its own
+      // export instead of rendering the screen's old subset as truth;
+      // a broken chain likewise (the export line could not be recorded)
+      const gate = await exportGate(log, false);
+      if (!gate.ok) {
+        setLogError(gate.reason);
+        return;
+      }
+      const fresh = await log.entries();
+      saveFile('Disclosure Log.md', disclosureMarkdown(fresh, true), 'text/markdown');
       record('export', 'Disclosure log exported as Disclosure Log.md');
     };
     return (
