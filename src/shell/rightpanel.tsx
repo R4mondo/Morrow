@@ -1605,12 +1605,14 @@ function AiTabView({
                       <button
                         key={`${s.pageId}-${n}`}
                         className="rp-source"
-                        title={`${s.title} · ${s.anchor} — open source`}
+                        title={`${s.title} · ${s.anchor}${s.synthetic ? ' · synthetic demo data' : ''}${s.truncated ? ' · passage truncated at 600 chars' : ''} — open source`}
                         onClick={() => onOpenDoc?.(s.pageId)}
                       >
                         <FileText size={11} aria-hidden />
                         [{n + 1}] {s.title}
                         {s.anchor !== 'properties' && ` · ${s.anchor}`}
+                        {s.synthetic && ' · synthetic'}
+                        {s.truncated && ' · truncated…'}
                       </button>
                     ))}
                   </div>

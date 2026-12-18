@@ -1,5 +1,4 @@
 import { Editor, Extension } from '@tiptap/core';
-import type { JSONContent } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import type { Node as ProseNode, Slice } from '@tiptap/pm/model';
@@ -35,6 +34,7 @@ import { CODE_LANGUAGES, codeLanguageName, setCodeLanguage } from './Extras';
 import { Lightbox, picturesIn } from './Lightbox';
 import type { LightboxPicture } from './Lightbox';
 import { SyncedBlock } from './SyncedBlock';
+import { syncExternalContent } from './externalSync';
 import { forgetSpelling, misspelledAt, ownSpelling } from './Spelling';
 import { desktop } from '../platform/desktop';
 import { Menu } from '../components/Menu';
@@ -792,7 +792,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       );
     } catch {
       // content the schema does not take as it is goes through tiptap, which mends what it can
-      editor.commands.setContent(content as JSONContent, { emitUpdate: false });
+      syncExternalContent(editor, content);
     }
   }, [editor]);
 
@@ -800,7 +800,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   useEffect(() => {
     if (!editor || editor.isDestroyed || doc === committed.current) return;
     committed.current = doc;
-    editor.commands.setContent(doc as JSONContent, { emitUpdate: false });
+    syncExternalContent(editor, doc);
   }, [doc, editor]);
 
   useEffect(() => {

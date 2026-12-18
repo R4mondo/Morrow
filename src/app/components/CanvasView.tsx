@@ -15,7 +15,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { canvasDoc, canvasFromDoc, CANVAS_COLORS } from '../../core/canvas';
+import { canvasDoc, canvasFromDoc, rebaseCanvas, CANVAS_COLORS } from '../../core/canvas';
 import type { CanvasData, CanvasEdge, CanvasNode, CanvasSide, CanvasStroke } from '../../core/canvas';
 import { docToPlainText } from '../../core/doc';
 import { displayTitle } from '../../core/model';
@@ -190,6 +190,16 @@ export function CanvasView({
   const interaction = useRef<Interaction | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const saved = useRef<DocNode | undefined>(doc);
+  // the canvas data `saved` holds: the three-way base for rebasing local
+  // work onto a doc that changed externally (wave10)
+  const base = useRef<CanvasData>(data);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<CanvasData | null>(null);
   const history = useRef<{ past: CanvasData[]; future: CanvasData[] }>({ past: [], future: [] });
@@ -202,26 +212,58 @@ export function CanvasView({
     onSaveRef.current = onSave;
   }, [onSave]);
 
+  // wave10: a card added elsewhere (shell one-click-to-card, assistant,
+  // another app) while a save is pending must not be overwritten by the
+  // debounced whole-doc write. Rebase the local canvas — and the undo
+  // stacks, so undo cannot delete the external card either — onto the
+  // external doc against the last saved base.
+  const rebaseOntoExternal = useCallback(
+    (local: CanvasData): CanvasData => {
+      const storeDoc = getState().docs[pageId];
+      if (!storeDoc || storeDoc === saved.current) return local;
+      const external = canvasFromDoc(storeDoc);
+      const merged = rebaseCanvas(base.current, local, external);
+      history.current = {
+        past: history.current.past.map((snap) => rebaseCanvas(base.current, snap, external)),
+        future: history.current.future.map((snap) => rebaseCanvas(base.current, snap, external)),
+      };
+      base.current = external;
+      saved.current = storeDoc;
+      return merged;
+    },
+    [pageId],
+  );
+
   const save = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const next = pending.current;
+    const pendingNext = pending.current;
     pending.current = null;
-    if (!next) return;
+    if (!pendingNext) return;
+    // re-read the store: an external setDoc that landed after the last
+    // render (or during a drag) is rebased in, never clobbered
+    const next = rebaseOntoExternal(pendingNext);
     const nextDoc = canvasDoc(next);
+    base.current = next;
     saved.current = nextDoc;
+    dataRef.current = next;
+    if (mounted.current) setData(next);
     run({ type: 'page.setDoc', id: pageId, doc: nextDoc, now: Date.now() });
     onSaveRef.current?.();
-  }, [pageId]);
+  }, [pageId, rebaseOntoExternal]);
 
   useEffect(() => () => save(), [save]);
 
-  // the canvas was changed elsewhere, for example in another app, while nothing is waiting to be saved
+  // the canvas was changed elsewhere, for example in another app: absorb
+  // it at once unless a drag is in flight, in which case commit/save
+  // rebase onto it instead of overwriting it
   useEffect(() => {
-    if (doc === saved.current || pending.current || interaction.current) return;
-    saved.current = doc;
-    setData(canvasFromDoc(doc));
-  }, [doc]);
+    if (doc === saved.current || interaction.current) return;
+    const merged = rebaseOntoExternal(dataRef.current);
+    dataRef.current = merged;
+    if (pending.current) pending.current = merged;
+    setData(merged);
+  }, [doc, rebaseOntoExternal]);
 
   const commit = useCallback(
     (next: CanvasData, record = true) => {
@@ -229,12 +271,14 @@ export function CanvasView({
         history.current.past = [...history.current.past.slice(-MAX_HISTORY + 1), dataRef.current];
         history.current.future = [];
       }
-      setData(next);
-      pending.current = next;
+      const merged = rebaseOntoExternal(next);
+      dataRef.current = merged;
+      setData(merged);
+      pending.current = merged;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(save, SAVE_DELAY_MS);
     },
-    [save],
+    [save, rebaseOntoExternal],
   );
 
   // a card growing to fit its text, changed from the newest state: it runs while the card is rendering, before

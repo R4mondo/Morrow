@@ -42,10 +42,9 @@
  *   // or { kind: 'page', pageId } / { kind: 'link', url }
  *   // then navigate to the canvas screen, setActiveId(target.id), toast "Added".
  *
- * Caveat: do this while the target CanvasView is unmounted (the usual case —
- * the user is reading a document) or after a tab switch. CanvasView ignores
- * external doc changes while a drag save is pending (400 ms debounce) and the
- * pending save would overwrite the new card.
+ * Safe while the target CanvasView is mounted too: since wave10 its
+ * pending debounced save rebases onto the external doc (rebaseCanvas)
+ * instead of overwriting a card added during the 400 ms window.
  */
 import { FileText, LayoutDashboard, Pencil, Plus, Sparkles, StickyNote } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';

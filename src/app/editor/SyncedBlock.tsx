@@ -11,6 +11,7 @@ import { createPage, openToday } from '../operations';
 import { navigate, openPage } from '../router';
 import { getSession, getState, run } from '../workspace';
 import { createExtensions } from './extensions';
+import { syncExternalContent } from './externalSync';
 
 const SAVE_AFTER_MS = 400;
 
@@ -91,7 +92,7 @@ export function SyncedBlock({
       const slice = anchorSlice(getState().docs[sourceId] ?? { type: 'doc' }, anchorRef.current);
       if (!slice) return;
       if (JSON.stringify(slice.content ?? []) !== JSON.stringify(editor.getJSON().content ?? []))
-        editor.commands.setContent(slice, { emitUpdate: false });
+        syncExternalContent(editor, slice);
     });
   }, [editor, sourceId]);
 

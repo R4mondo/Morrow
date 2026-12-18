@@ -184,6 +184,41 @@ export function writeCanvas(data: CanvasData, pathOf: (id: PageId) => string | n
   return `${JSON.stringify({ nodes, edges: data.edges }, null, '\t')}\n`;
 }
 
+/**
+ * Three-way rebase of an in-flight local canvas onto a doc that changed
+ * externally while a save was pending (wave10): without it the debounced
+ * whole-doc save silently overwrote a card added elsewhere in the
+ * 400 ms window. Per node/edge id, against the last saved `base`:
+ * external additions land, external edits/deletes of items the local
+ * side never touched land, local edits/deletes/additions win (the user
+ * is mid-drag), and edges left pointing at a vanished card drop.
+ */
+export function rebaseCanvas(base: CanvasData, local: CanvasData, external: CanvasData): CanvasData {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const merge = <T extends { id: string }>(baseItems: T[], localItems: T[], externalItems: T[]): T[] => {
+    const baseById = new Map(baseItems.map((item) => [item.id, item]));
+    const externalById = new Map(externalItems.map((item) => [item.id, item]));
+    const out: T[] = [];
+    for (const item of localItems) {
+      const was = baseById.get(item.id);
+      const now = externalById.get(item.id);
+      if (was && !now && same(item, was)) continue; // deleted externally, untouched locally
+      out.push(was && now && same(item, was) && !same(now, was) ? now : item);
+    }
+    const localIds = new Set(localItems.map((item) => item.id));
+    for (const item of externalItems) {
+      if (!baseById.has(item.id) && !localIds.has(item.id)) out.push(item); // added externally
+    }
+    return out;
+  };
+  const nodes = merge(base.nodes, local.nodes, external.nodes);
+  const alive = new Set(nodes.map((node) => node.id));
+  const edges = merge(base.edges, local.edges, external.edges).filter(
+    (edge) => alive.has(edge.fromNode) && alive.has(edge.toNode),
+  );
+  return { nodes, edges };
+}
+
 export function pagesInCanvas(data: CanvasData): PageId[] {
   return [...new Set(data.nodes.flatMap((node) => (node.type === 'page' ? [node.pageId] : [])))];
 }
