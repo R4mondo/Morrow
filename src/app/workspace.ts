@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Command } from '../core/commands';
 import { automationValues } from '../core/automations';
 import { backRelationUpdates, relationRenameUpdates } from '../core/backRelations';
-import { wikiRenameUpdates } from '../core/renameLinks';
+import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
 import { displayTitle } from '../core/model';
@@ -60,6 +60,7 @@ export function runAll(commands: Command[]): Result<WorkspaceState> {
     syncBackRelations(prior, commands);
     syncRelationRenames(prior, commands);
     syncWikiRenames(prior, commands);
+    syncWikiMoves(prior, commands);
     checkNames(commands);
   }
   return result;
@@ -136,6 +137,21 @@ function syncWikiRenames(prior: WorkspaceState, commands: Command[]): void {
     ...updates.docs.map(({ id, doc }) => ({ type: 'page.setDoc' as const, id, doc, now })),
     ...updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
   ]);
+}
+
+// wave32: repeat-into names its page by title path, so a move rewrites
+// it or the basename fallback can land on a same-named page. runs after
+// the rename sync so a batch rename+move builds on the rename rewrite;
+// straight to the session, so it doesn't set off the same again
+function syncWikiMoves(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.move' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = wikiMoveUpdates(prior, getState(), ids);
+  if (!updates.extras.length) return;
+  const now = Date.now();
+  getSession().executeAll(
+    updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
+  );
 }
 
 // rows whose properties a command changed set off their database's automations, which set others

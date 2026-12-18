@@ -163,6 +163,76 @@ function extraUpdates(
   return updates;
 }
 
+// wave32: repeat-into is the one reference a move can break — it is
+// written as the full title path and resolves exact-path first, then
+// by basename, so moving the page or an ancestor leaves a stale path
+// whose fallback can land on a same-named page (a batch swap of two
+// same-named pages makes the written path name the other page
+// exactly). Doc targets resolve by title/basename only and templateFor
+// by title, so a move never changes where they land. The holder's
+// current value is read from next, so a rename rewrite earlier in the
+// same batch is built on, not clobbered; a value already retargeted
+// elsewhere in the batch is the writer's and stays. When the new path
+// string is the written one yet resolves elsewhere (two identical
+// paths), no rewrite can tell the pages apart and nothing is touched.
+export function wikiMoveUpdates(
+  prior: WorkspaceState,
+  next: WorkspaceState,
+  movedIds: Iterable<PageId>,
+): Pick<WikiRenameUpdates, 'extras'> {
+  const anyParentChanged = [...movedIds].some(
+    (id) => prior.pages[id] && next.pages[id] && prior.pages[id]!.parentId !== next.pages[id]!.parentId,
+  );
+  if (!anyParentChanged) return { extras: [] };
+  const liveNext = new Set(livePages(next.pages).map((page) => page.id));
+  const updates: WikiRenameUpdates['extras'] = [];
+  for (const holder of Object.values(prior.pages)) {
+    if (holder.encrypted) continue;
+    const intoKey = findKey(holder.extra, INTO_KEY);
+    const priorInto = intoKey ? holder.extra[intoKey] : undefined;
+    if (!intoKey || typeof priorInto !== 'string') continue;
+    const resolved = pageAtPath(prior, priorInto);
+    if (!resolved || !liveNext.has(resolved)) continue;
+    const currentHolder = next.pages[holder.id];
+    if (!currentHolder) continue;
+    const currentInto =
+      typeof currentHolder.extra[intoKey] === 'string' ? (currentHolder.extra[intoKey] as string) : priorInto;
+    if (currentInto !== priorInto) {
+      // a value retargeted in the batch is the writer's: it dangles or
+      // names another page by its exact path. A rename rewrite that
+      // only basename-resolves to a twin was stolen, not retargeted
+      const currentResolved = pageAtPath(next, currentInto);
+      const currentWritten = currentInto
+        .trim()
+        .replace(/^\[\[|\]\]$/g, '')
+        .split('|')[0]!
+        .trim();
+      if (
+        currentResolved === null ||
+        (currentResolved !== resolved &&
+          foldText(currentWritten) === foldText(pagePath(next, currentResolved)))
+      )
+        continue;
+    }
+    const written = currentInto
+      .trim()
+      .replace(/^\[\[|\]\]$/g, '')
+      .split('|')[0]!
+      .trim();
+    const newPath = pagePath(next, resolved);
+    const pathChanged = foldText(pagePath(prior, resolved)) !== foldText(newPath);
+    const stolen = pageAtPath(next, currentInto) !== resolved;
+    // a plain name that still lands on the same page keeps its shape;
+    // a path form follows the page so a later twin cannot steal it
+    if (!stolen && !(written.includes('/') && pathChanged && foldText(written) !== foldText(newPath)))
+      continue;
+    const value = rewriteWikiValue(currentInto, newPath);
+    if (value !== currentInto)
+      updates.push({ id: holder.id, extra: { ...currentHolder.extra, [intoKey]: value } });
+  }
+  return { extras: updates };
+}
+
 export function wikiRenameUpdates(
   prior: WorkspaceState,
   next: WorkspaceState,
