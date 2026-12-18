@@ -5,6 +5,15 @@ import type { Editor } from '@tiptap/core';
 import { t } from '../i18n';
 import { openExternal } from '../platform/desktop';
 
+// defence in depth: attrs can arrive from an imported document, so renderHTML
+// and node views only ever emit http(s)/mailto hrefs (openExternal already
+// guards clicks; exported/static HTML had no guard). Others become '#'.
+export function safeHref(url: string): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(url).replace(/[\u0000-\u0020\u007f]/g, '');
+  return /^(https?:|mailto:)/i.test(cleaned) ? cleaned : '#';
+}
+
 export function hostOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -61,8 +70,8 @@ export const WebEmbed = Node.create({
   renderHTML({ node, HTMLAttributes }) {
     return [
       'div',
-      mergeAttributes(HTMLAttributes, { 'data-web-embed': node.attrs.src }),
-      ['a', { href: node.attrs.src }, String(node.attrs.src)],
+      mergeAttributes(HTMLAttributes, { 'data-web-embed': safeHref(String(node.attrs.src)) }),
+      ['a', { href: safeHref(String(node.attrs.src)) }, String(node.attrs.src)],
     ];
   },
 
@@ -125,8 +134,8 @@ export const Bookmark = Node.create({
   renderHTML({ node, HTMLAttributes }) {
     return [
       'div',
-      mergeAttributes(HTMLAttributes, { 'data-bookmark': node.attrs.href }),
-      ['a', { href: node.attrs.href }, String(node.attrs.title || node.attrs.href)],
+      mergeAttributes(HTMLAttributes, { 'data-bookmark': safeHref(String(node.attrs.href)) }),
+      ['a', { href: safeHref(String(node.attrs.href)) }, String(node.attrs.title || node.attrs.href)],
       ['p', {}, String(node.attrs.description ?? '')],
     ];
   },
@@ -136,7 +145,7 @@ export const Bookmark = Node.create({
       const dom = document.createElement('a');
       dom.className = 'bookmark-card';
       dom.contentEditable = 'false';
-      dom.href = String(node.attrs.href);
+      dom.href = safeHref(String(node.attrs.href));
       const text = document.createElement('span');
       text.className = 'bookmark-text';
       const title = document.createElement('span');
@@ -190,7 +199,7 @@ export const LinkMention = Node.create({
   renderHTML({ node, HTMLAttributes }) {
     return [
       'a',
-      mergeAttributes(HTMLAttributes, { href: node.attrs.href, 'data-link-mention': '' }),
+      mergeAttributes(HTMLAttributes, { href: safeHref(String(node.attrs.href)), 'data-link-mention': '' }),
       String(node.attrs.title || node.attrs.href),
     ];
   },
@@ -204,7 +213,7 @@ export const LinkMention = Node.create({
       const dom = document.createElement('a');
       dom.className = 'link-mention';
       dom.contentEditable = 'false';
-      dom.href = String(node.attrs.href);
+      dom.href = safeHref(String(node.attrs.href));
       dom.title = String(node.attrs.href);
       dom.append(siteIcon(String(node.attrs.href)));
       const label = document.createElement('span');

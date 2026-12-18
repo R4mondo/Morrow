@@ -9,7 +9,18 @@ const MAX_LENGTH = 200_000;
 let css = '';
 const listeners = new Set<() => void>();
 
-function apply(text: string): void {
+// vault CSS is auto-applied on open (old shell), so a foreign vault must not
+// turn it into a beacon: external @import/url() loads are stripped, data:/blob:
+// (self-contained) stay. Design call uncertain: a user's own webfont @import
+// breaks too; Whoop shell never loads this module at all (wave4Tail regression).
+export function sanitizeCustomCss(text: string): string {
+  return text
+    .replace(/@import\b[^;]*(;|$)/gi, '')
+    .replace(/url\(\s*(['"]?)(?!data:|blob:)[^)]*\)/gi, 'url("data:,")');
+}
+
+function apply(rawText: string): void {
+  const text = sanitizeCustomCss(rawText);
   let element = document.getElementById('morrow-custom-css') as HTMLStyleElement | null;
   if (!element) {
     element = document.createElement('style');

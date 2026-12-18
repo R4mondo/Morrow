@@ -280,14 +280,25 @@ const amountValue = (currency: string, num: string, multiplier = 1): string => {
  * Values are normalised so the same fact written differently still
  * matches exactly; raw + index let snippets centre on the original.
  */
-export function extractEntities(text: string): Entity[] {
+// fullwidth forms (ＧＢＰ １，２５０ / Ｃ－３ / ２０２５年) fold 1:1 to ASCII
+// so indices still align with the original text for raw/snippet use.
+const foldFullwidth = (s: string): string =>
+  s.replace(/[\u3000\uff01-\uff5e\uffe0\uffe1\uffe5\uffe6]/g, (c) => {
+    const code = c.charCodeAt(0);
+    if (code === 0x3000) return ' ';
+    if (code >= 0xff01 && code <= 0xff5e) return String.fromCharCode(code - 0xfee0);
+    return { '\uffe0': '\u00a2', '\uffe1': '\u00a3', '\uffe5': '\u00a5', '\uffe6': '\u20a9' }[c] ?? c;
+  });
+
+export function extractEntities(original: string): Entity[] {
+  const text = foldFullwidth(original);
   const out: Entity[] = [];
   const seen = new Set<string>();
   const push = (kind: EntityKind, value: string, raw: string, index: number) => {
     const key = `${kind}:${value}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ kind, value, raw, index });
+    out.push({ kind, value, raw: original.slice(index, index + raw.length), index });
   };
 
   // IBAN (spaced or compact)
