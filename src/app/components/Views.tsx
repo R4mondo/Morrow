@@ -33,7 +33,8 @@ import {
   removeCalendar,
   useCalendars,
 } from '../calendars';
-import { pickFiles, saveFile } from '../platform/files';
+import { pickFiles } from '../platform/files';
+import { recordedSaveFile } from '../platform/recordedSave';
 import { toast } from '../ui';
 import { Popover } from './Popover';
 import { TasksCalendar } from './TasksCalendar';
@@ -288,7 +289,7 @@ function CalendarsPanel({ tasks, state }: { tasks: TaskRef[]; state: WorkspaceSt
           description: state.pages[task.pageId]?.title ?? '',
           uid: `${task.pageId}-${task.index}@morrow`,
         });
-    saveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar');
+    void recordedSaveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar', { label: 'tasks calendar (.ics)' });
   };
   return (
     <div className="calendars-panel">

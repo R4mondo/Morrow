@@ -9,6 +9,7 @@ import type { DocNode, PageId } from '../../core/model';
 import type { AssistantToolSpec } from '../platform/desktop';
 import { getSession } from '../workspace';
 import type { Proposal } from './tools';
+import { finalDoc, hasRevisions } from '../../shell/trackchanges';
 
 export interface AttachedSelection {
   pageId: PageId;
@@ -50,7 +51,9 @@ function markdownOf(source: Editor, from: number, to: number): string {
   const blocks = (content ?? []).every((node) => node.type === 'text' || node.type === 'hardBreak')
     ? [{ type: 'paragraph', content: content ?? [] }]
     : (content ?? []);
-  return docToMarkdown({ type: 'doc', content: blocks }).trim();
+  // wave9: the highlighted text is fed to the model — final view only,
+  // deleted revision wording never leaves in the selection context
+  return docToMarkdown(finalDoc({ type: 'doc', content: blocks })).trim();
 }
 
 export function attachSelection(source: Editor, pageId: PageId): boolean {
@@ -116,6 +119,14 @@ export function proposeSelectionChange(markdown: string): Proposal {
     throw new Error('Nothing is highlighted any more. Ask the user to highlight it again.');
   const replacement = markdown.trim();
   if (!replacement) throw new Error('The new text is empty.');
+  // wave9: replacing a range that holds a pending revision would
+  // silently resolve it; planting new markup is likewise refused
+  if (hasRevisions(selection.text))
+    throw new Error(
+      'The highlighted text contains a pending tracked revision. Accept or reject it first; nothing was changed.',
+    );
+  if (hasRevisions(replacement))
+    throw new Error('That text contains tracked-revision markup, which the assistant cannot write.');
   return {
     title: 'Change the highlighted text',
     pageId: selection.pageId,

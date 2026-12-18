@@ -15,6 +15,7 @@ import { newId } from '../platform/files';
 import { activeRoute, openPage } from '../router';
 import { getSession, getState, run } from '../workspace';
 import { proposeSelectionChange } from './selection';
+import { finalDoc, hasRevisions } from '../../shell/trackchanges';
 
 export interface ToolCall {
   id: string;
@@ -239,11 +240,29 @@ const pathOf = (state: WorkspaceState, id: PageId) =>
     .map((ancestor) => displayTitle(ancestor))
     .join(' / ');
 
+// wave9: the assistant reads the No-Markup final view, same口径 as
+// exports (wave8 finalDoc) — `{--deleted--}` wording is never fed to
+// the model via read_page or a proposal diff. Pending revisions are
+// decided in the revision bar, not resolved as a side effect here.
 export function pageMarkdown(state: WorkspaceState, doc: DocNode | undefined): string {
-  return docToMarkdown(doc ?? emptyDoc(), {
+  return docToMarkdown(finalDoc(doc ?? emptyDoc()), {
     titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
     filePath: (fileId) => fileId,
   });
+}
+
+/** any tracked-revision markup in text nodes or text-bearing attrs */
+function docHasRevisions(doc: DocNode): boolean {
+  if (typeof doc.text === 'string' && hasRevisions(doc.text)) return true;
+  if (doc.attrs)
+    for (const value of Object.values(doc.attrs))
+      if (typeof value === 'string' && hasRevisions(value)) return true;
+  if (doc.marks)
+    for (const mark of doc.marks)
+      if (mark.attrs)
+        for (const value of Object.values(mark.attrs))
+          if (typeof value === 'string' && hasRevisions(value)) return true;
+  return (doc.content ?? []).some(docHasRevisions);
 }
 
 // markdown from the assistant into a page. a whole body it wrote may start with frontmatter, or the
@@ -269,6 +288,13 @@ function markdownDoc(
     }),
   );
   if (!parsed.ok) throw new ToolError('That Markdown could not be read. Try simpler Markdown.');
+  // wave9: model-authored revision markup must not be planted in the
+  // vault — it would surface later as a pending decision nobody made,
+  // and the final-view diff the user approves would not show it
+  if (docHasRevisions(parsed.value))
+    throw new ToolError(
+      'That Markdown contains tracked-revision markup ({--…--} / {++…++}), which the assistant cannot write. Send the plain final wording instead.',
+    );
   return parsed.value;
 }
 
@@ -469,6 +495,14 @@ function proposeTrash(state: WorkspaceState, input: Record<string, unknown>): Pr
 function proposeChange(state: WorkspaceState, tool: string, input: Record<string, unknown>): Proposal {
   const found = writable(findPage(state, text(input, 'page')));
   const original = state.docs[found.id];
+  // wave9: editing from the final view would silently accept every
+  // pending insertion and drop every pending deletion on apply.
+  // Refuse until the arbitrator decides them in the revision bar —
+  // same gate as export (exportGate).
+  if (original && docHasRevisions(original))
+    throw new ToolError(
+      `"${displayTitle(found)}" has pending tracked revisions. Accept or reject them first; the assistant will not resolve them as a side effect of an edit. Nothing was changed.`,
+    );
   const before = pageMarkdown(state, original);
   let after: string;
   if (tool === 'edit_page' || tool === 'continue_text') {

@@ -33,7 +33,8 @@ import { createPortal } from 'react-dom';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
-import { getSession, run, useSaveStatus, useWorkspace } from '../app/workspace';
+import { getSession, getState, run, useSaveStatus, useWorkspace } from '../app/workspace';
+import { commitEditors } from '../app/editor/commits';
 import { newId, saveFile } from '../app/platform/files';
 import {
   DEFAULT_DEMO_DATE,
@@ -411,9 +412,13 @@ function DocRevisions({ page, text, onEvent, onApply }: {
       setNotice('A revision is already pending — accept or reject it before asking for another.');
       return;
     }
-    const candidate = REVISION_CANDIDATES.find((c) => current.includes(c.from));
+    // wave9: same flush as Accept — a suggestion based on the
+    // pre-keystroke snapshot anchors to text the user already changed
+    commitEditors();
+    const fresh = state.marked ?? docText(getState().docs[page.id]);
+    const candidate = REVISION_CANDIDATES.find((c) => fresh.includes(c.from));
     const r = candidate
-      ? applySuggestion(current, candidate.from, candidate.to, 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' })
+      ? applySuggestion(fresh, candidate.from, candidate.to, 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' })
       : null;
     if (r?.ok && candidate) {
       persist({
@@ -421,7 +426,7 @@ function DocRevisions({ page, text, onEvent, onApply }: {
         pending: {
           revisionIds: r.revisions.map((rev) => rev.id),
           baseVersion: page.updatedAt,
-          baseHash: hashText(revisionPlainText(current)),
+          baseHash: hashText(revisionPlainText(fresh)),
           from: candidate.from,
           to: candidate.to,
           suggestedAt: new Date().toISOString(),
@@ -648,12 +653,6 @@ export interface ShellProps {
 // they land in the vault files; every edit also appends a disclosure line.
 export function Shell({ webDemo }: ShellProps) {
   const state = useWorkspace();
-  // latest state for async callbacks (revision write-back re-reads the
-  // document after the disclosure gate, never a pre-await snapshot)
-  const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
   const workTime = useCaseWorkTime();
   const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('chronology');
@@ -1801,10 +1800,21 @@ export function Shell({ webDemo }: ShellProps) {
           <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
             onApply={async (request) => {
+              // wave9: flush the editor's 250ms-debounced commit first —
+              // accepting against the pre-keystroke vault doc and writing
+              // it back made the editor's external-doc sync wipe the
+              // uncommitted typing (or the late commit overwrote the
+              // accepted revision). After the flush the phrase check in
+              // applyRevision runs against text including those keystrokes.
+              commitEditors();
               // A gate first: a broken disclosure log blocks the write-back
               if (!(await logWritable()))
                 return { status: 'rejected', reason: 'Disclosure log does not verify; revision was not written. Nothing was overwritten.' };
-              const latest = stateRef.current;
+              // flush again after the async gate: keystrokes typed while
+              // it verified are included, and from here to the write
+              // there is no await for more to slip in
+              commitEditors();
+              const latest = getState();
               const result = applyRevision(latest.docs[open.id], latest.pages[open.id]?.updatedAt ?? open.updatedAt, request, open.id);
               if (result.status !== 'applied') {
                 recordAs('system', 'revision.blocked', logSummary(open, `Revision blocked in "${displayTitle(open)}": ${result.reason}`, (level) => `Revision blocked (title withheld at level ${level}): ${result.reason}`));

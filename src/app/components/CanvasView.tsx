@@ -26,7 +26,9 @@ import { fileUrl } from '../platform/attachments';
 import { drawCanvas, takeCanvasImageRequest } from '../canvasImage';
 import { safeFileName } from '../../core/portability';
 import { desktop, openExternal } from '../platform/desktop';
-import { newId, saveFile } from '../platform/files';
+import { newId } from '../platform/files';
+import { recordedSaveFile } from '../platform/recordedSave';
+import { finalDoc } from '../../shell/trackchanges';
 import { openPage } from '../router';
 import { openDialog, toast } from '../ui';
 import { getState, run, useWorkspace } from '../workspace';
@@ -401,7 +403,7 @@ export function CanvasView({
     const drawn = drawCanvas(data, {
       pageTitle: (id) => (pages[id] ? displayTitle(pages[id]!) : id),
       // as much as the card could show, the card's size decides how much is drawn
-      pageText: (id) => docToPlainText(getState().docs[id] ?? { type: 'doc' }).slice(0, PAGE_CARD_CHARS),
+      pageText: (id) => docToPlainText(finalDoc(getState().docs[id] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
       picture: (path) => pictures.get(path) ?? null,
       dark: document.documentElement.dataset.theme === 'dark',
     });
@@ -410,7 +412,7 @@ export function CanvasView({
       toast(t('canvas.imageFailed'), { tone: 'error' });
       return;
     }
-    saveFile(`${safeFileName(displayTitle(pages[pageId]))}.png`, await blob.arrayBuffer(), 'image/png');
+    await recordedSaveFile(`${safeFileName(displayTitle(pages[pageId]))}.png`, await blob.arrayBuffer(), 'image/png', { label: 'canvas image (.png)' });
   };
 
   // the page's menu asks for the picture too, taken by the canvas open as its page rather than one
@@ -1519,7 +1521,7 @@ function PageCard({ pageId }: { pageId: PageId }) {
   const state = useWorkspace();
   const page = state.pages[pageId];
   const snippet = useMemo(
-    () => docToPlainText(state.docs[pageId] ?? { type: 'doc' }).slice(0, PAGE_CARD_CHARS),
+    () => docToPlainText(finalDoc(state.docs[pageId] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
     [state.docs, pageId],
   );
   if (!page) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;

@@ -1,4 +1,5 @@
 import { docToPlainText } from './doc';
+import { finalDoc } from '../shell/trackchanges';
 import { displayTitle } from './model';
 import type { DocNode, PageId, PageMeta, WorkspaceState } from './model';
 import { tagMatches, tagsOf } from './tags';
@@ -44,7 +45,10 @@ function textOf(doc: DocNode | undefined): { raw: string; folded: string } {
   if (!doc) return { raw: '', folded: '' };
   let entry = textCache.get(doc);
   if (!entry) {
-    const raw = docToPlainText(doc);
+    // wave9: search reads the No-Markup final view — deleted revision
+    // wording neither matches nor appears in snippets (assistant
+    // search_pages feeds these to the model)
+    const raw = docToPlainText(finalDoc(doc));
     // folding can change string length, so offsets are only trusted when lengths agree
     entry = { raw, folded: foldText(raw) };
     textCache.set(doc, entry);

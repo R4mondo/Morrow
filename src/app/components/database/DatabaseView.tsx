@@ -66,7 +66,8 @@ import type {
   ViewType,
 } from '../../../core/model';
 import { fileUrl } from '../../platform/attachments';
-import { newId, pickFiles, saveFile } from '../../platform/files';
+import { newId, pickFiles } from '../../platform/files';
+import { recordedSaveFile } from '../../platform/recordedSave';
 import { eventsToIcs, parseIcs } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
@@ -421,7 +422,7 @@ function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
       : [];
   });
   const name = page ? displayTitle(page) : 'Calendar';
-  saveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar');
+  void recordedSaveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar', { label: 'database calendar (.ics)' });
 }
 
 // each event in a calendar file becomes a row on its date, with its notes as the row's text

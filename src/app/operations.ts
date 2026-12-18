@@ -52,7 +52,8 @@ import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages } from '../c
 import { commitEditors } from './editor/commits';
 import { storeFiles } from './platform/attachments';
 import { desktop } from './platform/desktop';
-import { newId, pickFiles, saveFile, stamp } from './platform/files';
+import { newId, pickFiles, stamp } from './platform/files';
+import { recordedEgress, recordedSaveFile } from './platform/recordedSave';
 import { getPreferences, setPreferences } from './platform/preferences';
 import { navigate, openPage, parseRoute } from './router';
 import type { Route } from './router';
@@ -722,7 +723,7 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
   const name = safeFileName(displayTitle(page));
   const ids = fileIdsInDoc(doc);
   if (ids.length === 0) {
-    saveFile(`${name}.md`, pageMarkdown(finalState(state), id), 'text/markdown;charset=utf-8');
+    recordedSaveFile(`${name}.md`, pageMarkdown(finalState(state), id), 'text/markdown;charset=utf-8');
     return;
   }
   const names = attachmentNames(ids, await fileIndex());
@@ -731,7 +732,7 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
     [`${name}/${name}.md`]: strToU8(pageMarkdown(finalState(state), id, (fileId) => paths.get(fileId) ?? null)),
   };
   await zipAttachments(paths, entries, `${name}/`);
-  saveFile(`${name}.zip`, zipBytes(entries), 'application/zip');
+  recordedSaveFile(`${name}.zip`, zipBytes(entries), 'application/zip');
 }
 
 // a page as one html file that opens in any browser, its pictures held inside it so nothing else is needed
@@ -767,7 +768,7 @@ export async function exportPageHtml(id: PageId): Promise<void> {
     );
   }
   const html = standalonePage(title, body, { font: getPreferences().font, icon: page.icon, styles });
-  saveFile(`${safeFileName(title)}.html`, html, 'text/html;charset=utf-8');
+  recordedSaveFile(`${safeFileName(title)}.html`, html, 'text/html;charset=utf-8');
 }
 
 // a page as a word document. pictures go in at their size, those word can't show are turned into pngs
@@ -819,7 +820,7 @@ export async function exportPageDocx(id: PageId): Promise<void> {
   const entries: Record<string, Uint8Array> = {};
   for (const [path, content] of Object.entries(files))
     entries[path] = typeof content === 'string' ? strToU8(content) : content;
-  saveFile(
+  recordedSaveFile(
     `${safeFileName(title)}.docx`,
     zipBytes(entries),
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -857,9 +858,18 @@ export async function exportPagePdf(id: PageId): Promise<void> {
   for (const [element] of checked) element.spellcheck = false;
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   try {
-    const result = await desktop.exportPdf(displayTitle(page));
-    if (result.ok) toast(t('toasts.pdfSaved', { filename: result.path.split(/[\\/]/).pop() ?? 'PDF' }));
-    else if (result.error) toast(t('toasts.pdfExportFailed', { error: result.error }), { tone: 'error' });
+    // wave9: PDF print is egress too — intent line before the dialog
+    let pdfPath = '';
+    let pdfError = '';
+    const printPdf = desktop.exportPdf;
+    const saved = await recordedEgress('page PDF (.pdf)', async () => {
+      const result = await printPdf(displayTitle(page));
+      if (result.ok) pdfPath = result.path;
+      else if (result.error) pdfError = result.error;
+      return result.ok;
+    });
+    if (saved) toast(t('toasts.pdfSaved', { filename: pdfPath.split(/[\\/]/).pop() ?? 'PDF' }));
+    else if (pdfError) toast(t('toasts.pdfExportFailed', { error: pdfError }), { tone: 'error' });
   } finally {
     root.classList.remove('is-printing');
     delete root.dataset.printPane;
@@ -895,8 +905,8 @@ async function backupJson(includeAttachments = true): Promise<string> {
 
 export async function exportBackup(): Promise<void> {
   try {
-    saveFile(`morrow-backup-${stamp()}.json`, await backupJson(), 'application/json');
-    toast(t('toasts.backupSaved'));
+    const saved = await recordedSaveFile(`morrow-backup-${stamp()}.json`, await backupJson(), 'application/json', { label: 'backup (.json, faithful vault copy)' });
+    if (saved) toast(t('toasts.backupSaved'));
   } catch (error) {
     toast(t('toasts.backupFailed', { error: message(error) }), { tone: 'error' });
   }
@@ -912,7 +922,7 @@ export async function exportAllMarkdown(): Promise<void> {
   const entries: Record<string, Uint8Array> = {};
   for (const file of files) entries[`Morrow/${file.path}`] = strToU8(file.content);
   await zipAttachments(attachments, entries, 'Morrow/');
-  saveFile(`morrow-markdown-${stamp()}.zip`, zipBytes(entries), 'application/zip');
+  recordedSaveFile(`morrow-markdown-${stamp()}.zip`, zipBytes(entries), 'application/zip');
 }
 
 // a folder of plain html pages to put on any web host, a free alternative to paid publishing services
@@ -946,7 +956,8 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
       const file = await getSession().getFile(fileId);
       if (file) entries[`${folder}/${path}`] = new Uint8Array(file.data);
     }
-    saveFile(`${folder}-website-${stamp()}.zip`, zipBytes(entries), 'application/zip');
+    const saved = await recordedSaveFile(`${folder}-website-${stamp()}.zip`, zipBytes(entries), 'application/zip');
+    if (!saved) return;
     const pages = site.files.filter((file) => file.path.endsWith('.html')).length;
     toast(
       pages === 1 ? t('toasts.websiteCreatedSingle') : t('toasts.websiteCreatedPlural', { count: pages }),

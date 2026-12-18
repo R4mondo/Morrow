@@ -5,7 +5,8 @@ import { toast } from '../ui';
 import { activeRoute } from '../router';
 import { getSession } from '../workspace';
 import { desktop } from './desktop';
-import { newId, saveFile } from './files';
+import { newId } from './files';
+import { recordedEgress, recordedSaveFile } from './recordedSave';
 import { getPreferences } from './preferences';
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -65,7 +66,7 @@ export async function downloadFile(id: FileId): Promise<void> {
     toast(t('toasts.fileMissing'), { tone: 'error' });
     return;
   }
-  saveFile(file.meta.name, file.data, file.meta.type);
+  await recordedSaveFile(file.meta.name, file.data, file.meta.type, { label: 'attachment download' });
 }
 
 export function formatBytes(bytes: number): string {
@@ -77,7 +78,10 @@ export function formatBytes(bytes: number): string {
 
 // puts a picture from the vault on the clipboard
 export async function copyImageFile(id: FileId): Promise<void> {
-  const copied = await (desktop?.vault?.copyImage(id) ?? Promise.resolve(false)).catch(() => false);
+  // wave9: clipboard is egress — same two-phase record
+  const copied = await recordedEgress('attachment image to clipboard', () =>
+    (desktop?.vault?.copyImage(id) ?? Promise.resolve(false)).catch(() => false),
+  );
   if (copied) toast(t('toasts.imageCopied'));
   else toast(t('toasts.couldNotCopyTheImage'), { tone: 'error' });
 }
