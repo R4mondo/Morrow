@@ -547,6 +547,15 @@ export class HybridRetriever implements Retriever {
   }
 
   searchSync(question: string, options: SearchOptions = {}): Citation[] {
+    return this.searchDetailed(question, options).citations;
+  }
+
+  /** wave11: candidates the limit/maxPerDoc/dedupe left out are counted,
+   *  so a subset never passes itself off as the whole record */
+  searchDetailed(
+    question: string,
+    options: SearchOptions = {},
+  ): { citations: Citation[]; omitted: number; matched: number } {
     const limit = Math.max(1, options.limit ?? 5);
     const minMatched = options.minMatchedTerms;
     const maxPerDoc = Math.max(1, options.maxPerDoc ?? 2);
@@ -554,7 +563,7 @@ export class HybridRetriever implements Retriever {
 
     const queryTokens = [...new Set(tokenize(question))];
     const queryEntities = extractEntities(question);
-    if (!queryTokens.length && !queryEntities.length) return [];
+    if (!queryTokens.length && !queryEntities.length) return { citations: [], omitted: 0, matched: 0 };
 
     // query term weights: asked terms 1, synonym expansions lower
     const weights = new Map<string, number>();
@@ -732,9 +741,10 @@ export class HybridRetriever implements Retriever {
     for (const c of candidates) {
       if (!picked.includes(c)) take(c, maxPerDoc);
     }
-    return picked
+    const citations = picked
       .sort((a, b2) => b2.score - a.score || (firstIntent ? a.dateKey.localeCompare(b2.dateKey) : 0))
       .map(({ dateKey: _dateKey, ...citation }) => citation);
+    return { citations, omitted: candidates.length - citations.length, matched: candidates.length };
   }
 }
 

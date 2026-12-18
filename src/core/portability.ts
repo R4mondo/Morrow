@@ -107,10 +107,19 @@ export function parseBackup(text: string, limits: BackupLimits = {}): Result<Par
   if (!loaded.ok) return loaded;
   const files: BackupFile[] = [];
   const problems = [...loaded.value.problems];
+  const seenFileIds = new Set<string>();
   for (const raw of Array.isArray(data.files) ? data.files : []) {
     const file = readBackupFile(raw);
-    if (file) files.push(file);
-    else problems.push('An attachment in the backup could not be read and was skipped.');
+    if (!file) {
+      problems.push('An attachment in the backup could not be read and was skipped.');
+    } else if (seenFileIds.has(file.id)) {
+      // wave11: a second attachment under one id used to vanish (or
+      // overwrite) silently; keep the first and say so
+      problems.push('A duplicate attachment id in the backup was skipped.');
+    } else {
+      seenFileIds.add(file.id);
+      files.push(file);
+    }
   }
   return ok({ pages: loaded.value.pages, docs: loaded.value.docs, files, problems });
 }
@@ -143,6 +152,31 @@ export function base64ToBytes(text: string): Uint8Array {
   return bytes;
 }
 
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  ) ?? '';
+
+/** wave11: identity is content, not a proxy. id+title+updatedAt used to
+ *  skip a backup page whose body or classification differed — restore
+ *  reported "already present" while the differing (e.g. L3) version was
+ *  silently dropped. Only a page+doc that are deep-identical (volatile
+ *  lastOpenedAt aside) may skip; anything else restores as a copy. */
+function samePageContent(
+  existing: PageMeta,
+  existingDoc: DocNode | undefined,
+  incoming: PageMeta,
+  incomingDoc: DocNode | undefined,
+): boolean {
+  const strip = (page: PageMeta) => ({ ...page, lastOpenedAt: null });
+  return (
+    canonical(strip(existing)) === canonical(strip(incoming)) &&
+    canonical(existingDoc ?? null) === canonical(incomingDoc ?? null)
+  );
+}
+
 // restoring only ever adds pages, conflicting ids get fresh ids and identical pages are skipped
 export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: () => PageId): InsertPlan {
   const remap = new Map<PageId, PageId>();
@@ -150,7 +184,7 @@ export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: 
   for (const page of backup.pages) {
     const existing = state.pages[page.id];
     if (!existing) continue;
-    if (existing.updatedAt === page.updatedAt && existing.title === page.title) skip.add(page.id);
+    if (samePageContent(existing, state.docs[page.id], page, backup.docs[page.id])) skip.add(page.id);
     else remap.set(page.id, newId());
   }
   const hasJournal = findJournal(state) !== null;
@@ -165,6 +199,19 @@ export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: 
       page.parentId !== null && (incomingIds.has(page.parentId) || state.pages[page.parentId]);
     pages.push({
       ...page,
+      // wave11: a relation property points at a database page by id;
+      // leaving it unremapped wired the restored database to the
+      // pre-existing page it was supposed to be a copy beside
+      ...(page.database
+        ? {
+            database: {
+              ...page.database,
+              properties: page.database.properties.map((prop) =>
+                prop.relation ? { ...prop, relation: mapId(prop.relation) } : prop,
+              ),
+            },
+          }
+        : {}),
       id,
       parentId: parentKnown ? mapId(page.parentId!) : null,
       title: remap.has(page.id) ? `${page.title || 'Untitled'} (restored)` : page.title,
@@ -179,9 +226,39 @@ export function planRestore(state: WorkspaceState, backup: ParsedBackup, newId: 
 
 function remapLinks(doc: DocNode, mapId: (id: PageId) => PageId): DocNode {
   const visit = (node: DocNode): DocNode => {
-    const next = node.content ? { ...node, content: node.content.map(visit) } : node;
+    let next: DocNode = node.content ? { ...node, content: node.content.map(visit) } : node;
     if (node.type === 'pageLink' && typeof node.attrs?.id === 'string') {
-      return { ...next, attrs: { ...node.attrs, id: mapId(node.attrs.id) } };
+      next = { ...next, attrs: { ...node.attrs, id: mapId(node.attrs.id) } };
+    }
+    // wave11: page references also ride in ordinary link marks
+    // (#/page/<id>) and canvas page nodes (attrs.nodes[].pageId);
+    // remapping only pageLink left restored copies pointing at the
+    // original page — a cross-contamination between the two versions
+    if (next.marks?.some((mark) => typeof mark.attrs?.href === 'string' && mark.attrs.href.startsWith('#/page/'))) {
+      next = {
+        ...next,
+        marks: next.marks.map((mark) => {
+          const href = mark.attrs?.href;
+          if (typeof href !== 'string') return mark;
+          const match = /^#\/page\/([A-Za-z0-9_-]+)(.*)$/.exec(href);
+          return match
+            ? { ...mark, attrs: { ...mark.attrs, href: `#/page/${mapId(match[1]!)}${match[2] ?? ''}` } }
+            : mark;
+        }),
+      };
+    }
+    if (next.type === 'canvas' && Array.isArray(next.attrs?.nodes)) {
+      next = {
+        ...next,
+        attrs: {
+          ...next.attrs,
+          nodes: (next.attrs.nodes as Array<Record<string, unknown>>).map((canvasNode) =>
+            canvasNode.type === 'page' && typeof canvasNode.pageId === 'string'
+              ? { ...canvasNode, pageId: mapId(canvasNode.pageId) }
+              : canvasNode,
+          ),
+        },
+      };
     }
     return next;
   };

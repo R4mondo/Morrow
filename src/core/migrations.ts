@@ -313,7 +313,13 @@ export function readWorkspace(version: number, raw: RawWorkspace): Result<Loaded
       problems.push('A page record could not be read and was skipped.');
       continue;
     }
-    if (seen.has(page.id)) continue;
+    if (seen.has(page.id)) {
+      // wave11: a second page under one id is a different page being
+      // dropped, not a no-op — report it instead of silently keeping
+      // whichever came first
+      problems.push('A duplicate page id was skipped; only the first copy was kept.');
+      continue;
+    }
     seen.add(page.id);
     pages.push(page);
     const doc = migrated.value.docs[page.id];

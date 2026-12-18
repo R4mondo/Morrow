@@ -366,6 +366,13 @@ function DocRevisions({ page, text, onEvent, onApply }: {
   const [state, setState] = useState<DocRevisionState | null>(null);
   const [notice, setNotice] = useState('');
   const resolving = useRef(false);
+  const [resolvingUi, setResolvingUi] = useState(false);
+  const suggesting = useRef(false);
+  // the suggest guard holds until the persisted state actually lands,
+  // so a same-tick double-click cannot create two revisions
+  useEffect(() => {
+    suggesting.current = false;
+  }, [state]);
   useEffect(() => {
     let live = true;
     store
@@ -402,12 +409,15 @@ function DocRevisions({ page, text, onEvent, onApply }: {
   };
   const current = state?.marked ?? text;
   const suggest = () => {
-    if (!state) return;
+    if (!state || suggesting.current || resolving.current) return;
+    suggesting.current = true;
     if (!state.tracking) {
+      suggesting.current = false;
       setNotice('Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.');
       return;
     }
     if (state.pending) {
+      suggesting.current = false;
       // never silently overwrite an undecided revision (P1-1)
       setNotice('A revision is already pending — accept or reject it before asking for another.');
       return;
@@ -436,6 +446,7 @@ function DocRevisions({ page, text, onEvent, onApply }: {
       setNotice('');
       logEvent(r.event);
     } else {
+      suggesting.current = false;
       setNotice('Nothing to suggest here — the attribution wording was not found.');
     }
   };
@@ -443,6 +454,7 @@ function DocRevisions({ page, text, onEvent, onApply }: {
     const pending = base.pending;
     if (!pending || resolving.current) return;
     resolving.current = true;
+    setResolvingUi(true);
     try {
       const plain = revisionPlainText(next);
       if (hashText(plain) === pending.baseHash) {
@@ -472,6 +484,7 @@ function DocRevisions({ page, text, onEvent, onApply }: {
       }
     } finally {
       resolving.current = false;
+      setResolvingUi(false);
     }
   };
   return (
@@ -481,13 +494,16 @@ function DocRevisions({ page, text, onEvent, onApply }: {
         AI · Check attribution
       </button>
       {notice && <p className="whoop-error" role="alert">{notice}</p>}
-      <RevisionBar text={current} title="Revisions"
+      <RevisionBar text={current} title="Revisions" disabled={resolvingUi}
         tracking={state?.tracking ?? true}
         onTrackingChange={(tracking) => {
           if (state) persist({ ...state, tracking });
         }}
         onChange={(next, event) => {
-          if (!state) return;
+          // wave11: a decision is already applying — a second click
+          // (Accept then Reject during the async write-back) must not
+          // log a decision that never happens
+          if (!state || resolving.current) return;
           // 'accepted' is logged once by the write-back path, after the
           // vault write actually lands; a blocked accept logs
           // revision.blocked instead of a false acceptance

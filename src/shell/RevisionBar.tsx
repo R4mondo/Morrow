@@ -43,6 +43,9 @@ export interface RevisionBarProps {
   /** Word display mode. Controlled when provided, else internal. */
   displayMode?: RevisionDisplayMode;
   onDisplayModeChange?: (mode: RevisionDisplayMode) => void;
+  /** A decision is being applied (async write-back): every decision
+   *  control locks, so Accept-then-Reject cannot double-fire (wave11). */
+  disabled?: boolean;
   /** Clicking a revision card (e.g. scroll the editor to it). */
   onSelectRevision?: (revision: Revision) => void;
   /** Show the rendered document preview under the list. Default true;
@@ -168,6 +171,7 @@ export function TrackedText({
 
 export function RevisionBar({
   text,
+  disabled = false,
   onChange,
   onRevisionEvent,
   tracking,
@@ -185,12 +189,13 @@ export function RevisionBar({
   const revisions = useMemo(() => parseRevisions(text), [text]);
 
   const emit = (nextText: string, event: RevisionEvent | null) => {
-    if (!event) return;
+    if (!event || disabled) return;
     onChange(nextText, event);
     onRevisionEvent?.(event);
   };
 
   const toggleTracking = () => {
+    if (disabled) return;
     const next = !trackingOn;
     if (tracking === undefined) setInnerTracking(next);
     onTrackingChange?.(next);
@@ -225,6 +230,7 @@ export function RevisionBar({
           role="switch"
           aria-checked={trackingOn}
           aria-label="Track changes"
+          disabled={disabled}
           onClick={toggleTracking}
         >
           <span className="tc-track" aria-hidden />
@@ -243,7 +249,7 @@ export function RevisionBar({
         <button
           type="button"
           className="tc-btn tc-btn-accept"
-          disabled={revisions.length === 0}
+          disabled={disabled || revisions.length === 0}
           onClick={() => {
             const r = acceptAllRevisions(text);
             emit(r.text, r.event);
@@ -254,7 +260,7 @@ export function RevisionBar({
         <button
           type="button"
           className="tc-btn tc-btn-reject"
-          disabled={revisions.length === 0}
+          disabled={disabled || revisions.length === 0}
           onClick={() => {
             const r = rejectAllRevisions(text);
             emit(r.text, r.event);
@@ -309,6 +315,7 @@ export function RevisionBar({
                   <button
                     type="button"
                     className="tc-btn tc-btn-accept"
+                    disabled={disabled}
                     aria-label={`Accept revision by ${authorLabel(rev.author)}`}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -321,6 +328,7 @@ export function RevisionBar({
                   <button
                     type="button"
                     className="tc-btn tc-btn-reject"
+                    disabled={disabled}
                     aria-label={`Reject revision by ${authorLabel(rev.author)}`}
                     onClick={(e) => {
                       e.stopPropagation();
