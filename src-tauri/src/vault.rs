@@ -686,7 +686,7 @@ fn apply_one(op: VaultOp) -> Result<Value> {
         }
         VaultOp::Delete { path } => {
             // only morrow's own bookkeeping is ever deleted outright, pages always go to the trash
-            if !path.starts_with(".morrow/") {
+            if !path.starts_with(".morrow/") || path.split('/').any(|seg| seg == "..") {
                 return Ok(failed("error", "Only Morrow files can be deleted."));
             }
             let absolute = resolve(&path)?;
@@ -976,7 +976,14 @@ pub fn sync_ignored_paths(other: &str, paths: Vec<String>) -> Vec<String> {
 
 // files every computer shares: pages, attachments, the trash and the shared part of morrow's bookkeeping
 pub fn is_synced_path(relative: &str) -> bool {
-    if relative.is_empty() || relative.contains(TEMP_MARK) || relative.contains(".morrow-move-") {
+    // wave4: judge the path as written — a ".." segment must not let an
+    // allow-listed prefix (.morrow/emoji/) reach disclosure/revision/
+    // history files once resolve() folds the path
+    if relative.is_empty()
+        || relative.split('/').any(|seg| seg == ".." || seg == ".")
+        || relative.contains(TEMP_MARK)
+        || relative.contains(".morrow-move-")
+    {
         return false;
     }
     // the vault's own list of what not to sync goes to the other computers, so they agree on it

@@ -241,3 +241,12 @@ describe('docsFromWorkspace adapter', () => {
     expect(blanked.find((d) => d.id === 'secret')?.metadata?.level).toBe('L3');
   });
 });
+
+describe('wave4 amount regex bound', () => {
+  it('long digit run without currency does not backtrack quadratically', () => {
+    const started = Date.now();
+    expect(extractEntities('9'.repeat(40_000))).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(extractEntities('GBP 1,250,000').some((e) => e.kind === 'amount')).toBe(true);
+  });
+});

@@ -609,7 +609,17 @@ export function isPrivateHost(rawHost: string): boolean {
   if (!host.includes('.') && !host.includes(':')) return true; // bare intranet name
   if (host.includes(':')) {
     // IPv6 literal: loopback, link-local, unique-local, unspecified
-    return host === '::1' || host === '::' || /^fe[89ab]/.test(host) || /^f[cd]/.test(host);
+    if (host === '::1' || host === '::' || /^fe[89ab]/.test(host) || /^f[cd]/.test(host)) return true;
+    // wave4: IPv4-mapped (::ffff:a.b.c.d, URL-normalised to hex) and
+    // NAT64-translated (64:ff9b::/96, 64:ff9b:1::/48) forms embed an
+    // IPv4 address — judge the embedded address, not the wrapper
+    const embedded = /^(?:::ffff:|64:ff9b(?::1)?::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (embedded) {
+      const hi = parseInt(embedded[1]!, 16);
+      const lo = parseInt(embedded[2]!, 16);
+      return isPrivateHost(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+    }
+    return false;
   }
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (v4) {

@@ -14,7 +14,7 @@
 // "rejected, vault already says this" from "accepted, write it back"
 // without a second plaintext copy of the document.
 
-import { hasRevisions } from './trackchanges';
+import { hasRevisions, parseRevisions, plainText } from './trackchanges';
 
 export const REVISIONS_FILE = 'whoop-revisions.json';
 
@@ -87,7 +87,21 @@ function saneDocState(value: unknown): DocRevisionState | null {
   // marked must actually carry revision markup: a clean text paired
   // with a pending record (e.g. a refused write-back that stored the
   // accepted text) would show as accepted while pending forever
-  const coherent = marked !== null && pending !== null && hasRevisions(marked);
+  // wave4: the pending record must describe the marked revisions the
+  // arbitrator actually sees — ids, deleted/inserted wording and the
+  // base hash of the original text. A sidecar whose pending.from/to or
+  // baseHash was tampered with (imported/shared vault) otherwise turns
+  // Accept into writing unseen text, and Reject into an accept.
+  const revisions = marked !== null ? parseRevisions(marked) : [];
+  const coherent =
+    marked !== null &&
+    pending !== null &&
+    hasRevisions(marked) &&
+    revisions.length > 0 &&
+    revisions.map((r) => r.id).join('\u0000') === pending.revisionIds.join('\u0000') &&
+    revisions.map((r) => r.deleted ?? '').join('') === pending.from &&
+    revisions.map((r) => r.inserted ?? '').join('') === pending.to &&
+    hashText(plainText(marked, 'original')) === pending.baseHash;
   return {
     marked: coherent ? marked : null,
     pending: coherent ? pending : null,

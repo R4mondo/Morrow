@@ -317,16 +317,16 @@ export function extractEntities(text: string): Entity[] {
   }
 
   // amounts with an explicit currency (bare numbers are not amounts)
-  for (const m of text.matchAll(/(£|\$|€|¥|\b(?:GBP|USD|EUR|CNY|RMB|HKD|SGD)\b)\s?(\d[\d,]*(?:\.\d+)?)/gi)) {
+  for (const m of text.matchAll(/(£|\$|€|¥|\b(?:GBP|USD|EUR|CNY|RMB|HKD|SGD)\b)\s?(\d[\d,]{0,24}(?:\.\d{1,6})?)/gi)) {
     const cur = CURRENCIES[(m[1] ?? '').toLowerCase()] ?? CURRENCIES[m[1] ?? ''];
     if (cur && m[2]) push('amount', amountValue(cur, m[2]), m[0], m.index);
   }
-  for (const m of text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(万|亿)?\s*(英镑|美元|欧元|人民币|港币|元)/g)) {
+  for (const m of text.matchAll(/(\d[\d,]{0,24}(?:\.\d{1,6})?)\s*(万|亿)?\s*(英镑|美元|欧元|人民币|港币|元)/g)) {
     const cur = CURRENCIES[m[3] ?? ''];
     const mult = m[2] === '万' ? 10_000 : m[2] === '亿' ? 100_000_000 : 1;
     if (cur && m[1]) push('amount', amountValue(cur, m[1], mult), m[0], m.index);
   }
-  for (const m of text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(GBP|USD|EUR|CNY|RMB|HKD|SGD)\b/g)) {
+  for (const m of text.matchAll(/(\d[\d,]{0,24}(?:\.\d{1,6})?)\s*(GBP|USD|EUR|CNY|RMB|HKD|SGD)\b/g)) {
     const cur = CURRENCIES[(m[2] ?? '').toLowerCase()];
     if (cur && m[1]) push('amount', amountValue(cur, m[1]), m[0], m.index);
   }

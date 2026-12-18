@@ -756,3 +756,17 @@ describe('rendered lane D polish', () => {
     expect(localStorage.getItem('rp-test-browser')).not.toContain('example.org');
   });
 });
+
+describe('wave4 private-host IPv6 forms', () => {
+  it('refuses IPv4-mapped / NAT64 / translated private addresses', () => {
+    for (const bad of [
+      'https://[::ffff:127.0.0.1]/',
+      'https://[::ffff:169.254.169.254]/latest/meta-data',
+      'https://[64:ff9b::a9fe:a9fe]/',
+      'https://[64:ff9b:1::7f00:1]/',
+    ]) {
+      expect(parseBrowserUrl(bad).ok, bad).toBe(false);
+    }
+    expect(parseBrowserUrl('https://[2606:4700:4700::1111]/').ok).toBe(true);
+  });
+});

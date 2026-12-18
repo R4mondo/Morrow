@@ -338,9 +338,35 @@ export function quoteLevel(state: WorkspaceState, quote?: AskQuote): DataLevel |
 // instead of slipping past the Latin checks; tokens are Unicode letters
 // and numbers, so Cyrillic, Arabic, Korean and every other spaced script
 // tokenise the same way English does
-const normaliseText = (text: string): string => text.normalize('NFKC').toLowerCase();
+// wave4: format characters (zero-width, bidi controls, soft hyphen, BOM,
+// variation selectors, tag chars) are stripped before tokenising — a
+// verbatim quote shredded with U+200B, whether pasted from a PDF or typed
+// to launder it, must classify the same as the plain quote. Common
+// Cyrillic/Greek/Armenian homoglyphs and small-caps fold to Latin, and
+// case folding is completed (ß→ss, ς→σ, ı→i) where toLowerCase is
+// asymmetric. Applied to carrier and question alike; it can only raise
+// a level, never lower one.
+const HOMOGLYPHS: Record<string, string> = {
+  'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x',
+  'і': 'i', 'ј': 'j', 'ѕ': 's', 'һ': 'h', 'ԁ': 'd', 'ո': 'n', 'օ': 'o',
+  'ο': 'o', 'ρ': 'p', 'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v',
+  'τ': 't', 'υ': 'u', 'χ': 'x', 'ɡ': 'g', 'ⲉ': 'e', 'ⲟ': 'o', 'ⲣ': 'p',
+  'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g',
+  'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n',
+  'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v',
+  'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z', 'ß': 'ss', 'ς': 'σ', 'ı': 'i',
+};
+const normaliseText = (text: string): string =>
+  text
+    .normalize('NFKC')
+    .replace(/[\p{Cf}\uFE0E\uFE0F\u{E0100}-\u{E01EF}]/gu, '')
+    .toLowerCase()
+    .replace(/./gu, (ch) => HOMOGLYPHS[ch] ?? ch);
 const normaliseWords = (text: string): string[] =>
-  normaliseText(text).match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) ?? [];
+  normaliseText(text)
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) ?? [];
 const isLatinWord = (word: string): boolean => /^[a-z0-9][a-z0-9'-]*$/.test(word);
 // scripts written without word boundaries: verbatim character windows
 // instead of word shingles

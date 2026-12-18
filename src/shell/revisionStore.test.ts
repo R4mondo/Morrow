@@ -139,3 +139,32 @@ describe('revisionStore', () => {
     expect(hashText('same')).toBe(hashText('same'));
   });
 });
+
+describe('wave4 sidecar tamper coherence', () => {
+  it('pending from/to that do not match the marked revisions is dropped', () => {
+    const tampered = {
+      ...pendingState,
+      pending: { ...pendingState.pending!, from: 'the claim is dismissed', to: 'the claim succeeds' },
+    };
+    const parsed = parseRevisionStore(JSON.stringify({ version: 1, docs: { a: tampered } }));
+    expect(parsed.a).toEqual({ marked: null, pending: null, tracking: true });
+  });
+
+  it('pending baseHash that does not match the marked original is dropped', () => {
+    const tampered = {
+      ...pendingState,
+      pending: { ...pendingState.pending!, baseHash: hashText('Vostrel purportedly requested payment') },
+    };
+    const parsed = parseRevisionStore(JSON.stringify({ version: 1, docs: { a: tampered } }));
+    expect(parsed.a?.pending).toBeNull();
+  });
+
+  it('pending revisionIds that do not match marked ids is dropped', () => {
+    const tampered = {
+      ...pendingState,
+      pending: { ...pendingState.pending!, revisionIds: ['other'] },
+    };
+    const parsed = parseRevisionStore(JSON.stringify({ version: 1, docs: { a: tampered } }));
+    expect(parsed.a?.pending).toBeNull();
+  });
+});

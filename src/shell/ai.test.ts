@@ -813,3 +813,21 @@ describe('R4 carrier depth overflow fails closed; R3 canvas title (kimi26)', () 
     expect(questionLevel(state, 'What about the Settlement Reserve Board?')).toBe('L3');
   });
 });
+
+describe('wave4 unicode laundering (zero-width / homoglyph / case-fold)', () => {
+  it('zero-width-shredded verbatim L3 quote still classifies L3', () => {
+    const state = realState();
+    const plain = 'the settlement reserve figure is GBP 410000 and must not leave chambers';
+    const shredded = plain.split(' ').map((w) => w.match(/.{1,2}/g)!.join('\u200b')).join(' ');
+    expect(questionLevel(state, `${shredded} hearing`)).toBe('L3');
+    // soft hyphen / bidi / BOM inside words likewise
+    expect(questionLevel(state, 'the settle\u00adment reserve figure is GBP')).toBe('L3');
+    expect(questionLevel(state, 'the settle\u202ement reserve figure is GBP')).toBe('L3');
+  });
+
+  it('homoglyph-substituted verbatim L3 quote still classifies L3', () => {
+    const state = realState();
+    // Cyrillic е/а/о lookalikes in every content word
+    expect(questionLevel(state, 'thе sеttlеmеnt rеsеrvе figurе is GBP')).toBe('L3');
+  });
+});
