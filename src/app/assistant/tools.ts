@@ -355,10 +355,15 @@ export function runTool(call: ToolCall): ToolOutcome {
     switch (call.name) {
       case 'search_pages': {
         const limit =
-          typeof input.limit === 'number' ? Math.min(50, Math.max(1, Math.floor(input.limit))) : 10;
-        const results = searchWorkspace(state, text(input, 'query'), limit, 3).filter(
-          (result) => !result.page.encrypted,
-        );
+          typeof input.limit === 'number' && Number.isFinite(input.limit)
+            ? Math.min(50, Math.max(1, Math.floor(input.limit)))
+            : 10;
+        // wave22: unreadable pages keep their last doc in memory after an
+        // external corruption; guarded() withholds them from read_page, so
+        // search must withhold their snippets too, before the limit
+        const results = searchWorkspace(state, text(input, 'query'), limit, 3, {
+          exclude: (page) => page.encrypted || getSession().unreadable.has(page.id),
+        });
         if (results.length === 0) return { kind: 'result', content: 'No pages match.' };
         return {
           kind: 'result',

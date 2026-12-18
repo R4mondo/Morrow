@@ -89,6 +89,12 @@ export class WorkspaceSession {
 
   // saves the page, then forgets its key and its content until it is unlocked again
   async lockPage(id: PageId): Promise<void> {
+    // wave22: locking anything but an unlocked encrypted page freezes it
+    // with no unlock path (a plain page has no password to reopen with)
+    const page = this.state.pages[id];
+    if (!page) throw new Error('That page no longer exists.');
+    if (!page.encrypted || this.unreadable.has(id))
+      throw new Error('Only an unlocked encrypted page can be locked.');
     if (!(await this.queue.flush())) throw new Error('Save failed; page left unlocked so no edit is lost.');
     this.repository.lockPage?.(id);
     this.unreadable.add(id);
@@ -100,6 +106,13 @@ export class WorkspaceSession {
 
   async protectPage(id: PageId, password: string): Promise<Result<WorkspaceState>> {
     if (!this.repository.protectPage) return fail('Encrypted pages need a vault folder.');
+    // wave22: check eligibility before the repository takes a key, or a
+    // refused protect leaves the key behind in memory
+    const page = this.state.pages[id];
+    if (!page) return fail('That page no longer exists.');
+    if (page.kind !== 'page') return fail('Only ordinary pages can be encrypted.');
+    if (page.encrypted) return fail('This page is already encrypted.');
+    if (this.unreadable.has(id)) return fail('This page could not be read, so it is protected from changes.');
     if (!(await this.queue.flush())) return fail('Save failed; page not protected.');
     await this.repository.protectPage(id, password);
     this.protecting = true;
@@ -114,6 +127,10 @@ export class WorkspaceSession {
   }
 
   async unprotectPage(id: PageId): Promise<Result<WorkspaceState>> {
+    const page = this.state.pages[id];
+    if (!page) return fail('That page no longer exists.');
+    if (!page.encrypted) return fail('This page is not encrypted.');
+    if (this.unreadable.has(id)) return fail('Unlock the page before removing its encryption.');
     const result = this.execute({ type: 'page.setEncrypted', id, encrypted: false, now: Date.now() });
     if (!result.ok) return result;
     if (!(await this.queue.flush())) {
@@ -257,13 +274,65 @@ export class WorkspaceSession {
 
   // the one guard every command passes, however it arrives: a page whose content could not be read
   // (locked encrypted or corrupt) is never rewritten, copied or deleted, and an encrypted page is
-  // never duplicated or inserted with a plain doc, which would strand plain content with no key
+  // never duplicated or inserted with a plain doc, which would strand plain content with no key.
+  // wave22: frontmatter-backed meta writes (tags, cover, properties, fields, database def, a
+  // non-canvas icon) are guarded too — the vault skips rendering a locked page, so they reported
+  // success and silently reverted on reload. Rename/move/favourite/archive/restore persist via
+  // the filename and registry and stay allowed. setKind is limited to the supported
+  // page <-> database conversions: crossing to or from canvas renames the file extension and
+  // renders over the other format, which strands ciphertext as a broken .canvas. A doc whose
+  // shape does not match the page kind (markdown on a canvas, canvas node on a text page) would
+  // render as an empty canvas / dropped node, so it is refused instead of silently cleared.
   private protecting = false;
   private guard(command: Command, state: WorkspaceState): Result<null> {
     const unreadable = (id: PageId) => this.unreadable.has(id);
     const protectedFromChanges = fail('This page could not be read, so it is protected from changes.');
+    const shape = (kind: string | undefined, doc: DocNode | undefined): Result<null> => {
+      if (!doc) return ok(null);
+      const canvasNode = (doc.content ?? []).some((child) => child.type === 'canvas');
+      if (kind === 'canvas' && !canvasNode && !isDocEmpty(doc))
+        return fail('A canvas page can only be given canvas content.');
+      if (kind !== 'canvas' && canvasNode)
+        return fail('Canvas content can only be given to a canvas page.');
+      return ok(null);
+    };
     switch (command.type) {
-      case 'page.setDoc':
+      case 'page.setDoc': {
+        if (unreadable(command.id)) return protectedFromChanges;
+        const page = state.pages[command.id];
+        // a canvas page set to an empty text doc would clear every card;
+        // clearing a canvas goes through a canvas doc with no nodes
+        if (page?.kind === 'canvas' && !(command.doc.content ?? []).some((c) => c.type === 'canvas'))
+          return fail('A canvas page can only be given canvas content.');
+        return shape(page?.kind, command.doc);
+      }
+      case 'page.create':
+        return shape(command.kind ?? 'page', command.doc);
+      case 'page.setTags':
+      case 'page.setCover':
+      case 'page.setProperties':
+      case 'page.setFields':
+      case 'database.set':
+        return unreadable(command.id) ? protectedFromChanges : ok(null);
+      case 'page.setIcon':
+        // a canvas icon persists in the registry; other icons live in the
+        // frontmatter the vault will not rewrite for an unreadable page
+        return unreadable(command.id) && state.pages[command.id]?.kind !== 'canvas'
+          ? protectedFromChanges
+          : ok(null);
+      case 'page.setKind': {
+        const page = state.pages[command.id];
+        if (!page) return ok(null); // the command layer reports the missing page
+        if (unreadable(command.id)) return protectedFromChanges;
+        if (page.encrypted) return fail('An encrypted page cannot change kind.');
+        const supported =
+          page.kind === command.kind ||
+          (page.kind === 'page' && command.kind === 'database') ||
+          (page.kind === 'database' && command.kind === 'page');
+        return supported
+          ? ok(null)
+          : fail(`A ${page.kind} cannot be turned into a ${command.kind}.`);
+      }
       case 'page.trash':
         return unreadable(command.id) ? protectedFromChanges : ok(null);
       case 'page.setEncrypted':
@@ -290,10 +359,15 @@ export class WorkspaceSession {
         return state.pages[command.id]?.encrypted
           ? fail('An encrypted page cannot be duplicated.')
           : ok(null);
-      case 'pages.insert':
-        return command.pages.some((page) => page.encrypted)
-          ? fail('An encrypted page cannot be inserted with plain content.')
-          : ok(null);
+      case 'pages.insert': {
+        if (command.pages.some((page) => page.encrypted))
+          return fail('An encrypted page cannot be inserted with plain content.');
+        for (const page of command.pages) {
+          const checked = shape(page.kind, command.docs[page.id]);
+          if (!checked.ok) return checked;
+        }
+        return ok(null);
+      }
       default:
         return ok(null);
     }
@@ -402,6 +476,13 @@ export class WorkspaceSession {
     if (this.unreadable.has(snapshot.pageId)) {
       return fail('This page could not be read, so it is protected from changes.');
     }
+    // wave22: a doc whose shape does not match the page kind would clear
+    // the canvas (or drop its node) at render; refuse before keeping the
+    // current version, so a refused restore writes nothing
+    const kind = this.state.pages[snapshot.pageId]?.kind;
+    const canvasNode = (snapshot.doc?.content ?? []).some((child) => child.type === 'canvas');
+    if (kind === 'canvas' && !canvasNode) return fail('A canvas page can only be given canvas content.');
+    if (kind !== 'canvas' && canvasNode) return fail('Canvas content can only be given to a canvas page.');
     await this.queue.flush();
     try {
       const current = this.snapshotOf(snapshot.pageId, this.state, Date.now());

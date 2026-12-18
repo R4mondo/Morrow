@@ -96,7 +96,7 @@ export function searchWorkspace(
   query: string,
   limit = 50,
   snippetCount = 1,
-  options: { matchCase?: boolean } = {},
+  options: { matchCase?: boolean; exclude?: (page: PageMeta) => boolean } = {},
 ): SearchResult[] {
   const { terms, excluded, tags: wantedTags } = parseQuery(query);
   if (terms.length === 0 && wantedTags.length === 0) return [];
@@ -112,6 +112,10 @@ export function searchWorkspace(
   }> = [];
 
   for (const page of livePages(state.pages)) {
+    // wave22: excluded pages leave before scoring and the limit, so a
+    // caller withholding locked pages neither leaks their snippets nor
+    // lets them crowd plain matches out of the result window
+    if (options.exclude?.(page)) continue;
     if (wantedTags.length > 0) {
       const tags = tagsOf(page, state.docs[page.id]);
       if (!wantedTags.every((wanted) => tags.some((tag) => tagMatches(foldText(tag), wanted)))) continue;
