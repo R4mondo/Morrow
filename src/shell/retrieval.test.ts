@@ -219,7 +219,7 @@ describe('docsFromWorkspace adapter', () => {
     const hits = await new HybridRetriever(docs).search('account 4021 7788 9034 2210');
     expect(hits[0]?.docId).toBe('mail');
     expect(hits[0]?.locator.anchor).toBe('Instructions');
-    expect(hits[0]?.metadata).toMatchObject({ level: 'L3', synthetic: true });
+    expect(hits[0]?.metadata).toMatchObject({ level: 'L3', synthetic: false }); // wave7: classify cannot forge synthetic
   });
 
   it('metadata always carries a level, even without a classify callback', () => {

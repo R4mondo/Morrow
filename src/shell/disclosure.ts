@@ -17,8 +17,13 @@
 // compares the log against the anchor; truncating the log without also
 // rewriting the anchor is detected, and appends refuse to continue on
 // a mismatch. Honest limit: someone with write access to both files
-// can still rewrite both consistently (no key/HMAC anchor yet), and a
-// pre-anchor legacy log is anchored at its first append after upgrade.
+// can still rewrite both consistently (no key/HMAC anchor yet).
+// Wave7: a non-empty log whose anchor file is missing fails closed
+// (truncation + anchor deletion used to verify clean and the next
+// append re-legitimised the shortened tail). The cost is stated
+// plainly: a genuine pre-anchor legacy log now refuses appends until
+// it is re-anchored by an explicit, out-of-band migration — the app
+// never silently adopts an unanchored tail.
 //
 // The log and the anchor are two separate meta writes, so they cannot
 // be made atomic through this adapter (a vault folder has no
@@ -318,8 +323,11 @@ export class DisclosureLog {
   }
 
   /**
-   * 'ok' — chain valid and anchor (if any) matches the tail, or no
-   * anchor yet (legacy log, anchored at next append). 'heal' — the
+   * 'ok' — chain valid and anchor (if any) matches the tail, or the
+   * log is still empty (genesis, no anchor written yet), or the
+   * adapter has no anchor pair at all (tests/legacy shape, chain
+   * only). A non-empty log with an anchored adapter but a missing
+   * anchor file is 'broken' (wave7). 'heal' — the
    * exact crash-window shape: chain valid, anchor lags by exactly one
    * line and matches the second-to-last hash. Anything else is
    * 'broken' and fails closed.
@@ -329,7 +337,7 @@ export class DisclosureLog {
     anchor: DisclosureAnchor | null,
   ): Promise<'ok' | 'heal' | 'broken'> {
     if (!(await verifyDisclosure(entries))) return 'broken';
-    if (!anchor) return 'ok';
+    if (!anchor) return entries.length === 0 || !this.adapter.readAnchor ? 'ok' : 'broken';
     const tail = entries.length ? entries[entries.length - 1]!.hash : GENESIS;
     if (anchor.seq === entries.length && anchor.hash === tail) return 'ok';
     if (anchor.seq === entries.length - 1) {
@@ -405,7 +413,11 @@ export class DisclosureLog {
       }
       const verdict = await this.classify(entries, anchor);
       if (verdict === 'broken') {
-        throw new Error('Disclosure log chain is broken; refusing to append.');
+        throw new Error(
+          entries.length > 0 && !anchor && this.adapter.readAnchor
+            ? 'Disclosure log anchor is missing for a non-empty log; refusing to append.'
+            : 'Disclosure log chain is broken; refusing to append.',
+        );
       }
       // 'heal' needs no separate re-anchor write here: this append's
       // own anchor write covers the previously unanchored tail too,

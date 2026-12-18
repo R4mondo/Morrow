@@ -805,7 +805,8 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
  * metadata — effectiveLevel/pageIsSynthetic by default, so a caller
  * reading metadata.level never gets undefined (which the gateway would
  * treat as L3, but only if the caller remembers to ask). `classify`
- * may add or override fields, except it cannot blank the level out.
+ * may add fields or raise the level; it cannot downgrade the level
+ * or forge synthetic (wave7).
  */
 export function docsFromWorkspace(
   state: WorkspaceState,
@@ -839,13 +840,23 @@ export function docsFromWorkspace(
       sections: docSections(state.docs[page.id]),
       fields,
       metadata: (() => {
+        const extra = classify?.(page) ?? {};
         const metadata: Record<string, unknown> = {
           parentTitle: parent ? displayTitle(parent) : undefined,
-          level: effectiveLevel(page, state),
-          synthetic: pageIsSynthetic(page),
-          ...(classify?.(page) ?? {}),
+          ...extra,
         };
-        if (metadata.level === undefined || metadata.level === null) metadata.level = effectiveLevel(page, state);
+        // wave7: classify may add fields or RAISE the level, never
+        // downgrade it or forge synthetic — those two are the egress
+        // verdict, and a callback returning L0/true for an L3 page
+        // used to launder it straight past the gateway
+        const own = effectiveLevel(page, state);
+        const claimed = extra.level;
+        const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+        metadata.level =
+          typeof claimed === 'string' && claimed.toUpperCase() in rank && rank[claimed.toUpperCase()]! > rank[own]!
+            ? claimed.toUpperCase()
+            : own;
+        metadata.synthetic = pageIsSynthetic(page) && extra.synthetic !== false;
         return metadata;
       })(),
     });

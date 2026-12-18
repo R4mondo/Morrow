@@ -1,11 +1,19 @@
 import { desktop } from './desktop';
 
-// the desktop app asks where to save, a browser downloads it
-export function saveFile(name: string, content: BlobPart, type: string): void {
+// the desktop app asks where to save, a browser downloads it.
+// wave7: resolves whether the file was actually saved — a cancelled
+// desktop save dialog (or a failed write) is false, never silently
+// reported as saved by callers recording the export. A browser
+// download can only report that it was initiated.
+export async function saveFile(name: string, content: BlobPart, type: string): Promise<boolean> {
   const blob = new Blob([content], { type });
   if (desktop?.saveFile) {
-    void blob.arrayBuffer().then((data) => desktop?.saveFile?.(name, data));
-    return;
+    try {
+      const result = await desktop.saveFile(name, await blob.arrayBuffer());
+      return result.ok;
+    } catch {
+      return false;
+    }
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -16,6 +24,7 @@ export function saveFile(name: string, content: BlobPart, type: string): void {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 }
 
 export function pickFiles(accept: string, multiple: boolean): Promise<File[]> {

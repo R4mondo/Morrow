@@ -1643,8 +1643,10 @@ export function Shell({ webDemo }: ShellProps) {
                   return;
                 }
                 const name = `${safeFileName(displayTitle(open))}.md`;
-                saveFile(name, docText(state.docs[open.id]), 'text/markdown');
-                record('export', `Saved as “${name}”`);
+                // wave7: a cancelled save dialog records a cancel,
+                // never a Saved line for a file that does not exist
+                const saved = await saveFile(name, docText(state.docs[open.id]), 'text/markdown');
+                record('export', saved ? `Saved as “${name}”` : `Save as “${name}” cancelled — nothing exported`);
               })();
             }}
           >
@@ -1981,8 +1983,8 @@ export function Shell({ webDemo }: ShellProps) {
         return;
       }
       const fresh = await log.entries();
-      saveFile('Disclosure Log.md', disclosureMarkdown(fresh, true), 'text/markdown');
-      record('export', 'Disclosure log exported as Disclosure Log.md');
+      const saved = await saveFile('Disclosure Log.md', disclosureMarkdown(fresh, true), 'text/markdown');
+      record('export', saved ? 'Disclosure log exported as Disclosure Log.md' : 'Disclosure log export cancelled — nothing exported');
     };
     return (
       <section>

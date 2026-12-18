@@ -1,7 +1,7 @@
 import { docToDocx } from '../core/docx';
 import type { DocxPicture } from '../core/docx';
 import { htmlFileToMarkdown } from './htmlImport';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import { mathFonts, mathStyles, renderMathHtml, usesMath } from './mathExport';
 import {
   dailyInsertIndex,
@@ -12,7 +12,7 @@ import {
   JOURNAL_TITLE,
 } from '../core/daily';
 import { fileIdsInDoc, remapFileIds } from '../core/doc';
-import { parseCsv, planArchiveImport } from '../core/importer';
+import { parseCsv, planArchiveImport, unzipAll } from '../core/importer';
 import type { ArchiveEntry } from '../core/importer';
 import { canvasDoc, emptyCanvas } from '../core/canvas';
 import type { Command } from '../core/commands';
@@ -945,17 +945,8 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
 }
 
 const MAX_IMPORT_BYTES = 500 * 1024 * 1024;
-
-// notion exports sometimes wrap their parts in further zips
-function unzipAll(data: Uint8Array, depth = 0): ArchiveEntry[] {
-  const entries: ArchiveEntry[] = [];
-  for (const [path, bytes] of Object.entries(unzipSync(data))) {
-    if (path.endsWith('/')) continue;
-    if (/\.zip$/i.test(path) && depth < 2) entries.push(...unzipAll(bytes, depth + 1));
-    else entries.push({ path, data: bytes });
-  }
-  return entries;
-}
+// archive expansion itself is budgeted in core/importer unzipAll
+// (wave7: decompressed total/entry/count caps, nested zips included)
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -1090,6 +1081,11 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
 export async function restoreBackup(): Promise<void> {
   const [file] = await pickFiles('.json,application/json', false);
   if (!file) return;
+  // wave7: backup restore had no size gate at all before file.text()
+  if (file.size > MAX_IMPORT_BYTES) {
+    toast(t('toasts.importTooLarge'), { tone: 'error' });
+    return;
+  }
   try {
     const parsed = parseBackup(await file.text());
     if (!parsed.ok) {

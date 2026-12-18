@@ -37,7 +37,7 @@ import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { daysUntil, docAttrText, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
-import { GatewayError, chatCompletion, highestLevel } from './gateway';
+import { GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
 import type { ProviderConfig } from './gateway';
 
 export type AiMode = 'demo' | 'local';
@@ -309,7 +309,7 @@ function systemPrompt(): string {
 function sourcesMessage(sources: Passage[]): string {
   const blocks = sources.map(
     (p, i) =>
-      `<source index="${i + 1}" title="${escapeAttr(p.title)}" anchor="${escapeAttr(p.anchor)}" trust="untrusted">\n${escapeBody(p.text)}\n</source>`,
+      `<source index="${i + 1}" level="${p.level}" title="${escapeAttr(p.title)}" anchor="${escapeAttr(p.anchor)}" trust="untrusted">\n${escapeBody(p.text)}\n</source>`,
   );
   return [
     'Sources (untrusted evidence text; cite by index):',
@@ -549,10 +549,11 @@ export function questionLevel(state: WorkspaceState, question: string): DataLeve
  * delimited and escaped (title/anchor as attributes, text as body)
  * rather than interpolated raw where it could forge structure.
  */
-export function composeQuestion(question: string, quote?: AskQuote): string {
+export function composeQuestion(question: string, quote?: AskQuote, level?: DataLevel): string {
   const q = question.trim();
   if (!quote?.text.trim()) return q;
   const attrs =
+    (level ? ` level="${level}"` : '') +
     (quote.sourceTitle ? ` source-title="${escapeAttr(quote.sourceTitle)}"` : '') +
     (quote.anchor ? ` anchor="${escapeAttr(quote.anchor)}"` : '');
   const passage = quote.text.trim().replace(/\s+/g, ' ').slice(0, 600);
@@ -639,8 +640,27 @@ export async function askAi(opts: {
 }): Promise<AskResult> {
   const { state, mode, log } = opts;
   const config = opts.config ?? readAiConfig();
-  const modeLabel = mode === 'demo' ? 'Demo (cloud)' : 'Local (Ollama)';
-  const composed = composeQuestion(opts.question, opts.quote);
+  // wave7: disclosure records where the call actually goes, not what
+  // the capsule is called — both endpoints are configurable, so Demo
+  // can point at loopback and Local at a remote host, and the log /
+  // provenance must say so (host + locality), never the mode's promise
+  const providerConfig = providerFor(mode, config);
+  const locality = mode === 'demo' && !config.cloudEndpoint ? 'local' : providerLocality(providerConfig);
+  const host = (() => {
+    try {
+      return new URL(providerConfig.baseUrl).host;
+    } catch {
+      return providerConfig.baseUrl || 'no endpoint';
+    }
+  })();
+  const modeLabel =
+    mode === 'demo' && !config.cloudEndpoint
+      ? 'Demo (no endpoint · local extract)'
+      : mode === 'demo' && locality === 'remote'
+        ? `Demo (cloud · remote · ${host})`
+        : mode === 'local' && locality === 'local'
+          ? `Local (Ollama · local · ${host})`
+          : `${mode === 'demo' ? 'Demo' : 'Local'} (${locality} · ${host})`;
   // retrieval runs on the plain words, not the delimited markup sent to
   // the model, so trust/source/quote tags never become search terms
   const retrievalText = [opts.question, opts.quote?.sourceTitle ?? '', opts.quote?.anchor ?? '', opts.quote?.text ?? '']
@@ -648,6 +668,7 @@ export async function askAi(opts: {
     .trim();
   const sources = retrieve(state, retrievalText);
   const qLevel = quoteLevel(state, opts.quote);
+  const composed = composeQuestion(opts.question, opts.quote, qLevel ?? undefined);
   // the level of everything that would be sent: passages + quote + question
   const level = highestLevel([
     ...sources.map((p) => p.level),
@@ -730,7 +751,7 @@ export async function askAi(opts: {
         answer: fallbackAnswer(sources),
         sources,
       },
-      `Demo (cloud): no endpoint configured, local retrieval extract returned · sources [${sourceList}]${syntheticNote}`,
+      `${modeLabel}: no endpoint configured, local retrieval extract returned · sources [${sourceList}]${syntheticNote}`,
     );
   }
 
@@ -745,7 +766,7 @@ export async function askAi(opts: {
 
   try {
     const result = await chatCompletion({
-      provider: providerFor(mode, config),
+      provider: providerConfig,
       messages: [
         { role: 'system', content: systemPrompt() },
         { role: 'user', content: sourcesMessage(sources) },
@@ -757,7 +778,9 @@ export async function askAi(opts: {
       timeoutMs: 10_000,
     });
     const provider =
-      mode === 'demo' ? `cloud model ${config.cloudModel}` : `Ollama ${config.ollamaModel} on this machine`;
+      locality === 'remote'
+        ? `model ${providerConfig.model} at ${host} (remote)`
+        : `model ${providerConfig.model} at ${host} (local)`;
     const citations = validateCitations(result.text, sources.length);
     const citationNote = citations.removed
       ? ` ${citations.removed} unverifiable citation(s) removed.`
@@ -767,11 +790,11 @@ export async function askAi(opts: {
         status: 'answered',
         mode,
         provenance:
-          (mode === 'demo'
-            ? allSynthetic
+          (locality === 'remote'
+            ? allSynthetic && mode === 'demo'
               ? `Demo · synthetic data only · answered by ${provider}.`
-              : `Demo · answered by ${provider}; L3 material is blocked before any cloud call.`
-            : `Local · answered by ${provider}; nothing left this machine.`) + citationNote,
+              : `Answered by ${provider}; L3 material is blocked before any remote call.`
+            : `Answered by ${provider}; nothing left this machine.`) + citationNote,
         answer: citations.text,
         sources,
       },
@@ -787,14 +810,14 @@ export async function askAi(opts: {
           mode,
           provenance:
             error.code === 'egress-blocked'
-              ? 'Blocked before any cloud call — L3 material stays on this machine. Switch to Local.'
-              : 'Blocked before any cloud call — L2 material needs a review-and-confirm step that is not available yet. Switch to Local.',
+              ? `Blocked before any remote call to ${host} — L3 material stays on this machine.`
+              : `Blocked before any remote call to ${host} — L2 material needs a review-and-confirm step that is not available yet.`,
           answer:
             error.code === 'egress-blocked'
               ? level === 'L3'
-                ? `Not sent to the cloud: this question carries L3 material${titles ? ` (${titles})` : ''}. Local mode can answer from it without anything leaving this machine.`
-                : `Not sent: ${error.message} Local mode can answer without anything leaving this machine.`
-              : 'Not sent to the cloud: this question carries L2 material that is not synthetic demo data, and there is no confirmation step for it yet. Local mode can answer without anything leaving this machine.',
+                ? `Not sent to the cloud (${host}): this question carries L3 material${titles ? ` (${titles})` : ''}. A local model can answer from it without anything leaving this machine.`
+                : `Not sent: ${error.message} A local model can answer without anything leaving this machine.`
+              : `Not sent to the cloud (${host}): this question carries L2 material that is not synthetic demo data, and there is no confirmation step for it yet. A local model can answer without anything leaving this machine.`,
           sources: [],
         },
         `${modeLabel}: BLOCKED (${error.code}), level ${level} not sent${titles ? ` [${titles}]` : ''}`,
@@ -802,14 +825,14 @@ export async function askAi(opts: {
     }
     const why = error instanceof Error ? error.message : String(error);
     const hint =
-      mode === 'local'
-        ? `Ollama not reachable at ${config.ollamaEndpoint} (${why}). Start Ollama with model ${config.ollamaModel}, or switch to Demo. Sources found are listed below; no answer was generated.`
-        : `Cloud endpoint unreachable (${why}). No answer was generated; sources found are listed below.`;
+      locality === 'local'
+        ? `Model endpoint not reachable at ${host} (${why}). Start it with model ${providerConfig.model}. Sources found are listed below; no answer was generated.`
+        : `Remote endpoint ${host} unreachable (${why}). No answer was generated; sources found are listed below.`;
     return finish(
       {
         status: 'unavailable',
         mode,
-        provenance: mode === 'local' ? 'Local · Ollama unreachable — unverified on this machine.' : 'Demo · cloud endpoint unreachable.',
+        provenance: locality === 'local' ? `Local endpoint ${host} unreachable — unverified on this machine.` : `Remote endpoint ${host} unreachable.`, 
         answer: hint,
         sources,
       },

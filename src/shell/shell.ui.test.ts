@@ -106,10 +106,10 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const askInput2 = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the vault"]')!;
     await type(askInput2, 'Which email directed payment of INV-1041 to a new bank account?');
     await click(host.querySelector('button[aria-label="Ask"]')!);
-    for (let i = 0; i < 100 && !text().includes('Ollama unreachable'); i++) {
+    for (let i = 0; i < 100 && !text().includes('Local endpoint localhost:11434 unreachable'); i++) {
       await act(async () => sleep(50));
     }
-    expect(text()).toContain('Ollama unreachable');
+    expect(text()).toContain('Local endpoint localhost:11434 unreachable');
     await click(aiSwitch());
     expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Demo');
 

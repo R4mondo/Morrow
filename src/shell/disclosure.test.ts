@@ -104,7 +104,7 @@ describe('disclosure log', () => {
     await expect(log.append('user', 'edit', 'x')).rejects.toThrow(/anchor is unreadable/);
   });
 
-  it('a legacy log without an anchor is anchored at the next append', async () => {
+  it('wave7: a legacy log without an anchor fails closed, never silently adopted', async () => {
     let text: string | null = null;
     let anchor: string | null = null;
     const legacy = new DisclosureLog({
@@ -118,10 +118,11 @@ describe('disclosure log', () => {
       readAnchor: async () => anchor,
       writeAnchor: async (t) => { anchor = t; },
     });
-    expect(await log.verify()).toBe(true);
-    await log.append('ai', 'ai.ask', 'first anchored entry');
-    expect(parseAnchor(anchor)).toMatchObject({ seq: 2 });
-    expect(await log.verify()).toBe(true);
+    // indistinguishable from truncation + anchor deletion: refuse
+    // until an explicit out-of-band re-anchor migration
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('ai', 'ai.ask', 'first anchored entry')).rejects.toThrow(/anchor is missing/);
+    expect(anchor).toBeNull();
   });
 
   it('identical edit lines collapse in the window; different edits and AI lines never do', async () => {

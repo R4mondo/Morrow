@@ -1,3 +1,4 @@
+import { unzipSync } from 'fflate';
 import { databaseFromTable, parseCellValue } from './database';
 import { inlineText } from './doc';
 import { markdownToDoc } from './markdown/parse';
@@ -11,6 +12,54 @@ import { childrenOf } from './tree';
 export interface ArchiveEntry {
   path: string;
   data: Uint8Array;
+}
+
+export interface ImportLimits {
+  maxTotalBytes?: number;
+  maxEntryBytes?: number;
+  maxEntries?: number;
+}
+
+// wave7: decompressed-size budget for archive import. The picked file
+// is capped compressed (500 MB in operations), but a zip bomb expands
+// far past that in memory before any entry is looked at. The filter
+// runs on the central-directory sizes BEFORE decompression, so an
+// honest-header bomb is refused without expanding it; actual byte
+// lengths are re-checked after, for headers that lie. Nested zips
+// share one budget (container bytes count too — conservative).
+export const MAX_IMPORT_TOTAL_BYTES = 500 * 1024 * 1024;
+export const MAX_IMPORT_ENTRIES = 20_000;
+
+export function unzipAll(
+  data: Uint8Array,
+  limits: ImportLimits = {},
+  depth = 0,
+  budget: { total: number; entries: number } = { total: 0, entries: 0 },
+): ArchiveEntry[] {
+  const maxTotal = limits.maxTotalBytes ?? MAX_IMPORT_TOTAL_BYTES;
+  const maxEntry = limits.maxEntryBytes ?? MAX_IMPORT_TOTAL_BYTES;
+  const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
+  const tooLarge = () => new Error('Archive is too large to import (decompressed size limit).');
+  const raw = unzipSync(data, {
+    filter: (file) => {
+      if (file.name.endsWith('/')) return false;
+      budget.entries += 1;
+      if (budget.entries > maxEntries) throw new Error('Archive has too many entries to import (limit).');
+      if (file.originalSize > maxEntry) throw tooLarge();
+      budget.total += file.originalSize;
+      if (budget.total > maxTotal) throw tooLarge();
+      return true;
+    },
+  });
+  const entries: ArchiveEntry[] = [];
+  for (const [path, bytes] of Object.entries(raw)) {
+    // header lied about the expanded size: the filter already charged
+    // originalSize, charge any excess actually produced
+    if (bytes.length > maxEntry) throw tooLarge();
+    if (/\.zip$/i.test(path) && depth < 2) entries.push(...unzipAll(bytes, limits, depth + 1, budget));
+    else entries.push({ path, data: bytes });
+  }
+  return entries;
 }
 
 export interface ArchivePlan {

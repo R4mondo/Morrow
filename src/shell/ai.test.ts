@@ -138,7 +138,7 @@ describe('ai layer guardrails', () => {
       },
     });
     expect(result.status).toBe('unavailable');
-    expect(result.provenance).toContain('Ollama unreachable');
+    expect(result.provenance).toContain('Local endpoint localhost:11434 unreachable'); // wave7 host+locality
     expect(result.sources.length).toBeGreaterThan(0);
     const entries = await log.entries();
     expect(entries[1]!.summary).toContain('FAILED');
@@ -162,7 +162,7 @@ describe('ai layer guardrails', () => {
     expect(url).toBe('http://localhost:11434/api/chat');
     expect(result.status).toBe('answered');
     expect(result.sources[0]!.title).toBe('Settlement Note');
-    expect((await log.entries())[1]!.summary).toContain('Ollama llama3.1');
+    expect((await log.entries())[1]!.summary).toContain('model llama3.1 at localhost:11434 (local)'); // wave7 host+locality
   });
 
   it('demo with a configured endpoint calls it and cites sources', async () => {
@@ -184,7 +184,7 @@ describe('ai layer guardrails', () => {
       config: { ...readAiConfig({}), cloudEndpoint: 'https://demo.example/v1', cloudModel: 'demo-x' },
       fetchImpl: async (u, init) => {
         expect(u).toBe('https://demo.example/v1/chat/completions');
-        expect(String(init.body)).toContain('<source index=\\"1\\" title=\\"Invoice INV-1\\"');
+        expect(String(init.body)).toContain('<source index=\\"1\\" level=\\"L2\\" title=\\"Invoice INV-1\\"'); // wave7 level binding
         return new Response(
           JSON.stringify({ choices: [{ message: { content: 'GBP 500,000 [1].' } }] }),
           { status: 200 },

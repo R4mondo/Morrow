@@ -67,7 +67,24 @@ export function referencedFileIds(state: WorkspaceState): Set<FileId> {
   return ids;
 }
 
-export function parseBackup(text: string): Result<ParsedBackup> {
+export interface BackupLimits {
+  maxTextChars?: number;
+  maxPages?: number;
+  maxFiles?: number;
+  maxDecodedBytes?: number;
+}
+
+// wave7: a backup is untrusted input — cap the text, the page/file
+// counts, and the total base64-decoded attachment bytes before any
+// of it is materialised (a small JSON can carry gigabytes of base64
+// only by being gigabytes itself, but counts/decoded totals are the
+// cheap, explicit budget the restore path then works within)
+export function parseBackup(text: string, limits: BackupLimits = {}): Result<ParsedBackup> {
+  const maxText = limits.maxTextChars ?? 512 * 1024 * 1024;
+  const maxPages = limits.maxPages ?? 100_000;
+  const maxFiles = limits.maxFiles ?? 20_000;
+  const maxDecoded = limits.maxDecodedBytes ?? 500 * 1024 * 1024;
+  if (text.length > maxText) return fail('This backup is too large to restore (size limit).');
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -76,6 +93,16 @@ export function parseBackup(text: string): Result<ParsedBackup> {
   }
   if (!isRecord(data) || data.format !== BACKUP_FORMAT) return fail('This file is not a Morrow backup.');
   if (!Array.isArray(data.pages) || !isRecord(data.docs)) return fail('The backup is incomplete.');
+  if (data.pages.length > maxPages || Object.keys(data.docs).length > maxPages)
+    return fail('This backup is too large to restore (page limit).');
+  if (Array.isArray(data.files)) {
+    if (data.files.length > maxFiles) return fail('This backup is too large to restore (file limit).');
+    let decoded = 0;
+    for (const raw of data.files) {
+      if (isRecord(raw) && typeof raw.data === 'string') decoded += Math.floor((raw.data.length * 3) / 4);
+      if (decoded > maxDecoded) return fail('This backup is too large to restore (attachment size limit).');
+    }
+  }
   const loaded = readWorkspace(Number(data.schemaVersion), { pages: data.pages, docs: data.docs });
   if (!loaded.ok) return loaded;
   const files: BackupFile[] = [];

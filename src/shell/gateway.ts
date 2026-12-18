@@ -407,7 +407,21 @@ function openAiContent(body: unknown): string | undefined {
  */
 export async function chatCompletion(req: ChatRequest): Promise<ChatResult> {
   const { provider } = req;
-  assertEgressAllowed(req.level, provider, { confirmed: req.confirmed });
+  // wave7 content binding: the level is not purely self-reported.
+  // Source/quote blocks carry their classification in the prompt
+  // itself (level="Lx", written by ai.ts from the vault verdict, with
+  // evidence bodies escaped so a passage cannot forge a block), and
+  // the gateway floors the call at the highest embedded level — a
+  // caller passing L0 beside an L3 source block is refused, not
+  // believed. A malformed embedded level floors at L3.
+  const embedded: unknown[] = [];
+  for (const message of req.messages) {
+    for (const match of message.content.matchAll(/<(?:source|quote)\b[^>]*\blevel="([^"]*)"/gi)) {
+      embedded.push(match[1]);
+    }
+  }
+  const level = highestLevel([req.level, ...embedded]);
+  assertEgressAllowed(level, provider, { confirmed: req.confirmed });
   if (!provider.model.trim()) {
     throw new GatewayError('invalid-config', `${provider.label}: no model selected.`);
   }
