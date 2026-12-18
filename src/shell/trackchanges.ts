@@ -27,9 +27,18 @@
 // - Nesting is not supported: inside a revision, only its own closing
 //   delimiter ends it; any inner markup is literal text of that revision.
 //   Generated revisions escape their content, so they always round-trip.
+//   But plainText 'final' — the export/AI/search read path — recursively
+//   strips UNESCAPED nested deletion markers inside a kept insertion, so
+//   hand-written/pasted/imported nesting cannot leak deleted wording to
+//   consumers; escaped generated content is untouched.
 // - An unclosed opener (`{--abc` with no `--}`) and an empty revision
 //   (`{----}`) are plain literal text, never a revision — a malformed
-//   marker must not swallow the rest of a draft award.
+//   marker must not swallow the rest of a draft award in the editor.
+//   plainText 'final' still fails closed on them: an unclosed deletion
+//   withholds the rest of the text from consumers, empty markers vanish.
+// - A `[...]` prefix is metadata only when it carries a recognised
+//   key=value pair; `{--[redacted]--}` deletes the literal "[redacted]",
+//   it does not eat it as metadata and leak as an empty revision.
 //
 // Every mutation returns a RevisionEvent shaped for the disclosure log:
 // `log.append(event.actor, event.kind, event.summary)`. Accepting or
@@ -154,6 +163,38 @@ function parseMeta(raw: string): Meta {
   return meta;
 }
 
+/** Metadata only when a recognised key carries a value — otherwise a
+ *  bracketed prefix (`[redacted]`, `[see annex]`) is revision content. */
+function isRecognizedMeta(raw: string): boolean {
+  for (const pair of raw.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const key = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    if (!value) continue;
+    if (key === 'id' || key === 'author' || key === 'ts' || key === 'note') return true;
+    if (key === 'src' && (value === 'ai' || value === 'user')) return true;
+  }
+  return false;
+}
+
+/** The `[meta]` at contentStart, when it is recognised metadata closing
+ *  before the revision's own closing delimiter; null when the bracket
+ *  is content. */
+function readMeta(
+  text: string,
+  contentStart: number,
+  close: string,
+): { meta: Meta; contentStart: number } | null {
+  if (text[contentStart] !== '[') return null;
+  const bracket = text.indexOf(']', contentStart);
+  const firstClose = text.indexOf(close, contentStart);
+  if (bracket === -1 || (firstClose !== -1 && bracket > firstClose)) return null;
+  const raw = text.slice(contentStart + 1, bracket);
+  if (!isRecognizedMeta(raw)) return null;
+  return { meta: parseMeta(raw), contentStart: bracket + 1 };
+}
+
 function serializeMeta(meta: Meta): string {
   const pairs: string[] = [];
   if (meta.id) pairs.push(`id=${encodeURIComponent(meta.id)}`);
@@ -199,13 +240,10 @@ export function parseSegments(text: string): Segment[] {
       const close = isDel ? '--}' : '++}';
       let contentStart = i + 3;
       let meta: Meta = {};
-      if (text[contentStart] === '[') {
-        const bracket = text.indexOf(']', contentStart);
-        const firstClose = text.indexOf(close, contentStart);
-        if (bracket !== -1 && (firstClose === -1 || bracket < firstClose)) {
-          meta = parseMeta(text.slice(contentStart + 1, bracket));
-          contentStart = bracket + 1;
-        }
+      const read = readMeta(text, contentStart, close);
+      if (read) {
+        meta = read.meta;
+        contentStart = read.contentStart;
       }
       // scan for the closing delimiter, honouring escapes; an inner
       // opener is literal content (no nesting)
@@ -303,20 +341,117 @@ export function hasRevisions(text: string): boolean {
   return parseSegments(text).some((s) => s.type !== 'plain');
 }
 
+/** Any unescaped revision opener left in raw text — in a plain run that
+ *  means an unclosed or empty marker parseSegments left literal. */
+function hasResidualMarker(raw: string): boolean {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\' && ESCAPABLE.has(raw[i + 1] ?? '')) i++;
+    else if (raw.startsWith('{--', i) || raw.startsWith('{++', i)) return true;
+  }
+  return false;
+}
+
+/**
+ * Clean a plain raw run for 'final' consumers, honouring escapes (an
+ * escaped `\{--` is literal prose, never stripped). Empty markers
+ * vanish; an unclosed insertion keeps its wording minus the opener; an
+ * unclosed deletion withholds the rest — `truncated` tells the caller
+ * to withhold following segments too, fail-closed.
+ */
+function stripResidualFinal(raw: string): { text: string; truncated: boolean } {
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    if (raw[i] === '\\' && ESCAPABLE.has(raw[i + 1] ?? '')) {
+      out += raw[i + 1];
+      i += 2;
+      continue;
+    }
+    // stray closers: the tail of a revision whose opener was consumed
+    // inside another revision (first closing delimiter wins). Text
+    // before a stray '--}' in this run is deletion tail — withhold it;
+    // a stray '++}' only loses the marker, insertion wording is kept.
+    if (raw.startsWith('--}', i)) {
+      out = '';
+      i += 3;
+      continue;
+    }
+    if (raw.startsWith('++}', i)) {
+      i += 3;
+      continue;
+    }
+    const isDel = raw.startsWith('{--', i);
+    const isIns = !isDel && raw.startsWith('{++', i);
+    if (isDel || isIns) {
+      const close = isDel ? '--}' : '++}';
+      let rest = i + 3;
+      const read = readMeta(raw, rest, close);
+      if (read) rest = read.contentStart;
+      if (raw.startsWith(close, rest)) {
+        i = rest + 3; // empty revision: marker only, nothing to keep
+        continue;
+      }
+      if (isDel) return { text: out, truncated: true };
+      i = rest; // unclosed insertion: drop opener/meta, keep the wording
+      continue;
+    }
+    out += raw[i];
+    i++;
+  }
+  return { text: out, truncated: false };
+}
+
+/** Raw (still-escaped) content of a del/ins segment, so finalText can
+ *  tell generated escaped markup text from hand-written nesting. */
+function rawSegmentContent(text: string, seg: Segment): string {
+  if (seg.type === 'plain') return text.slice(seg.start, seg.end);
+  const close = seg.type === 'del' ? '--}' : '++}';
+  let contentStart = seg.start + 3;
+  const read = readMeta(text, contentStart, close);
+  if (read) contentStart = read.contentStart;
+  return text.slice(contentStart, seg.end - 3);
+}
+
+function finalText(text: string, verbatimIfClean: boolean, depth: number): string {
+  // pathological hand-nesting: stop recursing and fail closed on the
+  // remaining raw run rather than overflowing on crafted imports
+  if (depth >= 32) return stripResidualFinal(text).text;
+  const segments = parseSegments(text);
+  if (!segments.some((s) => s.type !== 'plain')) {
+    if (!hasResidualMarker(text)) {
+      return verbatimIfClean ? text : unescapeRevisionText(text);
+    }
+    return stripResidualFinal(text).text;
+  }
+  let out = '';
+  for (const seg of segments) {
+    if (seg.type === 'del') continue;
+    if (seg.type === 'ins') {
+      // recurse on the raw content: unescaped nested deletions are
+      // stripped, escaped generated content reads back literal
+      out += finalText(rawSegmentContent(text, seg), false, depth + 1);
+      continue;
+    }
+    const stripped = stripResidualFinal(text.slice(seg.start, seg.end));
+    out += stripped.text;
+    if (stripped.truncated) break;
+  }
+  return out;
+}
+
 /**
  * The document as clean text: 'final' keeps insertions and drops
  * deletions (Word's No Markup), 'original' the reverse. Text without
- * revisions is returned byte-for-byte, escapes and all.
+ * revisions is returned byte-for-byte, escapes and all — except that
+ * 'final' fails closed on residual markers (nested/unclosed/empty
+ * deletions) so deleted wording cannot reach export/AI/search.
  */
 export function plainText(text: string, mode: 'final' | 'original' = 'final'): string {
+  if (mode === 'final') return finalText(text, true, 0);
   const segments = parseSegments(text);
   if (!segments.some((s) => s.type !== 'plain')) return text;
   return segments
-    .map((s) => {
-      if (s.type === 'plain') return s.text;
-      if (s.type === 'ins') return mode === 'final' ? s.text : '';
-      return mode === 'original' ? s.text : '';
-    })
+    .map((s) => (s.type === 'plain' || s.type === 'del' ? s.text : ''))
     .join('');
 }
 

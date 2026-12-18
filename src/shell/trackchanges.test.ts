@@ -181,11 +181,55 @@ describe('parsing', () => {
     ]);
   });
 
-  it('unclosed and empty markers are literal text, never swallowing the document', () => {
+  it('unclosed and empty markers are not revisions, but final text fails closed', () => {
+    // parse layer: never a revision, so accept/reject cannot swallow a draft
     expect(parseRevisions('a {--unclosed deletion')).toEqual([]);
-    expect(plainText('a {--unclosed deletion')).toBe('a {--unclosed deletion');
     expect(parseRevisions('a {----} b {++++} c')).toEqual([]);
-    expect(plainText('a {----} b')).toBe('a {----} b');
+    // consumer layer (final = export/AI/search): an unclosed deletion
+    // opener withholds the rest rather than leaking deleted wording
+    expect(plainText('a {--unclosed deletion')).toBe('a ');
+    expect(plainText('a {--报价')).toBe('a ');
+    expect(plainText('a {----} b {++++} c')).toBe('a  b  c');
+    // original view keeps the literal malformed text for the author to fix
+    expect(plainText('a {--unclosed deletion', 'original')).toBe('a {--unclosed deletion');
+  });
+
+  it('final strips a deletion nested inside an insertion (W-05)', () => {
+    const text = '{++[id=r2]见 {--和解金额 800 万--}++}';
+    const out = plainText(text);
+    expect(out).toBe('见 ');
+    expect(out).not.toContain('和解金额');
+    expect(out).not.toContain('{--');
+    // deeper nesting and a nested insertion marker are stripped too
+    expect(plainText('{++a {--b {++c++} d--} e++}')).toBe('a  e');
+    expect(plainText('{++a {++b++} c++}')).toBe('a b c');
+    expect(plainText('{--a {--b--} c--} d')).toBe(' d');
+    // unclosed deletion inside a closed insertion withholds only its tail
+    expect(plainText('{++见 {--报价++} 后文')).toBe('见  后文');
+    // unclosed deletion in plain text withholds everything after it
+    expect(plainText('x {--secret {++y++} z')).toBe('x ');
+  });
+
+  it('a bracket prefix that is not revision metadata is content, not meta (P2-2)', () => {
+    // [redacted] was eaten as metadata, leaving an "empty" deletion that
+    // leaked verbatim into final text
+    expect(plainText('{--[redacted]--}')).toBe('');
+    expect(parseRevisions('{--[redacted]--}')[0]).toMatchObject({
+      kind: 'delete',
+      deleted: '[redacted]',
+    });
+    expect(plainText('{++[see annex]new wording++}')).toBe('[see annex]new wording');
+    // real metadata still parses as metadata
+    expect(plainText('{--[id=r1]old--}{++[id=r1]new++}')).toBe('new');
+  });
+
+  it('generated insertions containing literal markup text survive final intact', () => {
+    const tricky = 'see {--note--} and a--}b';
+    const r = applySuggestion('Replace THIS please.', 'THIS', tricky, 'AI', { id: 'rt2', source: 'ai' });
+    if (!r.ok) throw new Error(r.error);
+    // markup() escapes the content, so final must not strip it as a
+    // nested deletion — only unescaped hand-written nesting is stripped
+    expect(plainText(r.text)).toBe(`Replace ${tricky} please.`);
   });
 
   it('nesting: first closing delimiter wins, inner opener is literal', () => {

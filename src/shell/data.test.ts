@@ -87,4 +87,18 @@ describe('docText revision safety', () => {
     expect(out).not.toContain('{--');
     expect(out).not.toContain('Vostrel requested');
   });
+
+  it('never carries nested, bracket-prefixed or unclosed deletions (W-05)', async () => {
+    const { docText } = await import('./data');
+    const docOf = (text: string) =>
+      ({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+      }) as never;
+    const nested = docText(docOf('{++[id=r2]见 {--和解金额 800 万--}++}'));
+    expect(nested).not.toContain('和解金额');
+    expect(nested).not.toContain('{--');
+    expect(docText(docOf('报价 {--[redacted]--} 已定'))).not.toContain('redacted');
+    expect(docText(docOf('报价 {--800 万'))).not.toContain('800');
+  });
 });
