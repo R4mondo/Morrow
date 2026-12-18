@@ -703,13 +703,27 @@ export class HybridRetriever implements Retriever {
     // must not crowd out every other source (same rule as ai.retrieve)
     const picked: Candidate[] = [];
     const perDoc = new Map<string, number>();
-    const seenText = new Set<string>();
+    const seenText = new Map<string, Candidate>();
+    const levelRank = (c: Candidate) => {
+      const raw = c.metadata?.level;
+      return raw === 'L0' ? 0 : raw === 'L1' ? 1 : raw === 'L2' ? 2 : 3;
+    };
     const take = (c: Candidate, cap: number): boolean => {
+      const key = c.snippet.toLowerCase().replace(/\s+/g, ' ');
+      const seen = options.dedupe !== false ? seenText.get(key) : undefined;
+      if (seen) {
+        // wave6: identical text at a higher level must not dedupe
+        // away — the surviving citation carries the highest level
+        if (levelRank(c) > levelRank(seen)) {
+          const at = picked.indexOf(seen);
+          if (at >= 0) picked[at] = c;
+          seenText.set(key, c);
+        }
+        return false;
+      }
       if (picked.length >= limit) return false;
       if ((perDoc.get(c.docId) ?? 0) >= cap) return false;
-      const key = c.snippet.toLowerCase().replace(/\s+/g, ' ');
-      if (options.dedupe !== false && seenText.has(key)) return false;
-      seenText.add(key);
+      seenText.set(key, c);
       perDoc.set(c.docId, (perDoc.get(c.docId) ?? 0) + 1);
       picked.push(c);
       return true;

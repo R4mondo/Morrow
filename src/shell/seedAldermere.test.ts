@@ -88,11 +88,8 @@ describe('seed-aldermere whitelist (W-04)', () => {
       files['Home.md'] = '---\r\nsynthetic: true\r\nclassification: L3\r\n---\r\n\r\nHome body.\r\n';
     });
     const { status, output } = runSeed(vault, out);
-    expect(status, output).toBe(0);
-    const regenerated = JSON.parse(readFileSync(out, 'utf8')) as typeof seed;
-    const home = (regenerated.files as Record<string, string>)['Home.md']!;
-    expect(home).toContain('classification: L3');
-    expect(home).not.toContain('classification: L2');
-    expect(home.match(/synthetic:/g)).toHaveLength(1);
+    // wave6: stronger than not-downgrading — an L3-declared page is
+    // refused entry to the synthetic bundle altogether
+    expect(status, output).not.toBe(0);
   });
 });

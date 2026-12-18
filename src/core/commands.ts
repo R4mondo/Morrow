@@ -440,17 +440,24 @@ function requirePage(state: WorkspaceState, id: PageId): Result<PageMeta> {
  * synthetic keep an explicit classification untouched. A no-op doc
  * save (editor round-trip) is not an edit and keeps the marking.
  */
-function clearSynthetic(page: PageMeta): PageMeta {
-  const claimed =
-    page.extra.synthetic === true ||
-    String(page.extra.synthetic ?? '').trim().toLowerCase() === 'true';
+export function clearSynthetic(page: PageMeta): PageMeta {
+  // wave6: clear the same signal surface explicitLevel reads —
+  // case-variant keys in extra/properties and l0-l3 tags — or an
+  // edited page keeps an explicit low level under a variant spelling
+  const claimed = Object.entries(page.extra).some(
+    ([k, v]) => k.toLowerCase() === 'synthetic' && String(v ?? '').trim().toLowerCase() === 'true',
+  );
   if (!claimed) return page;
-  const extra = { ...page.extra };
-  delete extra.synthetic;
-  delete extra.classification;
-  const properties = { ...page.properties };
-  delete properties.classification;
-  return { ...page, extra, properties };
+  const drop = (bag: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(bag).filter(([k]) => !['synthetic', 'classification'].includes(k.toLowerCase())),
+    );
+  return {
+    ...page,
+    extra: drop(page.extra),
+    properties: drop(page.properties) as PageMeta['properties'],
+    tags: page.tags.filter((t) => !/^l[0-3]$/i.test(t.trim())),
+  };
 }
 
 function updatePage(state: WorkspaceState, page: PageMeta): Result<Applied> {

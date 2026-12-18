@@ -113,6 +113,12 @@ function listVault(dir, prefix = '') {
 function markSynthetic(text, name) {
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const body = bom ? text.slice(1) : text;
+  // wave6: opener forms YAML reads as frontmatter but the line scan
+  // does not (--- # comment, %YAML directive, double BOM, CR-only
+  // line breaks) must refuse, not stamp a fresh header over real FM
+  if (body.startsWith('\uFEFF') || body.startsWith('%') || /^---[ \t#]/.test(body) ||
+      (body.includes('\r') && !body.includes('\n')))
+    throw new Error(`${name}: ambiguous frontmatter opener — refusing to stamp synthetic over it`);
   const eol = body.includes('\r\n') ? '\r\n' : '\n';
   const lines = body.split(/\r?\n/);
   if (/^---\s+$/.test(lines[0] ?? ''))
@@ -133,11 +139,24 @@ function markSynthetic(text, name) {
     // last wins) — refuse unless it is the one bare spelling
     const unescaped = (l) =>
       l.replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-        .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\U([0-9a-fA-F]{8})/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
     const hits = head.filter((l) => new RegExp(key, 'i').test(unescaped(l)));
     if (hits.length > 1 || hits.some((l) => !new RegExp(`^${key}:`).test(l)))
       throw new Error(`${name}: ambiguous ${key} key — refusing to stamp synthetic over it`);
   }
+  // wave6: !!binary keys / explicit ? keys / anchors can encode the
+  // stamp keys past the line scan; and a half-stamp declaring
+  // synthetic:false or classification other than L2 is real material
+  // declaring itself — refuse to publish it as synthetic demo data
+  if (head.some((l) => /!!|\?\s|&\w|\*\w/.test(l)))
+    throw new Error(`${name}: tagged/anchored frontmatter — refusing to stamp synthetic over it`);
+  const syn = head.find((l) => /^synthetic:/.test(l));
+  if (syn && !/^synthetic:\s*true\s*$/.test(syn))
+    throw new Error(`${name}: declares non-synthetic — refusing to seed it as demo data`);
+  const cls = head.find((l) => /^classification:/.test(l));
+  if (cls && !/^classification:\s*L2\s*$/.test(cls))
+    throw new Error(`${name}: classification is not L2 — refusing to seed it as demo data`);
   if (!head.some((l) => /^synthetic:/.test(l))) head.push('synthetic: true');
   if (!head.some((l) => /^classification:/.test(l))) head.push('classification: L2');
   return bom + ['---', ...head, ...lines.slice(end)].join(eol);

@@ -1,4 +1,4 @@
-import { applyCommand } from '../core/commands';
+import { applyCommand, clearSynthetic } from '../core/commands';
 import type { Command } from '../core/commands';
 import { isDocEmpty } from '../core/doc';
 import { snapshotDue } from '../core/history';
@@ -194,7 +194,14 @@ export class WorkspaceSession {
     const accepted: PageId[] = [];
     for (const page of patch.pages) {
       if (this.queue.isDirty(page.id)) continue;
-      pages[page.id] = page;
+      // wave6: an external rewrite is an edit like any other — real
+      // text synced into a synthetic page must not keep the stamp
+      const before = this.state.pages[page.id];
+      const docChanged =
+        patch.docs[page.id] !== undefined &&
+        JSON.stringify(patch.docs[page.id]) !== JSON.stringify(this.state.docs[page.id]);
+      pages[page.id] =
+        before && (docChanged || before.title !== page.title) ? clearSynthetic(page) : page;
       if (patch.docs[page.id]) docs[page.id] = patch.docs[page.id]!;
       accepted.push(page.id);
     }

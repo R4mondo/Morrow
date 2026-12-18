@@ -17,7 +17,13 @@ export function findKey(data: Record<string, unknown>, name: string): string | u
 export function normalizeExtra(raw: unknown): Record<string, unknown> {
   if (!isRecord(raw)) return {};
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
+  // wave6: classification/synthetic stamps are processed first so the
+  // 200-key cap can never truncate an L3 stamp away in a backup
+  const entries = Object.entries(raw).sort(([a], [b]) => {
+    const rank = (k: string) => (['classification', 'synthetic'].includes(k.toLowerCase()) ? 0 : 1);
+    return rank(a) - rank(b);
+  });
+  for (const [key, value] of entries) {
     if (Object.keys(out).length >= MAX_EXTRA_KEYS) break;
     const clean = key.trim();
     if (!clean || clean !== key || key.length > MAX_KEY_LENGTH || MANAGED_KEYS.has(key)) continue;
@@ -189,7 +195,11 @@ export function updateFrontmatter(
   try {
     const document = parseDocument(yaml, { uniqueKeys: false });
     if (document.errors.length > 0 || !document.contents) return null;
-    for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) document.delete(key);
+    // wave6: duplicate keys (uniqueKeys:false, last wins) — delete
+    // every pair, or a cleared synthetic/classification stamp
+    // resurrects from the surviving duplicate on reload
+    for (const key of Object.keys(before))
+      if (!Object.hasOwn(after, key)) while (document.delete(key)) { /* all pairs */ }
     for (const [key, value] of Object.entries(after)) {
       if (Object.hasOwn(before, key) && same(before[key], value)) continue;
       // a changed value keeps its quoting, except an empty one, whose quotes only meant empty

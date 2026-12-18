@@ -740,13 +740,21 @@ export function tableIntoDatabase(
 // builds a database schema for csv columns, the first column is the row title
 export function databaseFromTable(header: string[], rows: string[][], newId: () => string): DatabaseDef {
   // frontmatter keys are case sensitive, so Tags is a property while tags stays morrow's own
-  const reserved = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'aliases']);
+  // wave6: classification/synthetic columns would overwrite the row
+  // page's own stamp on vault write-back (managed wins extra)
+  const reserved = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'aliases', 'classification', 'synthetic']);
   const used = new Set<string>();
   const properties: PropDef[] = [];
   header.slice(1).forEach((rawName, offset) => {
     const column = offset + 1;
     let name = rawName.trim() || `Column ${column + 1}`;
-    for (let n = 2; used.has(name.toLowerCase()) || reserved.has(name); n++)
+    for (
+      let n = 2;
+      used.has(name.toLowerCase()) ||
+      reserved.has(name) ||
+      ['classification', 'synthetic'].includes(name.toLowerCase());
+      n++
+    )
       name = `${rawName.trim() || 'Column'} ${n}`;
     used.add(name.toLowerCase());
     const values = rows.map((row) => row[column] ?? '');

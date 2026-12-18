@@ -515,7 +515,13 @@ export function assembledLevel(state: WorkspaceState, texts: string[]): DataLeve
   if (overflow) return 'L3';
   let best: DataLevel = 'L1';
   for (const text of texts) {
-    const level = matchLevel(carriers, text);
+    // wave6: encoded carriers count too — base64/hex L3 in an L1
+    // passage decoded exactly as in the typed question
+    let level = matchLevel(carriers, text);
+    for (const decoded of decodedTokens(text)) {
+      const d = matchLevel(carriers, decoded);
+      if (LEVEL_RANK[d] > LEVEL_RANK[level]) level = d;
+    }
     if (LEVEL_RANK[level] > LEVEL_RANK[best]) best = level;
     if (best === 'L3') break;
   }
@@ -679,7 +685,9 @@ export async function askAi(opts: {
   const askSummary =
     level === 'L2' || level === 'L3'
       ? `${modeLabel}: question withheld from log (level ${level}, ${composed.length} chars) · ${sources.length} source(s) retrieved` +
-        (sources.length ? ` [${sources.map((p) => `${p.title} (${p.anchor})`).join('; ')}]` : '') +
+        // wave6: titles/anchors can themselves carry L3 wording; the
+        // exported log gets counts, not names, at L2/L3
+        '' +
         syntheticNote
       : `${modeLabel}: "${clip(composed)}" · level ${level} · ${sources.length} source(s) retrieved` +
         (sources.length ? ` [${sources.map((p) => p.title).join('; ')}]` : '') +
@@ -704,7 +712,10 @@ export async function askAi(opts: {
     );
   }
 
-  const sourceList = sources.map((p) => `${p.title} (${p.anchor})`).join('; ');
+  const sourceList =
+    level === 'L3' || (level === 'L2' && !allSynthetic)
+      ? `${sources.length} source(s), names withheld at level ${level}`
+      : sources.map((p) => `${p.title} (${p.anchor})`).join('; ');
 
   // no cloud endpoint configured: the extract is computed locally, so
   // nothing leaves the machine whatever the level — labelled as such
@@ -769,7 +780,7 @@ export async function askAi(opts: {
     );
   } catch (error) {
     if (error instanceof GatewayError && (error.code === 'egress-blocked' || error.code === 'confirmation-required')) {
-      const titles = [...new Set(sources.filter((p) => p.level === 'L3').map((p) => p.title))].join('; ');
+      const titles = ''; // wave6: L3 titles stay out of log/provenance
       return finish(
         {
           status: 'blocked',
