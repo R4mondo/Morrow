@@ -463,7 +463,13 @@ export function attachmentNames(ids: FileId[], files: Record<FileId, FileMeta>):
     const rawExtension = dot > 0 ? meta.name.slice(dot) : '';
     const extension = /^\.[A-Za-z0-9]{1,9}$/.test(rawExtension) ? rawExtension : '';
     const base = safeFileName(dot > 0 ? meta.name.slice(0, dot) : meta.name);
-    names.set(id, uniqueName(`${base}${extension}`, used));
+    // wave26: the counter goes before the extension — uniquifying
+    // the whole name shipped 'photo.png (2)', whose type no reader
+    // (reimport's mimeType included) could see past the suffix
+    let candidate = `${base}${extension}`;
+    for (let n = 2; used.has(pathKey(candidate)); n++) candidate = `${base} (${n})${extension}`;
+    used.add(pathKey(candidate));
+    names.set(id, candidate);
   }
   return names;
 }

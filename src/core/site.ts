@@ -7,7 +7,7 @@ import { linksInDoc } from './links';
 import { displayTitle } from './model';
 import type { DocMark, DocNode, FileId, PageId, PageMeta, WorkspaceState } from './model';
 import { childrenOf, descendantsOf, livePages } from './tree';
-import { isReservedRef, pathKey, safeFileName } from './vault/paths';
+import { isReservedRef, isWindowsReservedStem, pathKey, safeFileName } from './vault/paths';
 
 // the writing font picked in settings, which the page is shown in
 export type SiteFont = 'serif' | 'sans' | 'mono';
@@ -55,11 +55,17 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
       names.set(page.id, 'index.html');
       continue;
     }
-    const base =
+    const scrubbed =
       safeFileName(displayTitle(page), 60)
         .toLowerCase()
         .replace(/\s+/g, '-')
         .replace(/[^\p{L}\p{N}_-]/gu, '') || 'page';
+    // wave26: the scrub runs after safeFileName's reserved guard and
+    // can reassemble a device name from a title it passed ('C.O.N'
+    // -> con.html, uncreatable on Windows); the href needs no
+    // percent-encoding precisely because this charset is all that
+    // survives, so the name itself is what must stay creatable
+    const base = isWindowsReservedStem(scrubbed) ? `${scrubbed}-page` : scrubbed;
     let name = base;
     for (let n = 2; used.has(pathKey(name)); n++) name = `${base}-${n}`;
     used.add(pathKey(name));

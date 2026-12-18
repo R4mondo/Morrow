@@ -149,6 +149,16 @@ export function relativePath(fromDir: string, to: string): string {
   return [...Array<string>(from.length - common).fill('..'), ...target.slice(common)].join('/');
 }
 
+// Windows reserves the stem even with an extension: CON.md is still
+// CON, and CONIN$/CONOUT$ plus superscript COM¹/LPT¹ are reserved too.
+// Exported because a later scrub can reassemble a reserved stem from
+// a title this guard passed (site page names, wave26), and every
+// naming layer must apply the one rule.
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³])$/i;
+export function isWindowsReservedStem(stem: string): boolean {
+  return WINDOWS_RESERVED.test(stem);
+}
+
 // a title turned into a name every common file system accepts
 export function safeFileName(title: string, maxLength = 60): string {
   // NFC so the same name spelled NFC/NFD is one file on every filesystem
@@ -174,11 +184,8 @@ export function safeFileName(title: string, maxLength = 60): string {
   const encoder = new TextEncoder();
   while (cleaned && encoder.encode(cleaned).length > 240)
     cleaned = [...cleaned].slice(0, -1).join('').replace(/[.\s]+$/g, '');
-  // Windows reserves the stem even with an extension: CON.md is still CON,
-  // and CONIN$/CONOUT$ plus superscript COM¹/LPT¹ are reserved too
   const stem = (cleaned.split('.')[0] ?? '').trim();
-  const reserved = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³])$/i;
-  return !cleaned || reserved.test(stem) ? 'Untitled' : cleaned;
+  return !cleaned || isWindowsReservedStem(stem) ? 'Untitled' : cleaned;
 }
 
 export function uniqueName(name: string, used: Set<string>, separator = ' '): string {
