@@ -13,7 +13,7 @@ import type { Result } from './result';
 import { pageIdByTitle } from './search';
 import { childrenOf, livePages } from './tree';
 import { readPageText } from './vault/pageFile';
-import { safeFileName } from './vault/paths';
+import { pathKey, safeFileName } from './vault/paths';
 
 export const BACKUP_FORMAT = 'morrow-backup';
 
@@ -512,7 +512,8 @@ export { safeFileName };
 
 function uniqueName(name: string, used: Set<string>): string {
   let candidate = name;
-  for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${name} (${n})`;
-  used.add(candidate.toLowerCase());
+  // wave25: pathKey, not toLowerCase (see paths.uniqueName)
+  for (let n = 2; used.has(pathKey(candidate)); n++) candidate = `${name} (${n})`;
+  used.add(pathKey(candidate));
   return candidate;
 }

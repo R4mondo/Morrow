@@ -89,7 +89,10 @@ export function isHiddenPath(path: string): boolean {
 // layout, plan and reserved must agree on identity or they fight: a
 // name one layer keeps, another renames away.
 export function pathKey(path: string): string {
-  return path.normalize('NFC').toLowerCase();
+  // wave25: re-normalise after lowering — 'İ' lowers to i + U+0307,
+  // and a following below-mark must reorder before it or the same
+  // name spelled in canonical order keys differently
+  return path.normalize('NFC').toLowerCase().normalize('NFC');
 }
 
 // wave23: a file reference (canvas card, cover, doc fileId) may never
@@ -100,6 +103,11 @@ export function pathKey(path: string): string {
 // because Windows strips them too (`.morrow.` is `.morrow` there).
 export function isReservedRef(path: string): boolean {
   if (!path || path.startsWith('/') || path.includes('\\') || path.includes('\0')) return true;
+  // wave25: a lone surrogate can arrive in a crafted reference but no
+  // scanned UTF-8 path ever contains one, and encodeURIComponent
+  // throws on it — refuse like NUL instead of crashing export/fileUrl
+  if ([...path].some((c) => c.length === 1 && c.charCodeAt(0) >= 0xd800 && c.charCodeAt(0) <= 0xdfff))
+    return true;
   return path
     .normalize('NFC')
     .split('/')
@@ -108,7 +116,10 @@ export function isReservedRef(path: string): boolean {
       // wave24: a stranded mid-swap folder is the page's own content,
       // its attachments stay addressable like any other page folder's
       if (isStrandedMoveSegment(clean)) return false;
-      return clean === '' || clean === '.' || clean === '..' || clean.startsWith('.');
+      // the strip empties '.'/'..'/'...' segments, so '' is the one
+      // dot-segment check (wave25: the old '.'/'..' branches were
+      // unreachable)
+      return clean === '' || clean.startsWith('.');
     });
 }
 
@@ -142,7 +153,14 @@ export function relativePath(fromDir: string, to: string): string {
 export function safeFileName(title: string, maxLength = 60): string {
   // NFC so the same name spelled NFC/NFD is one file on every filesystem
   const printable = [...title.normalize('NFC')]
-    .map((char) => (char.charCodeAt(0) < 32 ? ' ' : char))
+    .map((char) =>
+      // wave25: a lone surrogate (crafted frontmatter/canvas title)
+      // is not a character any filesystem or URL encoder accepts
+      char.charCodeAt(0) < 32 ||
+      (char.length === 1 && char.charCodeAt(0) >= 0xd800 && char.charCodeAt(0) <= 0xdfff)
+        ? ' '
+        : char,
+    )
     .join('');
   // wave23: truncate by code point, not UTF-16 unit — slicing could
   // leave a lone surrogate, and truncating after the strip could leave
@@ -165,8 +183,10 @@ export function safeFileName(title: string, maxLength = 60): string {
 
 export function uniqueName(name: string, used: Set<string>, separator = ' '): string {
   let candidate = name;
-  for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${name}${separator}${n}`;
-  used.add(candidate.toLowerCase());
+  // wave25: pathKey, not toLowerCase — the İ spellings above must
+  // collide here too or an export ships two names for one file
+  for (let n = 2; used.has(pathKey(candidate)); n++) candidate = `${name}${separator}${n}`;
+  used.add(pathKey(candidate));
   return candidate;
 }
 
