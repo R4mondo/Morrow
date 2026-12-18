@@ -21,7 +21,9 @@ export function reservedPropertyName(name: string): boolean {
   // wave5: classification/synthetic are Whoop security stamps — a
   // database column with either name swallowed the row's L3 stamp
   // into properties[uuid] where explicitLevel never looks by name
-  return MANAGED_KEYS.has(name.trim()) || key === 'aliases' || key === 'classification' || key === 'synthetic';
+  return (
+    MANAGED_KEYS.has(name.trim()) || key === 'aliases' || key === 'classification' || key === 'synthetic'
+  );
 }
 
 export interface PageSource {
@@ -65,7 +67,8 @@ export function readPageText(text: string): ReadPage {
   const kind = FILE_KINDS.has(data.kind as PageKind) ? (data.kind as PageKind) : null;
   const extra: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data))
-    if (!MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') extra[key] = value;
+    if (!MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype')
+      extra[key] = value;
   const aliases = (
     Array.isArray(data.aliases) ? data.aliases : typeof data.aliases === 'string' ? [data.aliases] : []
   )
@@ -207,7 +210,8 @@ export function readProperty(
     if (known) return known.id;
     const option: SelectOption = {
       id: newOptionId(),
-      name: name.slice(0, 200),
+      // wave18: whole name, or the written value never matches this option again
+      name,
       color: AUTO_COLORS[(prop.options.length + added.length) % AUTO_COLORS.length]!,
     };
     added.push(option);

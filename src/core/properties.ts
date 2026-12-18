@@ -78,7 +78,8 @@ export function adoptRows(
     const values = rows.map((row) => row.extra[findKey(row.extra, key) ?? key]);
     const type = inferFrontmatterType(values);
     if (type === null) continue;
-    const prop: PropDef = { id: newId(), name: key.slice(0, 200), type, options: [] };
+    // wave18: the whole key — a truncated name would not match the rows' frontmatter
+    const prop: PropDef = { id: newId(), name: key, type, options: [] };
     next.properties.push(prop);
   }
   const changed: RowFields[] = [];
