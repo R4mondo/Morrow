@@ -235,10 +235,19 @@ export interface PageMeta {
 
 export const COVER_GRADIENTS = 12;
 
+// wave27: a gradient cover is exactly gradient-1..12. Classifying by
+// the 'gradient-' prefix read a picture literally named
+// gradient-3.png (or a folder/file gradient-13) as a CSS gradient:
+// it was never backed up, never resolved on import, never rewritten
+// on rename, and rendered as a class that does not exist.
+export function isGradientCover(cover: string | null | undefined): boolean {
+  return cover !== null && cover !== undefined && /^gradient-([1-9]|1[0-2])$/.test(cover);
+}
+
 export function validCover(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const cover = value.trim();
-  if (/^gradient-([1-9]|1[0-2])$/.test(cover)) return cover;
+  if (isGradientCover(cover)) return cover;
   // images are vault paths, never web addresses, so a cover never loads anything from elsewhere
   if (cover.length <= 500 && !/^[a-z][a-z0-9+.-]*:/i.test(cover) && !isReservedRef(cover)) return cover;
   return null;

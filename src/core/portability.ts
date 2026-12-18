@@ -5,8 +5,8 @@ import { readImportedFile } from './importer';
 import { refreshLinkLabels } from './links';
 import { MAX_MARKDOWN_INPUT } from './markdown/parse';
 import { pageToMarkdown } from './markdown/serialize';
-import { displayTitle, MAX_TREE_DEPTH, newPageMeta, SCHEMA_VERSION } from './model';
-import type { DocNode, FileId, FileMeta, PageId, PageMeta, WorkspaceState } from './model';
+import { displayTitle, isGradientCover, MAX_TREE_DEPTH, newPageMeta, SCHEMA_VERSION } from './model';
+import type { DocNode, FileId, FileMeta, PageId, PageMeta, Snapshot, WorkspaceState } from './model';
 import { readWorkspace } from './migrations';
 import { errorMessage, fail, ok } from './result';
 import type { Result } from './result';
@@ -46,13 +46,18 @@ export interface InsertPlan {
 }
 
 export function createBackup(state: WorkspaceState, now: Date, files: BackupFile[] = []): Backup {
+  // encrypted pages are left out, their encrypted files in the vault are their backup.
+  // wave27: a doc whose page is not carried (encrypted, or deleted
+  // with its doc left behind) is not carried either — it was plaintext
+  // of a page the backup claims to leave out.
+  const pages = Object.values(state.pages).filter((page) => !page.encrypted);
+  const carried = new Set(pages.map((page) => page.id));
   return {
     format: BACKUP_FORMAT,
     schemaVersion: SCHEMA_VERSION,
     exportedAt: now.toISOString(),
-    // encrypted pages are left out, their encrypted files in the vault are their backup
-    pages: Object.values(state.pages).filter((page) => !page.encrypted),
-    docs: Object.fromEntries(Object.entries(state.docs).filter(([id]) => !state.pages[id]?.encrypted)),
+    pages,
+    docs: Object.fromEntries(Object.entries(state.docs).filter(([id]) => carried.has(id))),
     files,
   };
 }
@@ -60,22 +65,61 @@ export function createBackup(state: WorkspaceState, now: Date, files: BackupFile
 // every file referenced by any page, including pages in the trash
 // the files pages use: images and attachments in them, their covers, and pictures placed on a canvas
 export function referencedFileIds(state: WorkspaceState): Set<FileId> {
-  const ids = new Set<FileId>();
-  for (const doc of Object.values(state.docs)) {
-    for (const id of fileIdsInDoc(doc)) ids.add(id);
-    const canvas = canvasFromDoc(doc);
-    for (const node of canvas.nodes) if (node.type === 'file') ids.add(node.file);
-    for (const item of canvas.keptNodes ?? [])
-      if (
-        item !== null &&
-        typeof item === 'object' &&
-        (item as { type?: unknown }).type === 'file' &&
-        typeof (item as { file?: unknown }).file === 'string'
-      )
-        ids.add((item as { file: string }).file);
+  const ids = collectFileIds(state, () => true);
+  // a doc left behind by a deleted page still counts as using its
+  // files here: garbage collection must not delete what it names
+  for (const [id, doc] of Object.entries(state.docs))
+    if (!state.pages[id]) for (const fileId of fileIdsInDoc(doc)) ids.add(fileId);
+  return ids;
+}
+
+// wave27: the files a backup may carry are the files of the pages it
+// carries. referencedFileIds counts encrypted pages too (right for
+// garbage collection), so backup used to ship an encrypted page's
+// cover and attachment bytes in plaintext beside a page list that
+// excluded it, plus snapshot files of encrypted/deleted pages that
+// restore never brings back. A file shared with a carried page stays.
+export function backupFileIds(state: WorkspaceState, snapshots: Snapshot[] = []): Set<FileId> {
+  const ids = collectFileIds(state, (page) => !page.encrypted);
+  for (const snapshot of snapshots) {
+    const page = state.pages[snapshot.pageId];
+    if (!page || page.encrypted) continue;
+    for (const id of fileIdsInDoc(snapshot.doc)) ids.add(id);
   }
-  for (const page of Object.values(state.pages))
-    if (page.cover && !page.cover.startsWith('gradient-')) ids.add(page.cover);
+  return ids;
+}
+
+// wave27: every file the given pages hold — body, canvas cards and
+// cover. Delete-forever collected only body files, so a cover-only
+// picture survived the page it belonged to, indefinitely.
+export function fileIdsOfPages(state: WorkspaceState, ids: PageId[]): Set<FileId> {
+  const wanted = new Set(ids);
+  return collectFileIds(state, (page) => wanted.has(page.id));
+}
+
+function collectFileIds(
+  state: WorkspaceState,
+  include: (page: PageMeta) => boolean,
+): Set<FileId> {
+  const ids = new Set<FileId>();
+  for (const page of Object.values(state.pages)) {
+    if (!include(page)) continue;
+    const doc = state.docs[page.id];
+    if (doc) {
+      for (const id of fileIdsInDoc(doc)) ids.add(id);
+      const canvas = canvasFromDoc(doc);
+      for (const node of canvas.nodes) if (node.type === 'file') ids.add(node.file);
+      for (const item of canvas.keptNodes ?? [])
+        if (
+          item !== null &&
+          typeof item === 'object' &&
+          (item as { type?: unknown }).type === 'file' &&
+          typeof (item as { file?: unknown }).file === 'string'
+        )
+          ids.add((item as { file: string }).file);
+    }
+    if (page.cover && !isGradientCover(page.cover)) ids.add(page.cover);
+  }
   return ids;
 }
 
@@ -259,11 +303,18 @@ export function planRestore(
   backup: ParsedBackup,
   newId: () => PageId,
   differingFileIds: ReadonlySet<string> = new Set(),
+  // wave27: file ids the backup itself carries. A path cover naming
+  // anything else (a backup made without attachments, a hand-edited
+  // one) would dangle — or worse, land on whatever different local
+  // file holds that id — so it is dropped and said, the same rule
+  // archive and lone-markdown import already apply to covers.
+  carriedFileIds?: ReadonlySet<string>,
 ): InsertPlan {
+  const problems = [...backup.problems];
   const remap = new Map<PageId, PageId>();
   const skip = new Set<PageId>();
   const pointsAtDifferingFile = (page: PageMeta): boolean => {
-    if (page.cover && !page.cover.startsWith('gradient-') && differingFileIds.has(page.cover)) return true;
+    if (page.cover && !isGradientCover(page.cover) && differingFileIds.has(page.cover)) return true;
     const doc = backup.docs[page.id];
     return doc ? fileIdsInDoc(doc).some((id) => differingFileIds.has(id)) : false;
   };
@@ -305,8 +356,16 @@ export function planRestore(
     const id = mapId(page.id);
     const parentKnown =
       page.parentId !== null && (incomingIds.has(page.parentId) || state.pages[page.parentId]);
+    let cover = page.cover;
+    if (carriedFileIds && cover && !isGradientCover(cover) && !carriedFileIds.has(cover)) {
+      problems.push(
+        `The cover of ${page.title || 'Untitled'} (${cover}) was not in the backup, so the page was restored without a cover.`,
+      );
+      cover = null;
+    }
     pages.push({
       ...page,
+      cover,
       // wave11: a relation property points at a database page by id;
       // leaving it unremapped wired the restored database to the
       // pre-existing page it was supposed to be a copy beside
@@ -329,7 +388,7 @@ export function planRestore(
     const doc = backup.docs[page.id];
     if (doc) docs[id] = remapLinks(doc, mapId);
   }
-  return { pages, docs, skipped: skip.size, problems: backup.problems };
+  return { pages, docs, skipped: skip.size, problems };
 }
 
 function remapLinks(doc: DocNode, mapId: (id: PageId) => PageId): DocNode {
@@ -416,7 +475,7 @@ export function planMarkdownImport(
     // a lone markdown file brings no image with it: a gradient cover
     // travels, a path cover would dangle, so it is dropped and said
     const cover = parsed.fields.cover;
-    if (cover && !cover.startsWith('gradient-')) {
+    if (cover && !isGradientCover(cover)) {
       delete parsed.fields.cover;
       problems.push(
         `The cover of ${draft.file.name} (${cover}) was not imported with the file, so the page was imported without a cover.`,

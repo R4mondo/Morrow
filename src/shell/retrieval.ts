@@ -827,6 +827,9 @@ export function docsFromWorkspace(
   const out: RetrievalDoc[] = [];
   for (const page of pages) {
     if (page.kind === 'canvas') continue;
+    // wave27: same encrypted-page rule as retrieve() — the index must
+    // not hold what assistant search and every export withhold
+    if (page.encrypted) continue;
     const parent = page.parentId ? byId.get(page.parentId) : undefined;
     const parentTitle = parent ? displayTitle(parent).toLowerCase() : '';
     const kind =

@@ -4,7 +4,7 @@ import { databaseFromTable, parseCellValue } from './database';
 import { inlineText } from './doc';
 import { markdownToDoc, MAX_MARKDOWN_INPUT } from './markdown/parse';
 import type { ParseOptions } from './markdown/parse';
-import { emptyDoc, newPageMeta } from './model';
+import { emptyDoc, isGradientCover, newPageMeta } from './model';
 import { readPageText, takeProperties } from './vault/pageFile';
 import type { DocNode, FileMeta, PageId, PageMeta, PropValue, WorkspaceState } from './model';
 import { pageIdByTitle } from './search';
@@ -364,7 +364,7 @@ export function planArchiveImport(
     // outside the archive is dropped and said, never left dangling
     // at whatever file might later hold that path (wave16)
     const cover = parsed.fields.cover;
-    if (cover && !cover.startsWith('gradient-')) {
+    if (cover && !isGradientCover(cover)) {
       const target = resolveHref(base, cover);
       const asset = (target ? assets.get(target) : undefined) ?? assets.get(cover);
       if (asset) parsed.fields.cover = referAsset(asset).id;

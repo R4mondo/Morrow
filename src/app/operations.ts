@@ -36,9 +36,11 @@ import {
 import { takeProperties, writeProperty } from '../core/vault/pageFile';
 import {
   attachmentNames,
+  backupFileIds,
   base64ToBytes,
   bytesToBase64,
   createBackup,
+  fileIdsOfPages,
   pageMarkdown,
   parseBackup,
   planBackupFiles,
@@ -603,10 +605,9 @@ export function emptyTrash(count: number): void {
   });
 }
 
-// the images and files the pages hold
+// the images and files the pages hold, covers included (wave27)
 function filesOf(ids: PageId[]): Set<FileId> {
-  const docs = getState().docs;
-  return new Set(ids.flatMap((id) => (docs[id] ? fileIdsInDoc(docs[id]) : [])));
+  return fileIdsOfPages(getState(), ids);
 }
 
 // once pages are deleted for good, the files only they used are deleted from the attachments folder too.
@@ -886,10 +887,9 @@ export async function exportPagePdf(id: PageId): Promise<void> {
 
 async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
   if (!includeAttachments) return [];
-  const ids = referencedFileIds(getState());
-  for (const snapshot of await getSession().allSnapshots()) {
-    for (const fileId of fileIdsInDoc(snapshot.doc)) ids.add(fileId);
-  }
+  // wave27: only the files of the pages the backup carries — an
+  // encrypted page's cover/attachments must not ride along in plaintext
+  const ids = backupFileIds(getState(), await getSession().allSnapshots());
   const files: BackupFile[] = [];
   for (const id of ids) {
     const file = await getSession().getFile(id);
@@ -1142,7 +1142,7 @@ export async function restoreBackup(): Promise<void> {
       if (here) existingBytes.set(backupFile.id, new Uint8Array(here.data));
     }
     const filePlan = planBackupFiles(parsed.value.files, existing, existingBytes);
-    const plan = planRestore(getState(), parsed.value, newId, filePlan.differingIds);
+    const plan = planRestore(getState(), parsed.value, newId, filePlan.differingIds, new Set(parsed.value.files.map((f) => f.id)));
     if (plan.pages.length === 0 && filePlan.store.length === 0) {
       toast(t('toasts.backupAlreadyPresent'));
       return;

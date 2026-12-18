@@ -7,7 +7,7 @@ import { snapshotsToPrune } from '../core/history';
 import { parseWikiLink } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
 import { markdownToDoc } from '../core/markdown/parse';
-import { displayTitle, emptyDoc, newPageMeta } from '../core/model';
+import { displayTitle, emptyDoc, isGradientCover, newPageMeta } from '../core/model';
 import type {
   DocNode,
   FileId,
@@ -475,7 +475,7 @@ export class VaultRepository implements WorkspaceRepository {
       });
     }
     const parent = page.parentId ? state.pages[page.parentId] : undefined;
-    const cover = page.cover && !page.cover.startsWith('gradient-') ? fileAt(page.cover) : page.cover;
+    const cover = page.cover && !isGradientCover(page.cover) ? fileAt(page.cover) : page.cover;
     const managed = managedFrontmatter(
       cover === page.cover ? page : { ...page, cover },
       basename(placement.folder),
@@ -1280,7 +1280,7 @@ function linksTo(doc: DocNode, ids: Set<PageId>): boolean {
 
 // the vault paths of the pictures and files a page shows: in its words, as its cover, or on a canvas
 function fileRefsOf(doc: DocNode | undefined, cover: string | null, canvas: boolean): string[] {
-  const refs = cover && !cover.startsWith('gradient-') ? [cover] : [];
+  const refs = cover && !isGradientCover(cover) ? [cover] : [];
   if (!doc) return refs;
   if (canvas) {
     const data = canvasFromDoc(doc);

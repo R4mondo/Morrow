@@ -225,6 +225,11 @@ export function retrieveDetailed(
   const found: Passage[] = [];
   for (const page of livePages(state)) {
     if (page.kind === 'canvas') continue;
+    // wave27: encrypted pages are never retrieved, unlocked or not —
+    // assistant search, backup, site and markdown export all withhold
+    // them regardless of classification, and an explicit low label in
+    // decrypted frontmatter must not route their passages to a model
+    if (page.encrypted) continue;
     const title = displayTitle(page);
     const titleHits = terms.filter((t) => title.toLowerCase().includes(t)).length;
     // database rows carry their facts in properties, not only in the body

@@ -1,6 +1,6 @@
 import { ImageIcon, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { COVER_GRADIENTS } from '../../core/model';
+import { COVER_GRADIENTS, isGradientCover } from '../../core/model';
 import type { FileMeta, PageMeta } from '../../core/model';
 import { fileUrl, storeFiles } from '../platform/attachments';
 import { pickFiles } from '../platform/files';
@@ -14,15 +14,20 @@ export function setCover(page: PageMeta, cover: string | null): void {
 
 // a gradient is a css class, an image cover is a file in the vault
 export function useCover(cover: string | null): { className: string; image: string | null } {
-  const [image, setImage] = useState<string | null>(null);
-  const isGradient = cover?.startsWith('gradient-') ?? false;
+  // wave27: the loaded image is keyed to the cover it belongs to —
+  // unkeyed state kept showing the previous page's picture while the
+  // new one loaded, and forever when the new file was missing
+  const [loaded, setLoaded] = useState<{ cover: string; url: string | null } | null>(null);
+  const isGradient = isGradientCover(cover);
   useEffect(() => {
     let live = true;
-    if (cover && !isGradient) void fileUrl(cover).then((url) => live && setImage(url));
+    if (cover && !isGradient)
+      void fileUrl(cover).then((url) => live && setLoaded({ cover, url }));
     return () => {
       live = false;
     };
   }, [cover, isGradient]);
+  const image = loaded?.cover === cover ? loaded.url : null;
   if (!cover) return { className: '', image: null };
   return isGradient ? { className: `cover-${cover}`, image: null } : { className: 'cover-image', image };
 }
