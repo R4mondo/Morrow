@@ -106,7 +106,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const icon = normalizeIcon(command.icon);
       if (!icon.ok) return icon;
-      return updatePage(state, { ...page.value, icon: icon.value, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), icon: icon.value, updatedAt: command.now });
     }
     case 'page.move':
       return movePage(state, command.id, command.parentId, command.index);
@@ -194,7 +194,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       const cover = command.cover === null ? null : validCover(command.cover);
       if (command.cover !== null && cover === null) return fail('Invalid cover.');
       if (cover === page.value.cover) return unchanged(state);
-      return updatePage(state, { ...page.value, cover, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), cover, updatedAt: command.now });
     }
     case 'page.setEncrypted': {
       const page = requirePage(state, command.id);

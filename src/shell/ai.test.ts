@@ -764,3 +764,16 @@ describe('wave2 carriers (kimi26)', () => {
     expect(explicitLevel(page('b', 'B', { Classification: 'L3' }))).toBe('L3');
   });
 });
+
+describe('wave3 carriers (kimi26)', () => {
+  it('nested extra/properties objects and cover/icon text are carriers', () => {
+    const state: WorkspaceState = {
+      pages: {
+        a: { ...page('a', 'A', { counsel: { note: 'nightingale reserve mandate figure details' } }), cover: 'counsel reserve ceiling remains confidential' },
+      },
+      docs: { a: doc('Internal.') },
+    };
+    expect(questionLevel(state, 'nightingale reserve mandate figure details')).toBe('L3');
+    expect(questionLevel(state, 'counsel reserve ceiling remains confidential')).toBe('L3');
+  });
+});

@@ -103,8 +103,12 @@ export class WorkspaceSession {
     if (!(await this.queue.flush())) return fail('Save failed; page not protected.');
     await this.repository.protectPage(id, password);
     this.protecting = true;
-    const result = this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
-    this.protecting = false;
+    let result: Result<WorkspaceState>;
+    try {
+      result = this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
+    } finally {
+      this.protecting = false;
+    }
     if (result.ok && !(await this.queue.flush())) return fail('Save failed after protecting; check the page state.');
     return result;
   }

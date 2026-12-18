@@ -381,9 +381,15 @@ function carriersOf(state: WorkspaceState): Carrier[] {
   for (const page of Object.values(state.pages)) {
     const level = effectiveLevel(page, state);
     if (level !== 'L2' && level !== 'L3') continue;
-    const deep = (bag: Record<string, unknown>) =>
-      Object.entries(bag).flatMap(([k, v]) => [k, ...(Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' || typeof x === 'number').map(String)]);
-    const props = [...deep(page.properties), ...deep(page.extra), ...page.tags].join(' ');
+    // recursive (bounded): nested frontmatter objects are carriers too (wave3)
+    const deep = (v: unknown, depth = 0): string[] => {
+      if (depth > 6 || v === null || v === undefined) return [];
+      if (typeof v === 'string' || typeof v === 'number') return [String(v)];
+      if (Array.isArray(v)) return v.flatMap((x) => deep(x, depth + 1));
+      if (typeof v === 'object') return Object.entries(v).flatMap(([k, x]) => [k, ...deep(x, depth + 1)]);
+      return [];
+    };
+    const props = [...deep(page.properties), ...deep(page.extra), ...deep(page.database), page.icon ?? '', page.cover ?? '', ...page.tags].join(' ');
     const text = `${page.title} ${docText(state.docs[page.id])} ${props}`;
     const titleWordList = normaliseWords(page.title);
     carriers.push({
