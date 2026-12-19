@@ -94,8 +94,25 @@ export function addSection(name: string, pageId?: PageId): Promise<void> {
   return save([...(pageId ? withoutPage(sections, pageId) : sections), section]);
 }
 
-export function updateSection(id: string, change: Partial<Omit<SidebarSection, 'id'>>): Promise<void> {
-  return save(sections.map((section) => (section.id === id ? { ...section, ...change } : section)));
+// renaming or showing/hiding a section from Settings. only those two
+// fields move here — pages go through the ways in above, which keep a
+// page in one section at a time — and a name is kept the way addSection
+// and read keep it, so it does not change on the next load (wave81)
+export function updateSection(
+  id: string,
+  change: Partial<Pick<SidebarSection, 'name' | 'hidden'>>,
+): Promise<void> {
+  return save(
+    sections.map((section) =>
+      section.id === id
+        ? {
+            ...section,
+            ...(change.name === undefined ? {} : { name: change.name.trim().slice(0, 60) || 'Section' }),
+            ...(change.hidden === undefined ? {} : { hidden: change.hidden }),
+          }
+        : section,
+    ),
+  );
 }
 
 export function removeSection(id: string): Promise<void> {
