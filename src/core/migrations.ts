@@ -166,7 +166,13 @@ function normalizeProp(raw: Record<string, unknown>): PropDef | null {
         color: COLORS.includes(option.color as ColorName) ? (option.color as ColorName) : 'gray',
       })),
     ...(raw.type === 'formula' && typeof raw.formula === 'string' ? { formula: raw.formula } : {}),
-    ...(raw.display === 'bar' ? { display: 'bar' as const } : {}),
+    // wave77: display/max are number/formula presentation, gated
+    // like every other type-specific field — ungated, a number
+    // changed to text kept its progress bar in the schema (and in
+    // the vault file) and resurrected it on changing back
+    ...((raw.type === 'number' || raw.type === 'formula') && raw.display === 'bar'
+      ? { display: 'bar' as const }
+      : {}),
     ...(raw.wrap === true && raw.type === 'text' ? { wrap: true } : {}),
     ...(raw.type === 'relation' && validId(raw.relation) ? { relation: raw.relation as string } : {}),
     ...(raw.type === 'relation' && validId(raw.relation) && validId(raw.backProp)
@@ -176,7 +182,12 @@ function normalizeProp(raw: Record<string, unknown>): PropDef | null {
     ...(raw.type === 'formula' && typeof raw.notifyWhen === 'string' && raw.notifyWhen.trim()
       ? { notifyWhen: raw.notifyWhen }
       : {}),
-    ...(typeof raw.max === 'number' && Number.isFinite(raw.max) && raw.max > 0 ? { max: raw.max } : {}),
+    ...((raw.type === 'number' || raw.type === 'formula') &&
+    typeof raw.max === 'number' &&
+    Number.isFinite(raw.max) &&
+    raw.max > 0
+      ? { max: raw.max }
+      : {}),
   };
 }
 

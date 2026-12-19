@@ -87,6 +87,47 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
       : [];
   const next: PropDef = { ...prop, type, options };
   const now = Date.now();
+  // wave77: normalizeProp strips this prop's own type-specific
+  // fields (relation/backProp/formula/notify/wrap) when the new
+  // type does not carry them, but nothing unlinked the other side
+  // of a two-way pair — its backProp kept pointing at a prop that
+  // is no longer a relation, its TwoWay switch still read on,
+  // edits there synced nowhere, and changing this prop back to
+  // relation revived the pairing from that side alone, unlinking
+  // there reaching into the fresh any-page relation. Ending a
+  // pairing unlinks the back side, the RelationTarget/TwoWay
+  // rule, in this same batch; an unreadable target database is
+  // left alone rather than poisoning the type change (its
+  // database.set would be refused whole), the wave76 rule
+  const endingPair =
+    prop.type === 'relation' && type !== 'relation' && prop.relation && prop.backProp
+      ? { target: prop.relation, backId: prop.backProp }
+      : null;
+  const stripBack = (item: PropDef): PropDef => {
+    const { backProp: _old, ...rest } = item;
+    return rest;
+  };
+  const targetDb =
+    endingPair && endingPair.target !== dbId && !unreadable.has(endingPair.target)
+      ? databaseOf(endingPair.target)
+      : null;
+  const unlink: Command[] =
+    endingPair &&
+    targetDb?.properties.some((item) => item.id === endingPair.backId && item.backProp === prop.id)
+      ? [
+          {
+            type: 'database.set',
+            id: endingPair.target,
+            now,
+            database: {
+              ...targetDb,
+              properties: targetDb.properties.map((item) =>
+                item.id === endingPair.backId ? stripBack(item) : item,
+              ),
+            },
+          },
+        ]
+      : [];
   return runAll([
     {
       type: 'database.set',
@@ -94,9 +135,16 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
       now,
       database: {
         ...database,
-        properties: database.properties.map((item) => (item.id === prop.id ? next : item)),
+        properties: database.properties.map((item) =>
+          item.id === prop.id
+            ? next
+            : endingPair && endingPair.target === dbId && item.id === endingPair.backId
+              ? stripBack(item)
+              : item,
+        ),
       },
     },
+    ...unlink,
     ...rows.map<Command>((row) => ({
       type: 'page.setProperties',
       id: row.id,
