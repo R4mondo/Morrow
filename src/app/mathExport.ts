@@ -12,24 +12,46 @@ export function renderMathHtml(latex: string, display: boolean): string {
   return katex.renderToString(latex, { output: 'htmlAndMathml', displayMode: display, throwOnError: false });
 }
 
+// the class katex itself puts on a formula, its display wrapper, or a formula that did not parse. a class
+// that merely starts with katex is not a formula, and carrying the fonts for it would be pure bloat
 export function usesMath(html: string): boolean {
-  return html.includes('class="katex');
+  return /class="katex(?:-display|-error)?"/.test(html);
 }
 
 // katex's stylesheet with each font read from where fontUrl says, woff2 only as every current browser reads it
 export function mathStyles(fontUrl: (name: string) => string): string {
   return katexCss.replace(/src:url\(fonts\/([\w-]+)\.woff2\)[^;}]*/g, (_, name: string) => {
-    return `src:url(${fontUrl(`${name}.woff2`)}) format("woff2")`;
+    // quoted, so a fontUrl with spaces or parentheses stays one url instead of breaking the rule
+    const url = fontUrl(`${name}.woff2`).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `src:url("${url}") format("woff2")`;
   });
 }
 
 export async function mathFonts(): Promise<Map<string, Uint8Array>> {
-  const fonts = new Map<string, Uint8Array>();
-  await Promise.all(
-    Object.entries(FONTS).map(async ([path, load]) => {
-      const response = await fetch(await load());
-      fonts.set(path.split('/').pop()!, new Uint8Array(await response.arrayBuffer()));
+  // a font that cannot be read is left out, like a picture that cannot be read: the formula still
+  // travels, in a fallback face, instead of one bad font taking the whole export down with it or
+  // an error page being embedded where the font should be. sorted by name, so the order the
+  // fonts land in a published site does not shuffle with whichever fetch finished first
+  const entries = Object.entries(FONTS).sort(([a], [b]) => a.localeCompare(b));
+  const loaded = await Promise.all(
+    entries.map(async ([path, load]): Promise<[string, Uint8Array] | null> => {
+      try {
+        const response = await fetch(await load());
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        // "wOF2": an error or fallback page is not a font, whatever status it arrived with
+        if (
+          bytes.length < 4 ||
+          bytes[0] !== 0x77 ||
+          bytes[1] !== 0x4f ||
+          bytes[2] !== 0x46 ||
+          bytes[3] !== 0x32
+        )
+          return null;
+        return [path.split('/').pop()!, bytes];
+      } catch {
+        return null;
+      }
     }),
   );
-  return fonts;
+  return new Map(loaded.filter((entry): entry is [string, Uint8Array] => entry !== null));
 }
