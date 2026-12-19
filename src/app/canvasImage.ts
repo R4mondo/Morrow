@@ -1,6 +1,6 @@
 // a canvas drawn as a picture by morrow itself, card by card, for systems whose web view can't be
 // photographed, such as macos. it reads the same cards, lines and ink the canvas shows
-import type { CanvasData, CanvasNode, CanvasSide } from '../core/canvas';
+import type { CanvasData, CanvasEdge, CanvasNode, CanvasSide } from '../core/canvas';
 
 const PRESETS: Record<string, string> = {
   '1': '#e5484d',
@@ -25,7 +25,19 @@ export interface CanvasImageOptions {
 
 export function colourOf(color: string | undefined, fallback: string): string {
   if (!color) return fallback;
-  return PRESETS[color] ?? (/^#[0-9a-f]{3,8}$/i.test(color) ? color : fallback);
+  if (PRESETS[color]) return PRESETS[color];
+  // only the lengths css has (3/4/6/8), in long form: a 5 or 7 digit hex
+  // assigned to a canvas style is silently ignored and the previous style
+  // leaks in, and the short forms break the alpha pair tintOf appends.
+  // a hand-edited or imported canvas file can carry any of them (wave69)
+  if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) return fallback;
+  return color.length <= 5 ? `#${[...color.slice(1)].map((digit) => digit + digit).join('')}` : color;
+}
+
+// a colour at a set opacity, as a hex alpha pair; a colour that already
+// carries alpha has it replaced rather than appended to (wave69)
+export function tintOf(color: string, alpha: string): string {
+  return color.length === 9 ? `${color.slice(0, 7)}${alpha}` : `${color}${alpha}`;
 }
 
 // the area everything on the canvas covers
@@ -40,6 +52,20 @@ export function canvasBounds(data: CanvasData): { x: number; y: number; width: n
     top = Math.min(top, node.y);
     right = Math.max(right, node.x + node.width);
     bottom = Math.max(bottom, node.y + node.height);
+  }
+  // an edge leaving from an outer side bends past its cards by more than
+  // the margin, so its control points count towards the area too; the
+  // curve itself stays inside them (wave69)
+  const byId = new Map(data.nodes.map((node) => [node.id, node]));
+  for (const edge of data.edges) {
+    const from = byId.get(edge.fromNode);
+    const to = byId.get(edge.toNode);
+    if (!from || !to) continue;
+    const { c1, c2 } = edgeCurve(from, to, edge);
+    left = Math.min(left, c1.x, c2.x);
+    top = Math.min(top, c1.y, c2.y);
+    right = Math.max(right, c1.x, c2.x);
+    bottom = Math.max(bottom, c1.y, c2.y);
   }
   return {
     x: left - MARGIN,
@@ -75,6 +101,21 @@ const NORMAL: Record<CanvasSide, { x: number; y: number }> = {
   left: { x: -1, y: 0 },
   right: { x: 1, y: 0 },
 };
+
+// the bezier an edge is drawn as: its two anchors and control points
+function edgeCurve(from: CanvasNode, to: CanvasNode, edge: CanvasEdge) {
+  const fromSide = edge.fromSide ?? facing(from, to);
+  const toSide = edge.toSide ?? facing(to, from);
+  const a = anchor(from, fromSide);
+  const b = anchor(to, toSide);
+  const bend = Math.min(150, Math.max(30, Math.hypot(b.x - a.x, b.y - a.y) / 2));
+  return {
+    a,
+    b,
+    c1: { x: a.x + NORMAL[fromSide].x * bend, y: a.y + NORMAL[fromSide].y * bend },
+    c2: { x: b.x + NORMAL[toSide].x * bend, y: b.y + NORMAL[toSide].y * bend },
+  };
+}
 
 function roundedRect(
   context: CanvasRenderingContext2D,
@@ -194,7 +235,7 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
     // a group of its own colour has a solid edge in it, a plain one a light dashed edge as on the canvas
     const color = colourOf(node.color, muted);
     roundedRect(context, node.x, node.y, node.width, node.height, 12);
-    context.fillStyle = `${color}14`;
+    context.fillStyle = tintOf(color, '14');
     context.fill();
     context.strokeStyle = node.color ? color : border;
     context.lineWidth = node.color ? 1.5 : 1.25;
@@ -215,19 +256,13 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
     const from = byId.get(edge.fromNode);
     const to = byId.get(edge.toNode);
     if (!from || !to) continue;
-    const fromSide = edge.fromSide ?? facing(from, to);
-    const toSide = edge.toSide ?? facing(to, from);
-    const a = anchor(from, fromSide);
-    const b = anchor(to, toSide);
-    const bend = Math.min(150, Math.max(30, Math.hypot(b.x - a.x, b.y - a.y) / 2));
+    const { a, b, c1, c2 } = edgeCurve(from, to, edge);
     const color = colourOf(edge.color, muted);
     context.strokeStyle = color;
     context.fillStyle = color;
     context.lineWidth = 2;
     context.beginPath();
     context.moveTo(a.x, a.y);
-    const c1 = { x: a.x + NORMAL[fromSide].x * bend, y: a.y + NORMAL[fromSide].y * bend };
-    const c2 = { x: b.x + NORMAL[toSide].x * bend, y: b.y + NORMAL[toSide].y * bend };
     context.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, b.x, b.y);
     context.stroke();
     const arrow = (tip: { x: number; y: number }, from: { x: number; y: number }) => {
@@ -281,7 +316,7 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
     }
     const color = node.color ? colourOf(node.color, border) : null;
     roundedRect(context, node.x, node.y, node.width, node.height, 10);
-    context.fillStyle = color ? `${color}22` : card;
+    context.fillStyle = color ? tintOf(color, '22') : card;
     context.fill();
     context.fillStyle = card;
     context.globalCompositeOperation = 'destination-over';
