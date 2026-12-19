@@ -43,9 +43,27 @@ function countOccurrences(haystack: string, needle: string): number {
   let at = haystack.indexOf(needle);
   while (at !== -1) {
     count += 1;
-    at = haystack.indexOf(needle, at + needle.length);
+    // overlapping occurrences are distinct places the phrase could
+    // mean ("the the" in "the the the"): count them, refuse to guess
+    at = haystack.indexOf(needle, at + 1);
   }
   return count;
+}
+
+/**
+ * The doc flattened the way docText() (shell/data.ts) presented it when
+ * the suggestion was made: text nodes joined directly (a phrase split
+ * by a mark boundary or hardBreak reads as one phrase there), with a
+ * newline before each paragraph/heading/list item. An occurrence
+ * visible in that text but split across nodes is still an occurrence
+ * the arbitrator saw — it must count against exact-once even though
+ * only a within-node occurrence can be replaced.
+ */
+function flatText(node: DocNode, parts: string[] = []): string {
+  if (typeof node.text === 'string') parts.push(node.text);
+  if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'listItem') parts.push('\n');
+  node.content?.forEach((child) => flatText(child, parts));
+  return parts.join('');
 }
 
 /** every text node in the tree, in document order */
@@ -80,20 +98,22 @@ export function applyRevision(
   if (!currentDoc) return { status: 'conflict', reason: 'Document is no longer available.' };
 
   const nodes = textNodes(currentDoc);
-  const occurrences = nodes.reduce((n, node) => n + countOccurrences(node.text ?? '', request.from), 0);
+  const withinNode = nodes.reduce((n, node) => n + countOccurrences(node.text ?? '', request.from), 0);
+  const occurrences = countOccurrences(flatText(currentDoc), request.from);
   if (occurrences === 0)
     return {
       status: 'conflict',
       reason: 'The text this revision targets has changed since it was suggested. Nothing was written.',
     };
-  if (occurrences > 1)
+  if (occurrences > 1 || withinNode !== 1)
     return {
       status: 'conflict',
       reason: `The targeted text now occurs ${occurrences} times; refusing to guess which one. Nothing was written.`,
     };
-  // the phrase could span two text nodes (e.g. a mark boundary): the
-  // count above only sees within-node occurrences, so exactly one
-  // within-node hit is the only case we can replace safely
+  // exactly one occurrence in the presented text and it sits inside a
+  // single text node: the only case that can be replaced safely. A
+  // lone occurrence split across nodes (mark boundary) lands above as
+  // withinNode 0 and is refused, as before.
   const doc = replaceInTree(currentDoc, request.from, request.to, { done: false });
   return { status: 'applied', doc, versionMoved: currentVersion !== request.baseVersion };
 }
