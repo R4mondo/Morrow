@@ -8,7 +8,11 @@ export function systemTimeZone(): string {
 export function allTimeZones(): string[] {
   const supported = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
   const zones = supported ? supported('timeZone') : [];
-  return zones.length ? zones : [systemTimeZone(), 'UTC'];
+  // the supported list never names UTC, and may not name this computer's
+  // zone either; the picker holds one or the other as its value, so both
+  // belong in the list, once each
+  const missing = ['UTC', systemTimeZone()].filter((zone) => !zones.includes(zone));
+  return [...new Set([...missing, ...zones])];
 }
 
 // how far ahead of utc the zone's clocks are at a moment, in milliseconds
@@ -28,6 +32,8 @@ function offsetAt(zone: string, at: number): number {
   return wall - Math.floor(at / 1000) * 1000;
 }
 
+const DAY_MS = 86_400_000;
+
 // the moment a clock in the zone shows this day and time. without a zone picked, this computer's clock
 export function zonedMoment(
   year: number,
@@ -39,10 +45,24 @@ export function zonedMoment(
 ): number {
   if (!zone) return new Date(year, month, day, hour, minute).getTime();
   const wall = Date.UTC(year, month, day, hour, minute);
-  // the offset can change across the guess, a second look settles a day when the clocks go back or on
-  let at = wall - offsetAt(zone, wall);
-  at = wall - offsetAt(zone, at);
-  return at;
+  // a field that is not a number makes no moment, picked zone or not;
+  // formatting an invalid date would throw instead of saying so
+  if (!Number.isFinite(wall)) return Number.NaN;
+  // the offsets a day either side of the wall time cover a clock change
+  // landing on it. each gives a candidate moment: one whose clock really
+  // shows the time asked for wins, the earlier of the two when the clocks
+  // went back and it shows twice, as this computer's own clock reads it
+  const offsets = new Set([offsetAt(zone, wall - DAY_MS), offsetAt(zone, wall + DAY_MS)]);
+  const candidates = [...offsets].map((offset) => {
+    const at = wall - offset;
+    return { at, shown: at + offsetAt(zone, at) };
+  });
+  const showing = candidates.filter((candidate) => candidate.shown === wall);
+  if (showing.length) return Math.min(...showing.map((candidate) => candidate.at));
+  // the clocks went forward over this time, so it never shows: land as
+  // far past it as it sat into the gap, again as the local clock reads it
+  const past = candidates.filter((candidate) => candidate.shown > wall).sort((a, b) => a.shown - b.shown);
+  return (past[0] ?? candidates[0]!).at;
 }
 
 // a moment as the zone's clock shows it, "UTC+05:30", for the list of zones
