@@ -13,17 +13,27 @@ const MAX_PAGES = 300;
 let places: Map<PageId, ReadingPlace> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
+// one field of a place, or null when it cannot be used: scroll may be
+// fractional, cursor positions are whole
+function field(value: unknown, whole: boolean): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return whole ? Math.floor(value) : value;
+}
+
 function load(): Map<PageId, ReadingPlace> {
   if (places) return places;
   places = new Map();
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, Partial<ReadingPlace>>;
-    for (const [id, place] of Object.entries(raw)) {
-      const { scroll, from, to } = place;
-      if (
-        [scroll, from, to].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)
-      )
-        places.set(id, { scroll: scroll!, from: from!, to: to! });
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [id, place] of Object.entries(raw)) {
+        if (!place || typeof place !== 'object') continue;
+        const { scroll, from, to } = place as Partial<ReadingPlace>;
+        const clean = { scroll: field(scroll, false), from: field(from, true), to: field(to, true) };
+        if (clean.scroll !== null && clean.from !== null && clean.to !== null)
+          places.set(id, { scroll: clean.scroll, from: clean.from, to: clean.to });
+      }
+      while (places.size > MAX_PAGES) places.delete(places.keys().next().value!);
     }
   } catch {
     // a broken entry only means pages open at the top
@@ -47,7 +57,17 @@ export function readingPlace(id: PageId): ReadingPlace | null {
 
 export function rememberPlace(id: PageId, change: Partial<ReadingPlace>): void {
   const all = load();
-  const next = { scroll: 0, from: 0, to: 0, ...all.get(id), ...change };
+  // only usable fields land, the rest keep what was there; a change with no
+  // usable field is no visit at all and forgets nobody
+  const clean: Partial<ReadingPlace> = {};
+  const scroll = field(change.scroll, false);
+  const from = field(change.from, true);
+  const to = field(change.to, true);
+  if (scroll !== null) clean.scroll = scroll;
+  if (from !== null) clean.from = from;
+  if (to !== null) clean.to = to;
+  if (!Object.keys(clean).length) return;
+  const next = { scroll: 0, from: 0, to: 0, ...all.get(id), ...clean };
   // the most recent page goes last, the oldest are forgotten first
   all.delete(id);
   all.set(id, next);
