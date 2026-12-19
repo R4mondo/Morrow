@@ -222,10 +222,23 @@ interface Block {
   lineHeight: number;
 }
 
-// a line whose first letter is arabic or hebrew reads from the right, as it does on the canvas
+// a line reads from the right when its first strong character does,
+// as it does on the canvas under dir="auto": a leading bidi mark
+// counts (right-to-left and arabic letter marks read right, a
+// left-to-right mark reads left whatever follows), and so does a
+// letter of any right-to-left script, not only arabic and hebrew —
+// the ranges past the presentation forms are the blocks whose letters
+// are all right-to-left or arabic-letter class, Adlam and Hanifi
+// Rohingya among the living ones (wave69 ⑥, wave75)
 function startsRightToLeft(text: string): boolean {
-  const first = /\p{L}/u.exec(text)?.[0];
-  return first !== undefined && /[֐-ࣿיִ-﷿ﹰ-ﻼ]/.test(first);
+  for (const char of text) {
+    if (char === '\u200e') return false;
+    if (char === '\u200f' || char === '\u061c') return true;
+    if (/\p{L}/u.test(char)) {
+      return /[֐-ࣿיִ-﷿ﹰ-ﻼ\u{10800}-\u{10fff}\u{1e800}-\u{1eeff}]/u.test(char);
+    }
+  }
+  return false;
 }
 
 const graphemeSegmenter =
@@ -336,15 +349,63 @@ function textBlocks(text: string, font: string, color: string): Block[] {
   });
 }
 
-// markdown marks a text card's words may carry, left off so the picture reads cleanly
+// markdown marks a text card's words may carry, left off so the picture reads cleanly.
+// what is not a mark stays: an image reads by its alt text rather than
+// a stray bang, an escaped mark and the contents of a code span are
+// literal characters, a link destination may carry balanced
+// parentheses or a title without leaving a tail, and marks that are
+// not emphasis — intraword underscores in a name, spaced markers in
+// arithmetic — are the words themselves (wave69 ⑥, wave75)
 function plainText(text: string): string {
-  return text
-    .replace(/\*\*|__|~~|==|`/g, '')
+  // literal stretches are held aside under a sentinel the line does
+  // not contain, so no later pass can read marks into them
+  const held: string[] = [];
+  let sentinel = '\ue000';
+  while (text.includes(sentinel)) sentinel += '\ue000';
+  const hold = (value: string) => {
+    held.push(value);
+    return `${sentinel}${held.length - 1}\ue001`;
+  };
+  const destination = String.raw`\(\s*(?:<[^>]*>|(?:[^()\s]+(?:\([^()]*\)[^()\s]*)*)?)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+  const bracketed = String.raw`((?:[^[\]]|\[[^\]]*\])*)`;
+  const out = text
+    // a code span quotes its contents, marks and all; a run of
+    // backticks is closed by the same run
+    .replace(/(`+)(.+?)\1/g, (_, _ticks: string, code: string) =>
+      hold(
+        code.length > 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim()
+          ? code.slice(1, -1)
+          : code,
+      ),
+    )
+    // an escaped punctuation mark is that character, not a mark
+    .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, (_, char: string) => hold(char))
+    .replace(/!\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, page: string, alias?: string) =>
+      // an embed size is not a caption
+      alias && !/^\d+(?:x\d+)?$/.test(alias) ? alias : page,
+    )
     .replace(
       /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g,
       (_, page: string, alias?: string) => alias ?? page,
     )
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    .replace(new RegExp(String.raw`!\[${bracketed}\]${destination}`, 'g'), '$1')
+    .replace(new RegExp(String.raw`\[${bracketed}\]${destination}`, 'g'), '$1')
+    // an autolink reads as its address
+    .replace(/<((?:[a-z][a-z0-9+.-]{1,31}:[^<>\s]*)|(?:[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+))>/gi, '$1')
+    // emphasis only where the marks hug their words; underscores also
+    // only at a word's edge, so a name keeps its own
+    .replace(/\*\*\*([^\s*]|[^\s*].*?[^\s*])\*\*\*/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])___([^\s_]|[^\s_].*?[^\s_])___(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/\*\*([^\s*]|[^\s*].*?[^\s*])\*\*/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])__([^\s_]|[^\s_].*?[^\s_])__(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/~~([^\s~]|[^\s~].*?[^\s~])~~/g, '$1')
+    .replace(/==([^\s=]|[^\s=].*?[^\s=])==/g, '$1')
+    .replace(/(?<!\*)\*(?!\*)(\S(?:[^*]*?\S)?)(?<!\*)\*(?!\*)/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_(?!_)(\S(?:[^_]*?\S)?)(?<!_)_(?![\p{L}\p{N}_])/gu, '$1');
+  return out.replace(
+    new RegExp(`${sentinel}(\\d+)\ue001`, 'g'),
+    (_, index: string) => held[Number(index)] ?? '',
+  );
 }
 
 export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLCanvasElement {
