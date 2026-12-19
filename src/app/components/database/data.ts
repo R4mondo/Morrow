@@ -9,6 +9,7 @@ import type {
   SelectOption,
   ViewDef,
 } from '../../../core/model';
+import { renameFormulaReferences } from '../../../core/formula';
 import { adoptRows } from '../../../core/properties';
 import { newId } from '../../platform/files';
 import { getSession, getState, run, runAll } from '../../workspace';
@@ -246,11 +247,93 @@ export function deleteProp(dbId: PageId, propId: string): boolean {
   );
 }
 
+// wave82: formulas and automation formulas find a property by name
+// (prop("Price"), rollup("Jobs", "Amount", "sum")), but renaming a
+// property only changed the prop itself, so everything naming it
+// silently read null from then on — the wave30/31 page-rename hole
+// on the property-name side. A rename through this one choke point
+// now rewrites the name literals that resolved to this prop in the
+// same batch: prop() and a relation's rollup() first argument in
+// this database, a self-relation rollup target here, and rollup
+// targets in other databases whose relation points at this one. An
+// imported duplicate name resolves to its first match, so renaming
+// a later twin rewrites nothing; an unreadable other database is
+// skipped rather than poisoning the rename, the wave76 rule
 export function updateProp(dbId: PageId, propId: string, change: (prop: PropDef) => PropDef): void {
-  updateDatabase(dbId, (database) => ({
-    ...database,
-    properties: database.properties.map((prop) => (prop.id === propId ? change(prop) : prop)),
-  }));
+  const database = databaseOf(dbId);
+  const before = database?.properties.find((prop) => prop.id === propId);
+  const after = before ? change(before) : null;
+  const renamed =
+    database && before && after && after.name !== before.name
+      ? database.properties.find(
+          (prop) => prop.name.trim().toLowerCase() === before.name.trim().toLowerCase(),
+        )?.id === propId
+      : false;
+  if (!database || !before || !after || !renamed) {
+    updateDatabase(dbId, (current) => ({
+      ...current,
+      properties: current.properties.map((prop) => (prop.id === propId ? (after ?? change(prop)) : prop)),
+    }));
+    return;
+  }
+  const oldName = before.name.trim().toLowerCase();
+  const matches = (value: string) => value.trim().toLowerCase() === oldName;
+  // in this database a rollup target names a prop here only when
+  // the relation it rolls up points back at this database
+  const rewriteHere = (source: string) =>
+    renameFormulaReferences(source, (fn, index, value) => {
+      if (fn === 'prop') return index === 0 && matches(value) ? after.name : null;
+      if (index === 0) return before.type === 'relation' && matches(value) ? after.name : null;
+      return null;
+    });
+  const rewriteWithTargets = (source: string, owner: DatabaseDef, ownerId: PageId) => {
+    let relationName: string | null = null;
+    return renameFormulaReferences(source, (fn, index, value) => {
+      if (fn !== 'rollup') return ownerId === dbId && index === 0 && matches(value) ? after.name : null;
+      if (index === 0) {
+        relationName = value;
+        return ownerId === dbId && before.type === 'relation' && matches(value) ? after.name : null;
+      }
+      if (index !== 1 || !matches(value) || relationName === null) return null;
+      const relation = owner.properties.find(
+        (prop) =>
+          prop.type === 'relation' && prop.name.trim().toLowerCase() === relationName!.trim().toLowerCase(),
+      );
+      return relation?.relation === dbId ? after.name : null;
+    });
+  };
+  const unreadable = getSession().unreadable;
+  const now = Date.now();
+  const extra: Command[] = Object.values(getState().pages).flatMap((page): Command[] => {
+    if (page.id === dbId || page.kind !== 'database' || !page.database || unreadable.has(page.id)) return [];
+    const properties = page.database.properties.map((prop) =>
+      prop.formula ? { ...prop, formula: rewriteWithTargets(prop.formula, page.database!, page.id) } : prop,
+    );
+    if (properties.every((prop, index) => prop.formula === page.database!.properties[index]?.formula))
+      return [];
+    return [{ type: 'database.set', id: page.id, now, database: { ...page.database, properties } }];
+  });
+  updateDatabase(
+    dbId,
+    (current) => ({
+      ...current,
+      properties: current.properties.map((prop) => {
+        const next = prop.id === propId ? after : prop;
+        return next.formula ? { ...next, formula: rewriteWithTargets(next.formula, current, dbId) } : next;
+      }),
+      ...(current.automations
+        ? {
+            automations: current.automations.map((item) =>
+              item.then.formula
+                ? { ...item, then: { ...item.then, formula: rewriteHere(item.then.formula) } }
+                : item,
+            ),
+          }
+        : {}),
+    }),
+    [],
+    extra,
+  );
 }
 
 export function updateView(dbId: PageId, viewId: string, change: (view: ViewDef) => ViewDef): void {

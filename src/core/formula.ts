@@ -783,3 +783,107 @@ export function computeFormula(
     return { value: null, error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+// wave82: prop("Name") and rollup("Relation", "Property", ...) bind
+// by name, so renaming a property has to rewrite the name literals
+// that pointed at it or the formula silently reads null. This walks
+// the source the way tokenize does — notes and text literals are
+// left alone, only a string literal standing as a direct argument
+// of prop()/rollup() is offered to decide, which returns the new
+// name or null to leave it. A computed name, prop(someLet), cannot
+// be followed and is left as written
+export function renameFormulaReferences(
+  source: string,
+  decide: (fn: 'prop' | 'rollup', index: number, value: string) => string | null,
+): string {
+  type Frame = { fn: 'prop' | 'rollup' | null; index: number; argStart: boolean };
+  const frames: Frame[] = [];
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const encode = (quote: string, value: string) => {
+    const close = quote === '“' ? '”' : quote;
+    const body = value
+      .replace(/\\/g, '\\\\')
+      .split(close)
+      .join(`\\${close}`)
+      .replace(/\n/g, '\\n')
+      .replace(/\t/g, '\\t');
+    return `${quote}${body}${close}`;
+  };
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i]!;
+    if (/\s/.test(char)) {
+      i++;
+      continue;
+    }
+    if (source.startsWith('/*', i)) {
+      const close = source.indexOf('*/', i + 2);
+      i = close < 0 ? source.length : close + 2;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === '“') {
+      const close = char === '“' ? '”' : char;
+      let value = '';
+      let j = i + 1;
+      for (; j < source.length && source[j] !== close; j++) {
+        if (source[j] === '\\' && j + 1 < source.length) {
+          j++;
+          value += source[j] === 'n' ? '\n' : source[j] === 't' ? '\t' : source[j];
+          continue;
+        }
+        value += source[j];
+      }
+      const frame = frames[frames.length - 1];
+      if (frame?.fn && frame.argStart && j < source.length) {
+        const next = decide(frame.fn, frame.index, value);
+        if (next !== null && next !== value) edits.push({ start: i, end: j + 1, text: encode(char, next) });
+      }
+      if (frame) frame.argStart = false;
+      i = j + 1;
+      continue;
+    }
+    if (/[\p{L}_]/u.test(char)) {
+      const match = /^[\p{L}_][\p{L}\p{N}_]*/u.exec(source.slice(i))!;
+      const name = match[0];
+      const j = i + name.length;
+      // a call opens a frame; x.prop(...) is a method call whose
+      // first argument is x, not a property name, so it stays generic
+      let k = j;
+      while (k < source.length && /\s/.test(source[k]!)) k++;
+      const before = source.slice(0, i).trimEnd();
+      if (source[k] === '(' && !before.endsWith('.')) {
+        frames.push({
+          fn: name === 'prop' || name === 'rollup' ? name : null,
+          index: 0,
+          argStart: true,
+        });
+        i = k + 1;
+        continue;
+      }
+      const frame = frames[frames.length - 1];
+      if (frame) frame.argStart = false;
+      i = j;
+      continue;
+    }
+    if (char === '(' || char === '[') {
+      frames.push({ fn: null, index: 0, argStart: true });
+    } else if (char === ')' || char === ']') {
+      frames.pop();
+      const frame = frames[frames.length - 1];
+      if (frame) frame.argStart = false;
+    } else if (char === ',') {
+      const frame = frames[frames.length - 1];
+      if (frame) {
+        frame.index++;
+        frame.argStart = true;
+      }
+    } else {
+      const frame = frames[frames.length - 1];
+      if (frame) frame.argStart = false;
+    }
+    i++;
+  }
+  let out = source;
+  for (const edit of edits.reverse()) out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  return out;
+}
