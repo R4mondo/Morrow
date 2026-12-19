@@ -3,7 +3,7 @@ import { newOption, rowsOf } from '../../../core/database';
 import type { DatabaseDef, PageId, PropDef, PropValue, SelectOption, ViewDef } from '../../../core/model';
 import { adoptRows } from '../../../core/properties';
 import { newId } from '../../platform/files';
-import { getState, run, runAll } from '../../workspace';
+import { getSession, getState, run, runAll } from '../../workspace';
 
 export function databaseOf(id: PageId): DatabaseDef | null {
   return getState().pages[id]?.database ?? null;
@@ -18,7 +18,19 @@ export function updateDatabase(
 ): boolean {
   const current = databaseOf(id);
   if (!current) return false;
-  const adopted = adoptRows(change(current), rowsOf(getState(), id), newId, addKeys);
+  // wave42: a row that could not be read is left out of adoption
+  // instead of poisoning the batch — the session guard refuses the
+  // whole runAll, so one locked row whose retained frontmatter
+  // matched the changed property used to block the database change
+  // itself, while the same change after a reload (locked rows load
+  // with no frontmatter) went through. Its frontmatter stays put
+  // and is adopted when the row is read again, and its values never
+  // teach the schema options or column types meanwhile (the wave34
+  // applySync / wave41 fill rule, applied at this one choke point
+  // so no caller can forget to pass a skip set)
+  const unreadable = getSession().unreadable;
+  const rows = rowsOf(getState(), id).filter((row) => !unreadable.has(row.id));
+  const adopted = adoptRows(change(current), rows, newId, addKeys);
   const now = Date.now();
   return runAll([
     { type: 'database.set', id, database: adopted.database, now },
