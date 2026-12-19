@@ -91,6 +91,22 @@ export function customEmojiList(): CustomEmoji[] {
   return emoji;
 }
 
+// every short name the folder already answers to, including files the load could not
+// show (unreadable, or past its cap): those names are taken all the same
+async function takenNames(): Promise<Set<string>> {
+  const taken = new Set(byName.keys());
+  try {
+    for (const file of (await desktop?.vault?.list(FOLDER)) ?? []) {
+      const ext = file.path.split('.').pop()?.toLowerCase() ?? '';
+      const name = TYPES[ext] ? emojiName(file.path.split('/').pop() ?? '') : '';
+      if (name) taken.add(name);
+    }
+  } catch {
+    // the loaded names still count
+  }
+  return taken;
+}
+
 // a picture added under a short name, a number after it when that name is taken
 export async function addCustomEmoji(file: File, wanted?: string): Promise<CustomEmoji | null> {
   await loadCustomEmoji();
@@ -99,16 +115,38 @@ export async function addCustomEmoji(file: File, wanted?: string): Promise<Custo
   const kind = TYPES[ext] ? ext : fromType;
   if (!kind || file.size > MAX_EMOJI_BYTES || !desktop?.vault) return null;
   const base = emojiName(wanted ?? file.name) || 'emoji';
-  let name = base;
-  for (let n = 2; byName.has(name); n++) name = `${base}_${n}`;
-  const path = `${FOLDER}/${name}.${kind}`;
-  await desktop.vault.createFile(path, await file.arrayBuffer());
-  await loadCustomEmoji(true);
-  return byName.get(name) ?? null;
+  const data = await file.arrayBuffer();
+  let taken = await takenNames();
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? '' : `_${n}`;
+    // the number must fit inside the 32 the name is read back with, or the picture
+    // lands under a name that truncates back onto the one it was numbered away from
+    const name = `${base.slice(0, 32 - suffix.length)}${suffix}`;
+    if (taken.has(name)) continue;
+    try {
+      await desktop.vault.createFile(`${FOLDER}/${name}.${kind}`, data);
+    } catch (error) {
+      // someone took the name between listing and creating: number past it, else fail
+      taken = await takenNames();
+      if (!taken.has(name)) throw error;
+      continue;
+    }
+    await loadCustomEmoji(true);
+    // created is created, even when the reload's cap leaves it out of the list
+    const path = `${FOLDER}/${name}.${kind}`;
+    return (
+      byName.get(name) ?? {
+        name,
+        path,
+        url: URL.createObjectURL(new Blob([data], { type: TYPES[kind] })),
+      }
+    );
+  }
 }
 
-export async function removeCustomEmoji(name: string): Promise<void> {
-  const item = byName.get(name);
+export async function removeCustomEmoji(name: string, path?: string): Promise<void> {
+  // two files can answer to one name; the one picked is the one removed
+  const item = path ? emoji.find((entry) => entry.path === path) : byName.get(name);
   if (!item) return;
   await desktop?.vault?.apply([{ op: 'delete', path: item.path }]);
   await loadCustomEmoji(true);

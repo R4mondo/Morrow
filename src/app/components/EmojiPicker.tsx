@@ -401,7 +401,7 @@ function MineGrid({ current, onPick }: { current: string | null; onPick: (icon: 
         {shown.map((item) => {
           const value = `${CUSTOM_PREFIX}${item.name}`;
           return (
-            <span key={item.name} className="emoji-mine">
+            <span key={item.path} className="emoji-mine">
               <button
                 type="button"
                 role="option"
@@ -418,7 +418,7 @@ function MineGrid({ current, onPick }: { current: string | null; onPick: (icon: 
                 className="emoji-mine-remove"
                 aria-label={t('emoji.removeMine', { name: item.name })}
                 title={t('emoji.removeMine', { name: item.name })}
-                onClick={() => void removeCustomEmoji(item.name)}
+                onClick={() => void removeCustomEmoji(item.name, item.path)}
               >
                 <X size={10} />
               </button>
