@@ -528,9 +528,9 @@ export class WorkspaceSession {
     // side; a target that could not be read is left alone rather than
     // refusing the whole batch
     if (snapshot.properties) {
-      const updates = backRelationUpdates(prior, this.state, [snapshot.pageId]).filter(
-        ({ id }) => !this.unreadable.has(id),
-      );
+      const updates = backRelationUpdates(prior, this.state, [snapshot.pageId], {
+        trashedRows: true,
+      }).filter(({ id }) => !this.unreadable.has(id));
       if (updates.length) {
         const now = Date.now();
         result = this.executeAll(

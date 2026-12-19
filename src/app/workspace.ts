@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Command } from '../core/commands';
 import { automationValues } from '../core/automations';
-import { backRelationUpdates, relationRenameUpdates } from '../core/backRelations';
+import { backRelationUpdates, reconcileBackRelations, relationRenameUpdates } from '../core/backRelations';
 import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
@@ -61,6 +61,7 @@ export function runAll(commands: Command[]): Result<WorkspaceState> {
     syncRelationRenames(prior, commands);
     syncWikiRenames(prior, commands);
     syncWikiMoves(prior, commands);
+    syncReconcile(commands);
     checkNames(commands);
   }
   return result;
@@ -117,14 +118,44 @@ function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
         // row's links already reach it
         command.type === 'page.duplicate'
         ? [command.newId]
-        : // wave34: an inserted row (import, backup restore) arrives
-          // with its relation values the same way
-          command.type === 'pages.insert'
+        : [],
+  );
+  // wave34: an inserted row (import, backup restore) arrives with its
+  // relation values the same way — except a trashed one, which stays
+  // unlinked until restored (wave35 reconciles it then). A property
+  // write on a trashed row is the opposite: it is a deliberate edit,
+  // so the other side follows it into the trash and back out
+  const inserted = commands.flatMap((command) =>
+    command.type === 'pages.insert' ? command.pages.map((page) => page.id) : [],
+  );
+  if (!ids.length && !inserted.length) return;
+  const updates = backRelationUpdates(prior, getState(), [...ids, ...inserted], {
+    trashedRows: new Set(ids),
+  });
+  if (!updates.length) return;
+  const now = Date.now();
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave35: a row arriving under a title relation values already name
+// dangling — restored, created, renamed to it, moved into the
+// database, inserted, duplicated — gets the back entries those
+// values imply, add-only; runs last so it sees the final titles
+function syncReconcile(commands: Command[]): void {
+  const ids = commands.flatMap((command) =>
+    command.type === 'page.restore' ||
+    command.type === 'page.create' ||
+    command.type === 'page.rename' ||
+    command.type === 'page.move'
+      ? [command.id]
+      : command.type === 'page.duplicate'
+        ? [command.newId]
+        : command.type === 'pages.insert'
           ? command.pages.map((page) => page.id)
           : [],
   );
   if (!ids.length) return;
-  const updates = backRelationUpdates(prior, getState(), ids);
+  const updates = reconcileBackRelations(getState(), ids);
   if (!updates.length) return;
   const now = Date.now();
   applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));

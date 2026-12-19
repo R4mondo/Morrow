@@ -1,4 +1,5 @@
 import { rowsOf } from './database';
+import { childrenOf } from './tree';
 import { displayTitle } from './model';
 import type { PageId, PageMeta, PropDef, PropValue, WorkspaceState } from './model';
 
@@ -32,11 +33,19 @@ export function backRelationUpdates(
   prior: WorkspaceState,
   next: WorkspaceState,
   rowIds: Iterable<PageId>,
+  options: { trashedRows?: boolean | ReadonlySet<PageId> } = {},
 ): Array<{ id: PageId; values: Record<string, PropValue> }> {
   const changes = new Map<PageId, Record<string, PropValue>>();
   for (const id of rowIds) {
     const row = next.pages[id];
-    if (!row || row.trashedAt !== null) continue;
+    // wave35: a property write on a trashed row (undo, snapshot
+    // restore) still moves the other side, the way a rename already
+    // rewrites trashed holders; only an inserted trashed row stays
+    // unlinked until it is restored
+    const trashedOk =
+      options.trashedRows === true ||
+      (options.trashedRows instanceof Set && options.trashedRows.has(id));
+    if (!row || (row.trashedAt !== null && !trashedOk)) continue;
     const name = displayTitle(row);
     // wave34: a batch can rename the row or its target alongside the
     // link change. The added/removed titles were written against the
@@ -61,7 +70,10 @@ export function backRelationUpdates(
       const added = after.filter((title) => !before.some((other) => same(other, title)));
       const removed = before.filter((title) => !after.some((other) => same(other, title)));
       if (!added.length && !removed.length) continue;
-      const targets = rowsOf(next, target);
+      // wave35: the other side follows even while trashed, so a link
+      // made or removed in the meantime is already right when it is
+      // restored instead of resurrecting the stale back value
+      const targets = childrenOf(next.pages, target, true);
       for (const other of targets) {
         if (other.id === id && target === row.parentId && back.id === prop.id) continue;
         const title = displayTitle(other);
@@ -73,8 +85,24 @@ export function backRelationUpdates(
         const adds = added.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
         const takes = removed.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
         if (!adds && !takes) continue;
+        // a live row carrying the same title is the one the value
+        // names; the trashed twin is left alone
+        if (
+          other.trashedAt !== null &&
+          targets.some(
+            (page) =>
+              page.id !== other.id &&
+              page.trashedAt === null &&
+              titles.some((candidate) => same(displayTitle(page), candidate)),
+          )
+        )
+          continue;
         const pending = changes.get(other.id) ?? {};
-        const current = titlesOf(pending[back.id] ?? other.properties[back.id]);
+        // a pending null is a deliberate emptying earlier in this
+        // batch, not an absence to fall through to the stored value
+        const current = titlesOf(
+          Object.hasOwn(pending, back.id) ? pending[back.id] : other.properties[back.id],
+        );
         const has = current.some((item) => names.some((candidate) => same(item, candidate)));
         const updated = adds
           ? has
@@ -83,6 +111,51 @@ export function backRelationUpdates(
           : current.filter((item) => !names.some((candidate) => same(item, candidate)));
         if (updated.length === current.length && adds === has) continue;
         changes.set(other.id, { ...pending, [back.id]: updated.length ? updated : null });
+      }
+    }
+  }
+  return [...changes].map(([id, values]) => ({ id, values }));
+}
+
+// wave35: a row that arrives under a title relation values already
+// name — restored from the trash, created, renamed to it, moved into
+// the database, inserted — resolves on the forward side at once, so
+// the missing back entries are filled in, and its own forward links
+// reach the other side the same way. Add-only, keeping what is there
+// (like fillBackRelation): a value naming a title two live rows carry
+// is ambiguous and reconciles neither.
+export function reconcileBackRelations(
+  state: WorkspaceState,
+  rowIds: Iterable<PageId>,
+): Array<{ id: PageId; values: Record<string, PropValue> }> {
+  const changes = new Map<PageId, Record<string, PropValue>>();
+  const add = (page: PageMeta, propId: string, title: string) => {
+    const pending = changes.get(page.id) ?? {};
+    const current = titlesOf(pending[propId] ?? page.properties[propId]);
+    if (current.some((item) => same(item, title))) return;
+    changes.set(page.id, { ...pending, [propId]: [...current, title] });
+  };
+  for (const id of rowIds) {
+    const row = state.pages[id];
+    if (!row || row.trashedAt !== null || !row.parentId) continue;
+    const name = displayTitle(row);
+    const nameUnique = !rowsOf(state, row.parentId).some(
+      (page) => page.id !== id && same(displayTitle(page), name),
+    );
+    for (const { prop, target, back } of twoWayProps(state, row)) {
+      const targets = rowsOf(state, target);
+      const titleUnique = (page: PageMeta) =>
+        !targets.some((other) => other.id !== page.id && same(displayTitle(other), displayTitle(page)));
+      const forward = titlesOf(row.properties[prop.id]);
+      for (const other of targets) {
+        if (other.id === id || !titleUnique(other)) continue;
+        if (forward.some((title) => same(title, displayTitle(other)))) add(other, back.id, name);
+        if (
+          nameUnique &&
+          titlesOf(other.properties[back.id]).some((title) => same(title, name)) &&
+          !forward.some((title) => same(title, displayTitle(other)))
+        )
+          add(row, prop.id, displayTitle(other));
       }
     }
   }
@@ -150,7 +223,7 @@ export function relationRenameUpdates(
         );
         if (keptByOther) continue;
         const pending = changes.get(holder.id) ?? {};
-        const current = pending[prop.id] ?? holder.properties[prop.id];
+        const current = Object.hasOwn(pending, prop.id) ? pending[prop.id] : holder.properties[prop.id];
         const titles = titlesOf(current);
         if (!titles.some((title) => same(title, oldName))) continue;
         const mapped = titles.map((title) => (same(title, oldName) ? newName : title));
