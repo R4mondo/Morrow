@@ -123,13 +123,23 @@ export function TimelineView({
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
       setDrag(null);
       // a click without a drag opens the row
       if (days === 0 && part === 'move') openPage(row.id);
       else if (days !== 0) save(row, shiftSpan(span, part, days));
     };
+    // the browser took the gesture over (touch scroll, interruption):
+    // end the drag writing nothing, like the app's other drags listen for
+    const cancel = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      setDrag(null);
+    };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   };
 
   const months: Array<{ label: string; left: number; width: number }> = [];
