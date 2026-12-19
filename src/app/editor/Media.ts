@@ -517,12 +517,37 @@ export function pastedSrc(src: string): string {
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
 }
 
+// the candidate addresses in a srcset, in order. a candidate is an address with no spaces in it,
+// then its size, then a comma, so a comma inside the address itself (the usual cdn transform form)
+// is part of the address and only a comma after the size separates candidates
+function srcsetUrls(set: string | null): string[] {
+  if (!set) return [];
+  const urls: string[] = [];
+  let rest = set;
+  while (rest.trim()) {
+    rest = rest.replace(/^[\s,]+/, '');
+    const address = /^\S+/.exec(rest)?.[0] ?? '';
+    if (!address) break;
+    rest = rest.slice(address.length);
+    if (address.endsWith(',')) {
+      urls.push(address.replace(/,+$/, ''));
+      continue;
+    }
+    urls.push(address);
+    const separator = rest.indexOf(',');
+    rest = separator < 0 ? '' : rest.slice(separator + 1);
+  }
+  return urls;
+}
+
 // the address of a pasted picture. pages that load pictures as they scroll keep a tiny stand in as its src
-// and the real one in data-src, and a picture in several sizes may have only srcset, its first is taken
+// and the real one in data-src, and a picture in several sizes may have only srcset, its first is taken.
+// a src that cannot travel (a blob address, a bare relative path) or one held in the address itself
+// counts as the stand in whenever a lazy or srcset address stands behind it
 const LAZY_SOURCES = ['data-src', 'data-original', 'data-lazy-src', 'data-actualsrc'];
 export function pastedImageSrc(element: HTMLElement): string | null {
   const src = pastedSrc(element.getAttribute('src') ?? '');
-  const placeholder = !src || /^data:image\/(gif|svg)/i.test(src);
+  const placeholder = !PASTED_IMAGE.test(src) || /^data:image\//i.test(src);
   const lazy = LAZY_SOURCES.map((name) => pastedSrc(element.getAttribute(name) ?? '')).find((value) =>
     /^https?:\/\//i.test(value),
   );
@@ -533,7 +558,8 @@ export function pastedImageSrc(element: HTMLElement): string | null {
       .map((child) => child.getAttribute('srcset')),
   ];
   const fromSet = sets
-    .map((set) => pastedSrc(set?.split(',')[0]?.trim().split(/\s+/)[0] ?? ''))
+    .flatMap(srcsetUrls)
+    .map(pastedSrc)
     .find((value) => /^https?:\/\//i.test(value));
   const chosen = placeholder ? (lazy ?? fromSet ?? src) : src;
   return chosen && PASTED_IMAGE.test(chosen) ? chosen : null;
