@@ -68,10 +68,11 @@ describe('wave98 lightbox wheel zoom', () => {
     expect(parseInt(zoom()!, 10)).toBeGreaterThanOrEqual(104);
   });
 
-  it('A4: a page-mode wheel up (deltaMode 2) zooms well past 1%', async () => {
+  it('A4: a page-mode wheel up (deltaMode 2) zooms like a pixel notch', async () => {
     await open();
     await wheel({ deltaY: -1, deltaMode: 2 });
-    expect(parseInt(zoom()!, 10)).toBeGreaterThan(150);
+    // wave99: one page notch is one notch (+13%), not a jump by stage height
+    expect(zoom()).toBe('113%');
   });
 
   it('B1: a pixel wheel up zooms in by deltaY/8 (existing behaviour)', async () => {

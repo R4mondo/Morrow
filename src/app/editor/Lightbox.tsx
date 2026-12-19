@@ -53,7 +53,7 @@ export function Lightbox({
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  // the wheel and a pinch on a touchpad, which arrives as the wheel with ctrl held, zoom in steps of 1%
+  // the wheel and a pinch on a touchpad, which arrives as the wheel with ctrl held, zoom a step at a time
   useEffect(() => {
     const element = stage.current;
     if (!element) return;
@@ -62,8 +62,10 @@ export function Lightbox({
       if (!event.deltaY) return;
       event.preventDefault();
       // deltaY may arrive in lines or pages rather than pixels (Firefox);
-      // bring it back to pixels so a notch zooms the same either way
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight || window.innerHeight : 1;
+      // bring it back to pixels so a notch zooms the same either way. A page
+      // notch counts as one pixel notch, not the whole stage height, or a
+      // single notch would jump straight to the zoom limit
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
       const pixels = event.deltaY * unit;
       const step = Math.max(1, Math.round(Math.abs(pixels) / (event.ctrlKey ? 2 : 8)));
       setZoom((current) => clamp(current + (pixels < 0 ? step : -step)));
