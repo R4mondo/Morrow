@@ -427,6 +427,17 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
   for (const node of data.nodes) {
     if (node.type === 'group') continue;
     if (node.type === 'drawing') {
+      // ink is clipped to the node's box, as on the canvas, where the
+      // drawing's svg is the node's size and overflow: hidden wins the
+      // cascade for it: points a hand-edited file put outside the box
+      // (readStrokes keeps any finite pair), or caps spilling past it
+      // after a shrink scaled the points but not the stroke width, are
+      // not shown there and must not paint into the picture either,
+      // over neighbouring cards or up to the picture's edge (wave69
+      // ④, wave74)
+      context.save();
+      roundedRect(context, node.x, node.y, node.width, node.height, 10);
+      context.clip();
       for (const stroke of node.strokes) {
         context.strokeStyle = colourOf(stroke.color, text);
         context.globalAlpha = stroke.highlighter ? 0.35 : 1;
@@ -443,6 +454,7 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
         context.stroke();
         context.globalAlpha = 1;
       }
+      context.restore();
       continue;
     }
     const color = node.color ? colourOf(node.color, border) : null;
