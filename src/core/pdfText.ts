@@ -22,8 +22,16 @@ interface Line {
 const BULLET = /^[•●▪◦‣∙·\-–*]\s+/;
 const NUMBERED = /^\d{1,3}[.)]\s+/;
 
+// pdf words are literal text: escape everything the markdown reader would
+// turn into formatting (strike, highlight, math, entities, a rule of dashes),
+// the same set serialize.ts escapes for a page's own words
 function escapeText(text: string): string {
-  return text.replace(/([\\`*_[\]<>])/g, '\\$1').replace(/^(#{1,6}\s|>\s|\d+\.\s)/, '\\$1');
+  return text
+    .replace(/([\\`*_[\]<>$])/g, '\\$1')
+    .replace(/~~/g, '\\~\\~')
+    .replace(/==/g, '\\=\\=')
+    .replace(/&(?=#?\w+;)/g, '\\&')
+    .replace(/^(#{1,6}\s|>\s|\d+\.\s|-{3,}\s*$)/, '\\$1');
 }
 
 function linesOf(items: PdfTextItem[]): Line[] {
