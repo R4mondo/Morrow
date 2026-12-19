@@ -13,6 +13,13 @@ const PRESETS: Record<string, string> = {
 const MARGIN = 40;
 // a canvas larger than this is drawn smaller, so the picture stays a size any app opens
 const MAX_SIDE = 8000;
+const FONT = '-apple-system, "Segoe UI", Inter, sans-serif';
+// the label fonts, shared by the bounds measure and the draw so the two
+// can never disagree about how wide a label is (wave72)
+const GROUP_LABEL_FONT = `600 15px ${FONT}`;
+const EDGE_LABEL_FONT = `13px ${FONT}`;
+// breathing room kept around a label that reaches past the margin
+const LABEL_PAD = 10;
 
 export interface CanvasImageOptions {
   // the title of a page a card shows, and its text under the title
@@ -40,18 +47,62 @@ export function tintOf(color: string, alpha: string): string {
   return color.length === 9 ? `${color.slice(0, 7)}${alpha}` : `${color}${alpha}`;
 }
 
+// how wide a label draws in a font: measured on a real canvas where one
+// exists, estimated on the safe side where none does (tests, no web view)
+export type MeasureLabel = (text: string, font: string) => number;
+
+let measureContext: CanvasRenderingContext2D | null | undefined;
+const defaultMeasure: MeasureLabel = (text, font) => {
+  if (measureContext === undefined) {
+    measureContext =
+      typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  }
+  if (!measureContext) return estimateLabelWidth(text, font);
+  measureContext.font = font;
+  return measureContext.measureText(text).width;
+};
+
+// a grapheme at a full em, wide ones a little more: wider than any real
+// glyph in these fonts, so an estimate only ever adds picture, never clips
+function estimateLabelWidth(text: string, font: string): number {
+  const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 13);
+  const wide =
+    /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+  const pieces = graphemeSegmenter
+    ? [...graphemeSegmenter.segment(text)].map((part) => part.segment)
+    : [...text];
+  return pieces.reduce((sum, piece) => sum + size * (wide.test(piece) ? 1.1 : 1), 0);
+}
+
 // the area everything on the canvas covers
-export function canvasBounds(data: CanvasData): { x: number; y: number; width: number; height: number } {
+export function canvasBounds(
+  data: CanvasData,
+  measure: MeasureLabel = defaultMeasure,
+): { x: number; y: number; width: number; height: number } {
   if (data.nodes.length === 0) return { x: 0, y: 0, width: 400, height: 300 };
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
   let bottom = -Infinity;
+  // label rectangles as drawn, unioned with the margin box below: a group
+  // label runs nowrap from its group's left edge and an edge label sits
+  // centred on its curve, so either can reach past the margin and be
+  // clipped from the picture while the canvas shows it whole (wave69
+  // ①②, wave72). a label inside the margin changes nothing
+  const labels: { left: number; top: number; right: number; bottom: number }[] = [];
   for (const node of data.nodes) {
     left = Math.min(left, node.x);
     top = Math.min(top, node.y);
     right = Math.max(right, node.x + node.width);
     bottom = Math.max(bottom, node.y + node.height);
+    if (node.type === 'group' && node.label) {
+      labels.push({
+        left: node.x + 4 - LABEL_PAD,
+        top: node.y - 6 - 15 - LABEL_PAD,
+        right: node.x + 4 + measure(node.label, GROUP_LABEL_FONT) + LABEL_PAD,
+        bottom: node.y - 6 + LABEL_PAD,
+      });
+    }
   }
   // an edge leaving from an outer side bends past its cards by more than
   // the margin, so its control points count towards the area too; the
@@ -61,17 +112,45 @@ export function canvasBounds(data: CanvasData): { x: number; y: number; width: n
     const from = byId.get(edge.fromNode);
     const to = byId.get(edge.toNode);
     if (!from || !to) continue;
-    const { c1, c2 } = edgeCurve(from, to, edge);
+    const { a, b, c1, c2 } = edgeCurve(from, to, edge);
     left = Math.min(left, c1.x, c2.x);
     top = Math.min(top, c1.y, c2.y);
     right = Math.max(right, c1.x, c2.x);
     bottom = Math.max(bottom, c1.y, c2.y);
+    if (edge.label) {
+      const mid = edgeMidpoint(a, b, c1, c2);
+      const half = (measure(edge.label, EDGE_LABEL_FONT) + 12) / 2 + LABEL_PAD;
+      labels.push({
+        left: mid.x - half,
+        top: mid.y - 11 - LABEL_PAD,
+        right: mid.x + half,
+        bottom: mid.y + 11 + LABEL_PAD,
+      });
+    }
   }
+  let boxLeft = left - MARGIN;
+  let boxTop = top - MARGIN;
+  let boxRight = right + MARGIN;
+  let boxBottom = bottom + MARGIN;
+  for (const label of labels) {
+    boxLeft = Math.min(boxLeft, label.left);
+    boxTop = Math.min(boxTop, label.top);
+    boxRight = Math.max(boxRight, label.right);
+    boxBottom = Math.max(boxBottom, label.bottom);
+  }
+  return { x: boxLeft, y: boxTop, width: boxRight - boxLeft, height: boxBottom - boxTop };
+}
+
+// the point halfway along an edge's curve, where its label sits
+function edgeMidpoint(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c1: { x: number; y: number },
+  c2: { x: number; y: number },
+): { x: number; y: number } {
   return {
-    x: left - MARGIN,
-    y: top - MARGIN,
-    width: right - left + MARGIN * 2,
-    height: bottom - top + MARGIN * 2,
+    x: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x,
+    y: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y,
   };
 }
 
@@ -283,7 +362,7 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
   const border = options.dark ? '#3a3a3a' : '#e3e2de';
   context.fillStyle = options.dark ? '#191919' : '#f7f6f3';
   context.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
-  const font = '-apple-system, "Segoe UI", Inter, sans-serif';
+  const font = FONT;
 
   // groups first, behind everything else
   for (const node of data.nodes.filter((item) => item.type === 'group')) {
@@ -299,7 +378,7 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
     context.setLineDash([]);
     if (node.type === 'group' && node.label) {
       context.fillStyle = color;
-      context.font = `600 15px ${font}`;
+      context.font = GROUP_LABEL_FONT;
       context.textBaseline = 'bottom';
       context.fillText(node.label, node.x + 4, node.y - 6);
     }
@@ -332,11 +411,8 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
     if (edge.toEnd !== 'none') arrow(b, c2);
     if (edge.fromEnd === 'arrow') arrow(a, c1);
     if (edge.label) {
-      const mid = {
-        x: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x,
-        y: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y,
-      };
-      context.font = `13px ${font}`;
+      const mid = edgeMidpoint(a, b, c1, c2);
+      context.font = EDGE_LABEL_FONT;
       const width = context.measureText(edge.label).width + 12;
       context.fillStyle = options.dark ? '#191919' : '#f7f6f3';
       context.fillRect(mid.x - width / 2, mid.y - 11, width, 22);
