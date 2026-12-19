@@ -461,6 +461,14 @@ function proposeCreate(state: WorkspaceState, input: Record<string, unknown>): P
     before: '',
     after: pageMarkdown(state, doc),
     apply: async () => {
+      // wave58: the parent may have locked since this was proposed;
+      // the session guard does not check a create's parent
+      if (parent) {
+        const current = getState().pages[parent.id];
+        if (!current || isEffectivelyTrashed(getState().pages, current.id))
+          throw new Error('The parent page is no longer there. Nothing was changed.');
+        guarded(current);
+      }
       const id = newId();
       const result = run({
         type: 'page.create',
@@ -490,6 +498,11 @@ function proposeTrash(state: WorkspaceState, input: Record<string, unknown>): Pr
     before: found.kind === 'page' ? pageMarkdown(state, state.docs[found.id]) : '',
     after: '',
     apply: async () => {
+      // wave58: re-guard at apply, as in proposeChange
+      const current = getState().pages[found.id];
+      if (!current || isEffectivelyTrashed(getState().pages, current.id))
+        throw new Error('The page is no longer there. Nothing was changed.');
+      guarded(current);
       const result = run({ type: 'page.trash', id: found.id, now: Date.now() });
       if (!result.ok) throw new Error(result.error);
       return {
@@ -539,6 +552,12 @@ function proposeChange(state: WorkspaceState, tool: string, input: Record<string
     before,
     after: pageMarkdown(state, doc),
     apply: async () => {
+      // wave58: the page may have locked since this was proposed,
+      // with its doc untouched; re-guard before writing
+      const current = getState().pages[found.id];
+      if (!current || isEffectivelyTrashed(getState().pages, current.id))
+        throw new Error('The page is no longer there. Nothing was changed.');
+      writable(current);
       // the page changed since this was proposed, so the proposal no longer fits it
       if (getState().docs[found.id] !== original)
         throw new Error('The page changed in the meantime. Read it again before changing it.');

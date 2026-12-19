@@ -20,6 +20,7 @@ import type { ScannedFile, ScannedFolder, VaultScan, RegistryEntry } from '../co
 import { linkTargets, placePages } from '../core/vault/layout';
 import type { Placement } from '../core/vault/layout';
 import { composeFrontmatter, managedFrontmatter, renderPageText } from '../core/vault/pageFile';
+import { splitFrontmatter } from '../core/vault/frontmatter';
 import type { PageSource } from '../core/vault/pageFile';
 import {
   basename,
@@ -46,6 +47,17 @@ const MAX_DEPTH = 64;
 const MAX_FILES = 200_000;
 const MAX_TEXT_BYTES = 32 * 1024 * 1024;
 const TEMP_PREFIX = '.morrow-tmp-';
+
+// wave58: tool content is a page body, never frontmatter — the same
+// rule the assistant applies to whole-body markdown. Written verbatim
+// under an empty managed block, a leading --- block became the file's
+// real frontmatter on reload: Status landed as a database property,
+// kind/tags/classification as managed fields, and a non-map block
+// bricked the page unreadable.
+const bodyOf = (content: string): string => {
+  const split = splitFrontmatter(content);
+  return split.head ? split.body : content;
+};
 
 export class McpVaultManager {
   private state: WorkspaceState = { pages: {}, docs: {} };
@@ -256,16 +268,19 @@ export class McpVaultManager {
       );
     }
     if (page.kind === 'database') {
-      throw new Error(
-        `"${displayTitle(page)}" is a database, only its row pages can be changed over MCP.`,
-      );
+      throw new Error(`"${displayTitle(page)}" is a database, only its row pages can be changed over MCP.`);
     }
     return page;
   }
 
   public listPages(parentId?: string | null): PageMeta[] {
-    const targetParent = parentId ? (this.resolvePage(parentId)?.id ?? null) : null;
-    return childrenOf(this.state.pages, targetParent);
+    // wave58: an unknown or trashed parent is not the root — falling
+    // back listed the whole top level to a caller naming a page that
+    // is not addressable, where every other tool refuses
+    if (!parentId) return childrenOf(this.state.pages, null);
+    const parent = this.resolvePage(parentId);
+    if (!parent) throw new Error(`Parent page "${parentId}" not found in vault.`);
+    return childrenOf(this.state.pages, parent.id);
   }
 
   public readPage(identifier: string): { page: PageMeta; markdown: string; path: string } {
@@ -329,7 +344,8 @@ export class McpVaultManager {
 
     const id = randomUUID().slice(0, 8);
     const now = Date.now();
-    const doc = params.content ? markdownToDoc(params.content) : emptyDoc();
+    const content = params.content ? bodyOf(params.content) : undefined;
+    const doc = content ? markdownToDoc(content) : emptyDoc();
 
     const command: Command = {
       type: 'page.create',
@@ -360,7 +376,7 @@ export class McpVaultManager {
     }
 
     try {
-      await this.writePageFile(id, params.content ?? '');
+      await this.writePageFile(id, content ?? '');
     } catch (error) {
       this.restore(checkpoint);
       throw error;
@@ -381,7 +397,8 @@ export class McpVaultManager {
     this.writable(page);
 
     const now = Date.now();
-    const doc = markdownToDoc(params.content);
+    const content = bodyOf(params.content);
+    const doc = markdownToDoc(content);
 
     const command: Command = {
       type: 'page.setDoc',
@@ -410,7 +427,7 @@ export class McpVaultManager {
     }
 
     try {
-      await this.writePageFile(page.id, params.content);
+      await this.writePageFile(page.id, content);
     } catch (error) {
       this.restore(checkpoint);
       throw error;
@@ -652,7 +669,9 @@ export class McpVaultManager {
       const info = await lstat(current).catch(() => null);
       if (!info) return;
       if (info.isSymbolicLink() || !info.isDirectory())
-        throw new Error(`"${relative.split(path.sep).join('/')}" passes through a link or file, so it was left untouched.`);
+        throw new Error(
+          `"${relative.split(path.sep).join('/')}" passes through a link or file, so it was left untouched.`,
+        );
     }
   }
 
