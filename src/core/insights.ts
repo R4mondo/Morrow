@@ -48,10 +48,17 @@ export function activityWeeks(
 // daily notes written on this date in earlier years, or a month ago when there are none
 export function onThisDay(state: WorkspaceState, today: Date): PageMeta[] {
   const key = dateKey(today);
-  const daily = livePages(state.pages).filter((page) => page.dailyDate && page.dailyDate !== key);
+  const daily = livePages(state.pages).filter((page) => page.dailyDate && page.dailyDate < key);
   const sameDay = daily.filter((page) => page.dailyDate!.slice(5) === key.slice(5));
   if (sameDay.length) return sameDay.sort((a, b) => b.dailyDate!.localeCompare(a.dailyDate!));
-  const monthAgo = new Date(today.getFullYear(), today.getMonth() - 1, today.getDate());
+  // clamp to last month's length: Mar 31 a month ago is Feb 28/29, and
+  // letting Date overflow would land on Mar 3, inside the current month
+  const lastMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+  const monthAgo = new Date(
+    today.getFullYear(),
+    today.getMonth() - 1,
+    Math.min(today.getDate(), lastMonthDays),
+  );
   return daily.filter((page) => page.dailyDate === dateKey(monthAgo));
 }
 
