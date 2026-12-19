@@ -115,19 +115,19 @@ export function PageProperties({
               title={key}
               onClick={(event) => setExtraMenu({ key, anchor: event.currentTarget })}
             >
-              <PropIcon type={extraType(page.extra[key], chosenTypes[key])} />
+              <PropIcon type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])} />
               <span>{key}</span>
             </button>
           ) : (
             <span className="row-prop-name" title={key}>
-              <PropIcon type={extraType(page.extra[key], chosenTypes[key])} />
+              <PropIcon type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])} />
               <span>{key}</span>
             </span>
           )}
           <span className="row-prop-value">
             <ExtraValue
               propKey={key}
-              type={extraType(page.extra[key], chosenTypes[key])}
+              type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])}
               label={t('properties.valueOf', { key, title: displayTitle(page) })}
               value={page.extra[key]}
               editable={editable}
@@ -225,7 +225,7 @@ export function PageProperties({
           entries={extraMenuEntries(
             extraMenu.key,
             page.extra[extraMenu.key],
-            chosenTypes[extraMenu.key],
+            chosenTypes[extraMenu.key.toLowerCase()],
             (value) => {
               const { key } = extraMenu;
               if (value === undefined) {
