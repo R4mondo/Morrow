@@ -214,7 +214,11 @@ export function setActivePane(pane: PaneId): void {
 export function showInMain(hash: string, replace = false): void {
   if (window.location.hash === hash) return;
   const place = (value: string) => (value || '#/').split('?')[0];
-  if (!replace && activeTab().pinned && place(hash) !== place(activeTab().hash)) {
+  // wave84: replace counts too — the start page replaces its way to
+  // today's note, and that must not rewrite a pinned tab's place;
+  // a same-place replace (search text, a deck, clearing find) still
+  // refines the pinned tab in place
+  if (activeTab().pinned && place(hash) !== place(activeTab().hash)) {
     openTab(hash);
     return;
   }
@@ -302,7 +306,12 @@ export function openTab(hash = '#/', options: { background?: boolean } = {}): vo
     now.tabs.findIndex((item) => item.id === now.active),
   );
   const tabs = [...now.tabs];
-  tabs.splice(index + 1, 0, tab);
+  // wave84: beside the tab it came from, but never inside the pinned
+  // block — pinned tabs come first (pinnedFirst), a new tab opened
+  // from one lands after the last of them
+  let at = index + 1;
+  while (at < tabs.length && tabs[at]!.pinned) at++;
+  tabs.splice(at, 0, tab);
   if (options.background) {
     backgroundRun = { from: now.active, last: tab.id };
     set({ ...now, tabs });
