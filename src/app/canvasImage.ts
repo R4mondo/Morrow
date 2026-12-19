@@ -149,6 +149,30 @@ function startsRightToLeft(text: string): boolean {
   return first !== undefined && /[֐-ࣿיִ-﷿ﹰ-ﻼ]/.test(first);
 }
 
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+function firstGrapheme(text: string): string {
+  if (graphemeSegmenter) return graphemeSegmenter.segment(text)[Symbol.iterator]().next().value!.segment;
+  return [...text][0] ?? '';
+}
+
+// the longest run of whole graphemes from the start of text that fits the
+// room, or '' when even the first grapheme does not
+function takeGraphemes(context: CanvasRenderingContext2D, text: string, room: number): string {
+  let taken = '';
+  const pieces = graphemeSegmenter
+    ? [...graphemeSegmenter.segment(text)].map((part) => part.segment)
+    : [...text];
+  for (const piece of pieces) {
+    if (context.measureText(taken + piece).width > room) break;
+    taken += piece;
+  }
+  return taken;
+}
+
 // blocks one under the other, each wrapped to the width, as many lines as fit the height
 function drawBlocks(
   context: CanvasRenderingContext2D,
@@ -175,10 +199,41 @@ function drawBlocks(
     };
     for (const word of block.text.split(/\s+/)) {
       const next = current ? `${current} ${word}` : word;
-      if (context.measureText(next).width > width && current) {
+      if (context.measureText(next).width <= width) {
+        current = next;
+        continue;
+      }
+      if (context.measureText(word).width <= width) {
         flush();
         current = word;
-      } else current = next;
+        continue;
+      }
+      // a word wider than the card breaks across lines, as it does on the
+      // canvas under overflow-wrap: anywhere, instead of running whole
+      // under the card's clip and losing its tail from the picture
+      // (wave69 ③, wave71). it fills the rest of the current line first,
+      // and breaks between graphemes so combining marks and joined emoji
+      // are never split
+      let rest = word;
+      while (rest) {
+        const prefix = current ? `${current} ` : '';
+        const room = width - context.measureText(prefix).width;
+        if (context.measureText(rest).width <= room) {
+          current = prefix + rest;
+          break;
+        }
+        const chunk = takeGraphemes(context, rest, room);
+        if (!chunk && current) {
+          flush();
+          continue;
+        }
+        // a single grapheme wider than the card still goes down whole;
+        // the clip takes it as it did before, but the loop moves on
+        const piece = chunk || firstGrapheme(rest);
+        current = prefix + piece;
+        rest = rest.slice(piece.length);
+        if (rest) flush();
+      }
     }
     flush();
     if (top >= bottom) break;
