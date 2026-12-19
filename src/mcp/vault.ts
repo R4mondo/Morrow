@@ -329,6 +329,13 @@ export class McpVaultManager {
     parent?: string | null;
     tags?: string[];
   }): Promise<{ page: PageMeta; path: string }> {
+    // wave59: the manager is long-lived while the app keeps writing
+    // the same vault — reload before mutating, or a page encrypted,
+    // edited, created or deleted after open is overwritten,
+    // resurrected or clobbered from stale state (wave21 guard and
+    // the desktop expect/history口径). Own writes are on disk, so
+    // ids stay stable through the registry.
+    await this.reload();
     const title = params.title.trim();
     if (!title) throw new Error('Page title cannot be empty.');
 
@@ -390,6 +397,13 @@ export class McpVaultManager {
     page: string;
     content: string;
   }): Promise<{ page: PageMeta; path: string }> {
+    // wave59: the manager is long-lived while the app keeps writing
+    // the same vault — reload before mutating, or a page encrypted,
+    // edited, created or deleted after open is overwritten,
+    // resurrected or clobbered from stale state (wave21 guard and
+    // the desktop expect/history口径). Own writes are on disk, so
+    // ids stay stable through the registry.
+    await this.reload();
     const page = this.resolvePage(params.page);
     if (!page) {
       throw new Error(`Page "${params.page}" not found.`);
@@ -439,6 +453,13 @@ export class McpVaultManager {
     page: string;
     content: string;
   }): Promise<{ page: PageMeta; path: string }> {
+    // wave59: the manager is long-lived while the app keeps writing
+    // the same vault — reload before mutating, or a page encrypted,
+    // edited, created or deleted after open is overwritten,
+    // resurrected or clobbered from stale state (wave21 guard and
+    // the desktop expect/history口径). Own writes are on disk, so
+    // ids stay stable through the registry.
+    await this.reload();
     const existing = this.readPage(params.page);
     const newContent = existing.markdown.trim()
       ? `${existing.markdown.trimEnd()}\n\n${params.content.trimStart()}`
@@ -448,6 +469,13 @@ export class McpVaultManager {
   }
 
   public async trashPage(identifier: string): Promise<PageMeta> {
+    // wave59: the manager is long-lived while the app keeps writing
+    // the same vault — reload before mutating, or a page encrypted,
+    // edited, created or deleted after open is overwritten,
+    // resurrected or clobbered from stale state (wave21 guard and
+    // the desktop expect/history口径). Own writes are on disk, so
+    // ids stay stable through the registry.
+    await this.reload();
     const page = this.resolvePage(identifier);
     if (!page) {
       throw new Error(`Page "${identifier}" not found.`);
@@ -534,6 +562,13 @@ export class McpVaultManager {
   }
 
   public async todaysNote(): Promise<{ page: PageMeta; markdown: string; path: string }> {
+    // wave59: the manager is long-lived while the app keeps writing
+    // the same vault — reload before mutating, or a page encrypted,
+    // edited, created or deleted after open is overwritten,
+    // resurrected or clobbered from stale state (wave21 guard and
+    // the desktop expect/history口径). Own writes are on disk, so
+    // ids stay stable through the registry.
+    await this.reload();
     const today = new Date();
     const key = dateKey(today);
     const existing = findDailyNote(this.state, key);
