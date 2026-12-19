@@ -239,7 +239,11 @@ export function ensureToday(date = new Date()): PageId | null {
   const id = newId();
   const siblings = childrenOf(getState().pages, journal.id);
   const title = dailyTitle(date, dateLocale());
-  const template = dailyTemplate(getState());
+  // wave44: a daily template that cannot be read contributes
+  // nothing — locked in-session its retained fields would leak into
+  // every new daily note, locked at load it silently made empty ones
+  const found = dailyTemplate(getState());
+  const template = found && !getSession().unreadable.has(found.id) ? found : null;
   const templateDoc = template ? getState().docs[template.id] : undefined;
   const result = run({
     type: 'page.create',
@@ -363,7 +367,7 @@ function carryTemplateFields(
   const state = getState();
   const page = state.pages[pageId];
   const template = state.pages[templateId];
-  if (!page || !template) return;
+  if (!page || !template || getSession().unreadable.has(templateId)) return;
   const now = Date.now();
   const fill = (value: unknown): unknown =>
     typeof value === 'string' ? fillTemplate(value, values) : Array.isArray(value) ? value.map(fill) : value;
@@ -396,6 +400,10 @@ function carryTemplateFields(
 // a new page that starts as a copy of a template, with its date and title fields filled in
 // an empty page takes on a template, its text and its icon and tags where it has none of its own
 export function applyTemplateTo(pageId: PageId, templateId: PageId): boolean {
+  // wave44: an unreadable template has no doc to apply — the empty
+  // fallback would overwrite the target, and its retained fields
+  // would leak into it (duplicatePage is guarded the same way)
+  if (getSession().unreadable.has(templateId)) return false;
   commitEditors();
   const state = getState();
   const page = state.pages[pageId];
@@ -416,6 +424,7 @@ export function applyTemplateTo(pageId: PageId, templateId: PageId): boolean {
 }
 
 export function createFromTemplate(templateId: PageId, parentId: PageId | null): PageId | null {
+  if (getSession().unreadable.has(templateId)) return null;
   const state = getState();
   const template = state.pages[templateId];
   if (!template) return null;
@@ -458,6 +467,10 @@ export function createRowFromTemplate(
   templateId: PageId,
   values: Record<string, PropValue> = {},
 ): PageId | null {
+  // wave44: neither side may be unreadable — a locked template
+  // leaks its retained values into the row, and options taught to
+  // an unreadable database dangle when its set is refused
+  if (getSession().unreadable.has(templateId) || getSession().unreadable.has(dbId)) return null;
   const id = newId();
   if (!run({ type: 'page.create', id, parentId: dbId, now: Date.now(), properties: values }).ok) return null;
   applyTemplateTo(id, templateId);
@@ -489,7 +502,10 @@ export function createRowFromTemplate(
 export function saveAsTemplate(id: PageId): void {
   const state = getState();
   const page = state.pages[id];
-  if (!page) return;
+  // wave44: a page that cannot be read must not be copied into a
+  // plaintext template — locked in-session its retained frontmatter
+  // and row values would leak, locked at load the copy was empty
+  if (!page || getSession().unreadable.has(id)) return;
   const container = findTemplatesPage(state)?.id ?? createTemplatesPageQuietly();
   if (!container) return;
   const copy = newId();
