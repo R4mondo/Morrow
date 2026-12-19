@@ -23,6 +23,9 @@ export function updateDatabase(
   id: PageId,
   change: (database: DatabaseDef) => DatabaseDef,
   addKeys: string[] = [],
+  // schema writes to other databases that belong to the same step,
+  // such as unlinking the other side of a two-way pair (wave78)
+  extra: Command[] = [],
 ): boolean {
   const current = databaseOf(id);
   if (!current) return false;
@@ -49,6 +52,7 @@ export function updateDatabase(
       extra: row.extra,
       now,
     })),
+    ...extra,
   ]).ok;
 }
 
@@ -56,6 +60,11 @@ export function updateDatabase(
 export function addColumnsFromPages(id: PageId, keys: string[]): boolean {
   return updateDatabase(id, (database) => database, keys);
 }
+
+const stripBackProp = (item: PropDef): PropDef => {
+  const { backProp: _old, ...rest } = item;
+  return rest;
+};
 
 // changing a property's type converts every row's value in the same
 // batch as the schema change; converting to a select kind learns the
@@ -103,10 +112,6 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
     prop.type === 'relation' && type !== 'relation' && prop.relation && prop.backProp
       ? { target: prop.relation, backId: prop.backProp }
       : null;
-  const stripBack = (item: PropDef): PropDef => {
-    const { backProp: _old, ...rest } = item;
-    return rest;
-  };
   const targetDb =
     endingPair && endingPair.target !== dbId && !unreadable.has(endingPair.target)
       ? databaseOf(endingPair.target)
@@ -122,7 +127,7 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
             database: {
               ...targetDb,
               properties: targetDb.properties.map((item) =>
-                item.id === endingPair.backId ? stripBack(item) : item,
+                item.id === endingPair.backId ? stripBackProp(item) : item,
               ),
             },
           },
@@ -139,7 +144,7 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
           item.id === prop.id
             ? next
             : endingPair && endingPair.target === dbId && item.id === endingPair.backId
-              ? stripBack(item)
+              ? stripBackProp(item)
               : item,
         ),
       },
@@ -152,6 +157,68 @@ export function changePropType(dbId: PageId, propId: string, type: PropType): bo
       values: { [prop.id]: convertValue(prop, next, row.properties[prop.id] ?? null) },
     })),
   ]).ok;
+}
+
+// deleting a property also takes it out of every view and
+// automation that used it. wave78: it used to leave the other
+// side of a two-way pair pointing back at a prop that no longer
+// exists — its TwoWay switch still read on, edits there synced
+// nowhere (the wave77 change-type hole on the delete path) — and
+// it rebuilt the database from properties and views alone,
+// wiping automations, uniqueNames and titleName. Ending a
+// pairing unlinks the other side in this same batch, whichever
+// side is deleted and even when only that side still carries the
+// pointer; a side repointed at another prop is left alone, and
+// an unreadable database is skipped rather than poisoning the
+// delete, the wave76/77 rule
+export function deleteProp(dbId: PageId, propId: string): boolean {
+  if (!databaseOf(dbId)?.properties.some((item) => item.id === propId)) return false;
+  const unreadable = getSession().unreadable;
+  const now = Date.now();
+  const unlink: Command[] = Object.values(getState().pages).flatMap((page): Command[] => {
+    if (page.id === dbId || page.kind !== 'database' || !page.database || unreadable.has(page.id)) return [];
+    if (!page.database.properties.some((item) => item.backProp === propId && item.relation === dbId))
+      return [];
+    return [
+      {
+        type: 'database.set',
+        id: page.id,
+        now,
+        database: {
+          ...page.database,
+          properties: page.database.properties.map((item) =>
+            item.backProp === propId && item.relation === dbId ? stripBackProp(item) : item,
+          ),
+        },
+      },
+    ];
+  });
+  return updateDatabase(
+    dbId,
+    (current) => ({
+      ...current,
+      properties: current.properties
+        .filter((item) => item.id !== propId)
+        .map((item) => (item.backProp === propId && item.relation === dbId ? stripBackProp(item) : item)),
+      views: current.views.map((item) => ({
+        ...item,
+        filters: item.filters.filter((rule) => rule.prop !== propId),
+        sorts: item.sorts.filter((sort) => sort.prop !== propId),
+        hidden: item.hidden.filter((id) => id !== propId),
+        groupBy: item.groupBy === propId ? null : item.groupBy,
+        dateProp: item.dateProp === propId ? null : item.dateProp,
+      })),
+      ...(current.automations
+        ? {
+            automations: current.automations.filter(
+              (item) => item.when.prop !== propId && item.then.prop !== propId,
+            ),
+          }
+        : {}),
+    }),
+    [],
+    unlink,
+  );
 }
 
 export function updateProp(dbId: PageId, propId: string, change: (prop: PropDef) => PropDef): void {

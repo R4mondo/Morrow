@@ -11,7 +11,7 @@ import { getSession, getState, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { Select } from '../Select';
 import { Switch } from '../primitives';
-import { changePropType, setValues, updateDatabase, updateProp, updateView } from './data';
+import { changePropType, deleteProp, setValues, updateDatabase, updateProp, updateView } from './data';
 import { fillBackRelation } from '../../../core/backRelations';
 import { DraftInput } from './PropertyValue';
 import { t } from '../../i18n';
@@ -318,17 +318,7 @@ export function PropertySettings({
           type="button"
           className="button small danger"
           onClick={() => {
-            updateDatabase(dbId, (current) => ({
-              properties: current.properties.filter((item) => item.id !== prop.id),
-              views: current.views.map((item) => ({
-                ...item,
-                filters: item.filters.filter((rule) => rule.prop !== prop.id),
-                sorts: item.sorts.filter((sort) => sort.prop !== prop.id),
-                hidden: item.hidden.filter((id) => id !== prop.id),
-                groupBy: item.groupBy === prop.id ? null : item.groupBy,
-                dateProp: item.dateProp === prop.id ? null : item.dateProp,
-              })),
-            }));
+            deleteProp(dbId, prop.id);
             onClose();
           }}
         >
