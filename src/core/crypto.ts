@@ -69,18 +69,28 @@ export function readEncrypted(text: string): EncryptedHeader | null {
   const split = splitFrontmatter(text);
   const data = split.data;
   if (!data || !isRecord(data) || data[MARKER] !== CIPHER) return null;
-  try {
-    const iterations =
-      typeof data.iterations === 'number' && data.iterations >= 100_000 ? data.iterations : ITERATIONS;
-    return {
-      salt: fromBase64(String(data.salt ?? '')),
-      iv: fromBase64(String(data.iv ?? '')),
-      iterations,
-      body: split.body.trim(),
-    };
-  } catch {
-    return null;
-  }
+  // wave88: the marker alone decides the page is encrypted. A changed
+  // salt/iv/iterations must fail closed — still locked, decrypt null —
+  // never read as an ordinary page (its ciphertext editable and
+  // overwritable) and never throw or derive for hours on unlock.
+  const bounded = (value: unknown, most: number): Uint8Array => {
+    try {
+      const bytes = fromBase64(String(value ?? ''));
+      return bytes.length <= most ? bytes : new Uint8Array(0);
+    } catch {
+      return new Uint8Array(0);
+    }
+  };
+  const iterations =
+    typeof data.iterations === 'number' && Number.isFinite(data.iterations) && data.iterations >= 100_000
+      ? Math.min(Math.floor(data.iterations), ITERATIONS * 4)
+      : ITERATIONS;
+  return {
+    salt: bounded(data.salt, 64),
+    iv: bounded(data.iv, 64),
+    iterations,
+    body: split.body.trim(),
+  };
 }
 
 export function isEncryptedText(text: string): boolean {
@@ -120,12 +130,12 @@ export async function decryptPage(
 ): Promise<{ plain: string; pageKey: PageKey } | null> {
   const header = readEncrypted(text);
   if (!header) return null;
-  const pageKey = await deriveKey(password, header.salt, header.iterations);
   const body = header.body
     .split('\n')
     .filter((line) => /^[A-Za-z0-9+/=]+$/.test(line.trim()))
     .join('');
   try {
+    const pageKey = await deriveKey(password, header.salt, header.iterations);
     const plain = await subtle().decrypt(
       { name: 'AES-GCM', iv: header.iv as BufferSource },
       pageKey.key,
