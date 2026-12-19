@@ -112,7 +112,19 @@ export function createPage(
 // moves a page under a new parent, carrying its values into or out of a database as frontmatter
 export function movePage(id: PageId, parentId: PageId | null, index?: number): boolean {
   const now = Date.now();
-  const plan = fieldsForMove(getState().pages, id, parentId, newId);
+  // wave43: page.move itself is allowed for an unreadable page (it
+  // persists via the registry), but the field conversion rode in the
+  // same runAll, so moving a locked page into/out of a database
+  // failed whole — and a locked-in-session page's retained
+  // frontmatter taught the destination columns/options. Skip the
+  // conversion when the page or the destination cannot be read; the
+  // frontmatter stays put and is adopted when the page is read
+  // again (readFile takeProperties), the wave42 deferral rule
+  const unreadable = getSession().unreadable;
+  const plan =
+    unreadable.has(id) || (parentId !== null && unreadable.has(parentId))
+      ? null
+      : fieldsForMove(getState().pages, id, parentId, newId);
   const commands: Command[] = [];
   if (plan?.database)
     commands.push({ type: 'database.set', id: plan.database.id, database: plan.database.database, now });
@@ -134,7 +146,20 @@ export function turnIntoDatabase(id: PageId): void {
   const page = state.pages[id];
   if (!page || page.kind !== 'page' || page.encrypted || page.dailyDate) return;
   const now = Date.now();
-  const adopted = databaseFromSubpages(state.pages, id, newId, () => defaultDatabase(newId));
+  // wave43: a subpage that could not be read is left out of the
+  // conversion instead of poisoning the batch — locked in-session
+  // its retained frontmatter made the whole turn fail (and taught
+  // columns/options), while locked at load, with no frontmatter,
+  // the same turn succeeded. It keeps its frontmatter and is
+  // adopted when it is read again, as in wave42
+  const unreadable = getSession().unreadable;
+  const pages = Object.fromEntries(
+    Object.values(state.pages).map((entry) => [
+      entry.id,
+      unreadable.has(entry.id) ? { ...entry, properties: {}, extra: {} } : entry,
+    ]),
+  );
+  const adopted = databaseFromSubpages(pages, id, newId, () => defaultDatabase(newId));
   const result = runAll([
     { type: 'page.setKind', id, kind: 'database', now },
     { type: 'database.set', id, database: adopted.database, now },

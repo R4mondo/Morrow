@@ -81,10 +81,22 @@ export class WorkspaceSession {
     const opened = await this.repository.unlockPage(id, password, this.state);
     if (!opened.ok) return opened;
     this.unreadable.delete(id);
+    // wave43: apply the parent database copy readFile grew with new
+    // select options (see vaultRepository.unlockPage), and queue it
+    // for disk — unless the parent itself is unreadable, where the
+    // copy only keeps the row's value renderable in memory and the
+    // vault would refuse to rewrite the parent file anyway
+    const database = opened.value.database;
     this.state = {
-      pages: { ...this.state.pages, [id]: opened.value.page },
+      pages: {
+        ...this.state.pages,
+        [id]: opened.value.page,
+        ...(database ? { [database.id]: database } : {}),
+      },
       docs: { ...this.state.docs, [id]: opened.value.doc },
     };
+    if (database && !this.unreadable.has(database.id))
+      this.queue.enqueue({ pages: new Set([database.id]), docs: new Set(), removed: new Set() });
     for (const listener of this.listeners) listener();
     return ok(this.state);
   }

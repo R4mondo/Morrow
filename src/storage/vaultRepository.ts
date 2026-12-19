@@ -740,7 +740,7 @@ export class VaultRepository implements WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode }>> {
+  ): Promise<Result<{ page: PageMeta; doc: DocNode; database?: PageMeta }>> {
     const text = this.texts.get(id);
     const placement = this.layout.get(id);
     const base = state.pages[id];
@@ -753,7 +753,15 @@ export class VaultRepository implements WorkspaceRepository {
     this.plainTexts.set(id, opened.plain);
     if (read.source) this.sources.set(id, read.source);
     this.locked.delete(id);
-    return ok({ page: { ...read.page, encrypted: true }, doc: read.doc });
+    // wave43: read.database carries select options the row's values
+    // taught the schema; dropping it left a dangling option id whose
+    // frontmatter key was already deleted, so the next save lost the
+    // value. Load and external change both keep it — unlock must too
+    return ok({
+      page: { ...read.page, encrypted: true },
+      doc: read.doc,
+      ...(read.database ? { database: read.database } : {}),
+    });
   }
 
   // null when the page's newest version already holds exactly this

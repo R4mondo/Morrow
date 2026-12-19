@@ -74,7 +74,7 @@ export interface WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode }>>;
+  ): Promise<Result<{ page: PageMeta; doc: DocNode; database?: PageMeta }>>;
   lockPage?(id: PageId): void;
   protectPage?(id: PageId, password: string): Promise<void>;
   unprotectPage?(id: PageId): void;
