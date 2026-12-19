@@ -2,6 +2,7 @@ import type { Command } from '../../../core/commands';
 import { convertValue, newOption, optionsFromValues, rowsOf } from '../../../core/database';
 import type {
   DatabaseDef,
+  DocNode,
   PageId,
   PropDef,
   PropType,
@@ -11,6 +12,7 @@ import type {
 } from '../../../core/model';
 import { renameFormulaReferences } from '../../../core/formula';
 import { adoptRows } from '../../../core/properties';
+import { viewName } from '../../i18n/labels';
 import { newId } from '../../platform/files';
 import { getSession, getState, run, runAll } from '../../workspace';
 
@@ -336,11 +338,73 @@ export function updateProp(dbId: PageId, propId: string, change: (prop: PropDef)
   );
 }
 
+// wave83: an embedded database finds its view by name — the
+// pageLink anchor in ![[Database#View]] resolves case-insensitively
+// against the view's name and its localized default label, and an
+// anchor matching nothing makes the embed silently vanish. Renaming
+// a view here, the one rename channel, rewrote none of those
+// anchors, so every embed and anchored link to the view dangled —
+// the wave82 property-rename hole on the view-name side. A rename
+// now rewrites the anchors that resolved to this view alone in the
+// same batch; an anchor another view also matches stays, since it
+// never unambiguously meant this one. Encrypted hosts are never
+// rewritten by a plain rename and unreadable hosts are skipped
+// rather than poisoning the batch, the renameLinks/wave76 rules;
+// trashed hosts follow so a restored page's embeds still land
 export function updateView(dbId: PageId, viewId: string, change: (view: ViewDef) => ViewDef): void {
-  updateDatabase(dbId, (database) => ({
-    ...database,
-    views: database.views.map((view) => (view.id === viewId ? change(view) : view)),
-  }));
+  const database = databaseOf(dbId);
+  const before = database?.views.find((view) => view.id === viewId);
+  const after = before ? change(before) : null;
+  const namesOf = (view: ViewDef) => [view.name, viewName(view)];
+  const renamed =
+    before && after ? namesOf(before).some((name, index) => name !== namesOf(after)[index]) : false;
+  if (!database || !before || !after || !renamed) {
+    updateDatabase(dbId, (current) => ({
+      ...current,
+      views: current.views.map((view) => (view.id === viewId ? change(view) : view)),
+    }));
+    return;
+  }
+  const matches = (view: ViewDef, anchor: string) =>
+    namesOf(view).some((name) => name.toLowerCase() === anchor.toLowerCase());
+  const nextAnchor = after.name || viewName(after);
+  const state = getState();
+  const unreadable = getSession().unreadable;
+  const now = Date.now();
+  const extra: Command[] = Object.entries(state.docs).flatMap(([id, doc]): Command[] => {
+    const holder = state.pages[id];
+    if (!holder || holder.encrypted || unreadable.has(id)) return [];
+    let changed = false;
+    const visit = (node: DocNode): DocNode => {
+      const anchor = node.attrs?.anchor;
+      if (
+        node.type === 'pageLink' &&
+        node.attrs?.id === dbId &&
+        typeof anchor === 'string' &&
+        anchor !== '' &&
+        anchor !== nextAnchor &&
+        matches(before, anchor) &&
+        !database.views.some((view) => view.id !== viewId && matches(view, anchor))
+      ) {
+        changed = true;
+        return { ...node, attrs: { ...node.attrs, anchor: nextAnchor } };
+      }
+      if (!node.content) return node;
+      const content = node.content.map(visit);
+      return content.some((child, index) => child !== node.content![index]) ? { ...node, content } : node;
+    };
+    const next = visit(doc);
+    return changed ? [{ type: 'page.setDoc', id, doc: next, now }] : [];
+  });
+  updateDatabase(
+    dbId,
+    (current) => ({
+      ...current,
+      views: current.views.map((view) => (view.id === viewId ? after : view)),
+    }),
+    [],
+    extra,
+  );
 }
 
 export function setValue(rowId: PageId, propId: string, value: PropValue): void {
