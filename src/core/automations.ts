@@ -30,9 +30,40 @@ export function formulaAs(prop: PropDef, value: FormulaValue): PropValue | undef
       return value === true || value === 'true';
     case 'text':
     case 'url':
+    case 'select':
       return String(value);
+    case 'multiSelect':
+      // wave36: a multi-select value is a list of option ids everywhere
+      // it is read; a bare id was invisible and dropped on save
+      return [String(value)];
     default:
       return undefined;
+  }
+}
+
+// a literal an automation sets, as the kind of value the property it sets
+// holds: the panel stores a multi-select choice as the bare option id and
+// a file can carry a number or checkbox as a string, and every reader of
+// those properties expects the list, number or boolean instead
+function literalAs(prop: PropDef, value: PropValue): PropValue | undefined {
+  if (value === null) return null;
+  switch (prop.type) {
+    case 'multiSelect':
+      return Array.isArray(value) ? value : [String(value)];
+    case 'number': {
+      const number = typeof value === 'number' ? value : Number(String(value).trim());
+      return Number.isFinite(number) && String(value).trim() !== '' ? number : undefined;
+    }
+    case 'checkbox':
+      return typeof value === 'boolean'
+        ? value
+        : value === 'true'
+          ? true
+          : value === 'false'
+            ? false
+            : undefined;
+    default:
+      return value;
   }
 }
 
@@ -59,13 +90,13 @@ export function automationValues(
     const target = database.properties.find((prop) => prop.id === then.prop);
     if (!target) continue;
     if (!matches(after[when.prop], when.value) || matches(before[when.prop], when.value)) continue;
-    let value: PropValue | undefined = then.value === TODAY ? today : then.value;
+    let value: PropValue | undefined = then.value === TODAY ? today : literalAs(target, then.value);
     if (then.formula) {
       if (!compute) continue;
       value = formulaAs(target, compute(then.formula));
-      if (value === undefined) continue;
     }
-    if (after[then.prop] === value) continue;
+    if (value === undefined) continue;
+    if (JSON.stringify(after[then.prop] ?? null) === JSON.stringify(value)) continue;
     out[then.prop] = value;
   }
   return out;
