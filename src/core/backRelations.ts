@@ -38,26 +38,49 @@ export function backRelationUpdates(
     const row = next.pages[id];
     if (!row || row.trashedAt !== null) continue;
     const name = displayTitle(row);
+    // wave34: a batch can rename the row or its target alongside the
+    // link change. The added/removed titles were written against the
+    // titles before the batch, and the back side may still carry the
+    // row's old name, so both spellings match — unless another live
+    // row still carries the old title, when the value is ambiguous
+    // and only the current title is meant (the wave30 guard)
+    const priorName = prior.pages[id] ? displayTitle(prior.pages[id]) : name;
+    const priorNameKept =
+      !same(priorName, name) &&
+      Object.values(next.pages).some(
+        (page) =>
+          page.id !== id &&
+          page.parentId === row.parentId &&
+          page.trashedAt === null &&
+          same(displayTitle(page), priorName),
+      );
+    const names = same(priorName, name) || priorNameKept ? [name] : [name, priorName];
     for (const { prop, target, back } of twoWayProps(next, row)) {
       const before = titlesOf(prior.pages[id]?.properties[prop.id]);
       const after = titlesOf(row.properties[prop.id]);
       const added = after.filter((title) => !before.some((other) => same(other, title)));
       const removed = before.filter((title) => !after.some((other) => same(other, title)));
       if (!added.length && !removed.length) continue;
-      for (const other of rowsOf(next, target)) {
+      const targets = rowsOf(next, target);
+      for (const other of targets) {
         if (other.id === id && target === row.parentId && back.id === prop.id) continue;
         const title = displayTitle(other);
-        const adds = added.some((wanted) => same(wanted, title));
-        const takes = removed.some((wanted) => same(wanted, title));
+        const priorTitle = prior.pages[other.id] ? displayTitle(prior.pages[other.id]) : title;
+        const priorTitleKept =
+          !same(priorTitle, title) &&
+          targets.some((page) => page.id !== other.id && same(displayTitle(page), priorTitle));
+        const titles = same(priorTitle, title) || priorTitleKept ? [title] : [title, priorTitle];
+        const adds = added.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
+        const takes = removed.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
         if (!adds && !takes) continue;
         const pending = changes.get(other.id) ?? {};
         const current = titlesOf(pending[back.id] ?? other.properties[back.id]);
-        const has = current.some((item) => same(item, name));
+        const has = current.some((item) => names.some((candidate) => same(item, candidate)));
         const updated = adds
           ? has
             ? current
             : [...current, name]
-          : current.filter((item) => !same(item, name));
+          : current.filter((item) => !names.some((candidate) => same(item, candidate)));
         if (updated.length === current.length && adds === has) continue;
         changes.set(other.id, { ...pending, [back.id]: updated.length ? updated : null });
       }

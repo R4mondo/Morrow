@@ -1,3 +1,4 @@
+import { backRelationUpdates } from '../core/backRelations';
 import { applyCommand, clearSynthetic } from '../core/commands';
 import type { Command } from '../core/commands';
 import { filesPropIds } from '../core/database';
@@ -503,6 +504,7 @@ export class WorkspaceSession {
     } catch (error) {
       return fail(`The current version could not be kept, so nothing was restored: ${String(error)}`);
     }
+    const prior = this.state;
     const restored = this.execute({
       type: 'page.setDoc',
       id: snapshot.pageId,
@@ -521,6 +523,22 @@ export class WorkspaceSession {
         now: Date.now(),
       });
     if (!result.ok) return result;
+    // wave34: restored property values are a property write, so a
+    // two-way relation link they restore or remove reaches the other
+    // side; a target that could not be read is left alone rather than
+    // refusing the whole batch
+    if (snapshot.properties) {
+      const updates = backRelationUpdates(prior, this.state, [snapshot.pageId]).filter(
+        ({ id }) => !this.unreadable.has(id),
+      );
+      if (updates.length) {
+        const now = Date.now();
+        result = this.executeAll(
+          updates.map(({ id, values }) => ({ type: 'page.setProperties' as const, id, values, now })),
+        );
+        if (!result.ok) return result;
+      }
+    }
     // wave28: the cover the version recorded comes back with it; a
     // version kept before covers were part of history leaves it alone
     if (snapshot.cover !== undefined)
@@ -569,8 +587,7 @@ export class WorkspaceSession {
       // wave29: which recorded properties were files, so the version
       // keeps those files alive even if the database later retypes
       // or drops the property
-      fileProperties:
-        parent?.kind === 'database' && parent.database ? filesPropIds(parent.database) : [],
+      fileProperties: parent?.kind === 'database' && parent.database ? filesPropIds(parent.database) : [],
     });
   }
 

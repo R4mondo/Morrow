@@ -94,8 +94,18 @@ function checkNames(commands: Command[]): void {
   }
 }
 
-// a row linked or unlinked through a two-way relation is linked or unlinked on the other side too. these
-// changes go straight to the session, so they don't set off the same again
+// sync writes go straight to the session, so they don't set off the same
+// again. wave34: a holder that could not be read is dropped from the
+// batch instead of poisoning it — the session guard refuses the whole
+// executeAll, so one locked target used to skip every readable one too
+function applySync(commands: Command[]): void {
+  const readable = commands.filter(
+    (command) => !('id' in command) || !getSession().unreadable.has(command.id),
+  );
+  if (readable.length) getSession().executeAll(readable);
+}
+
+// a row linked or unlinked through a two-way relation is linked or unlinked on the other side too
 function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
   const ids = commands.flatMap((command) =>
     command.type === 'page.setProperties' ||
@@ -107,13 +117,17 @@ function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
         // row's links already reach it
         command.type === 'page.duplicate'
         ? [command.newId]
-        : [],
+        : // wave34: an inserted row (import, backup restore) arrives
+          // with its relation values the same way
+          command.type === 'pages.insert'
+          ? command.pages.map((page) => page.id)
+          : [],
   );
   if (!ids.length) return;
   const updates = backRelationUpdates(prior, getState(), ids);
   if (!updates.length) return;
   const now = Date.now();
-  getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
 }
 
 // wave30: relation values name their target row by title, so a rename
@@ -125,7 +139,7 @@ function syncRelationRenames(prior: WorkspaceState, commands: Command[]): void {
   const updates = relationRenameUpdates(prior, getState(), ids);
   if (!updates.length) return;
   const now = Date.now();
-  getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
 }
 
 // wave31: unresolved [[links]] and the templateFor/repeat-into extra
@@ -138,7 +152,7 @@ function syncWikiRenames(prior: WorkspaceState, commands: Command[]): void {
   const updates = wikiRenameUpdates(prior, getState(), ids);
   if (!updates.docs.length && !updates.extras.length) return;
   const now = Date.now();
-  getSession().executeAll([
+  applySync([
     ...updates.docs.map(({ id, doc }) => ({ type: 'page.setDoc' as const, id, doc, now })),
     ...updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
   ]);
@@ -154,9 +168,7 @@ function syncWikiMoves(prior: WorkspaceState, commands: Command[]): void {
   const updates = wikiMoveUpdates(prior, getState(), ids);
   if (!updates.extras.length) return;
   const now = Date.now();
-  getSession().executeAll(
-    updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
-  );
+  applySync(updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })));
 }
 
 // rows whose properties a command changed set off their database's automations, which set others
@@ -254,6 +266,7 @@ export function stepProperties(direction: 'undo' | 'redo'): boolean {
       { type: 'page.setFields' as const, id, properties, extra, now },
     ];
   });
+  const prior = getState();
   replaying = true;
   try {
     const result = getSession().executeAll(commands);
@@ -264,6 +277,10 @@ export function stepProperties(direction: 'undo' | 'redo'): boolean {
   } finally {
     replaying = false;
   }
+  // wave34: replaying property values is a property write like any
+  // other, so a relation link it restores or removes reaches the
+  // other side instead of leaving it stale
+  syncBackRelations(prior, commands);
   to.push(step);
   return true;
 }
