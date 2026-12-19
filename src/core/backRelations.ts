@@ -73,36 +73,71 @@ export function backRelationUpdates(
       // made or removed in the meantime is already right when it is
       // restored instead of resurrecting the stale back value
       const targets = childrenOf(next.pages, target, true);
+      // each target's batch titles: its current title, plus the
+      // title it carried before the batch unless another live row
+      // still carries that one, when the value is ambiguous and
+      // only the current title is meant (the wave30 guard; a
+      // trashed keeper does not block, the way the rename sync's
+      // keptByOther is live-only — wave38)
+      const batchTitles = new Map(
+        targets.map((page) => {
+          const title = displayTitle(page);
+          const priorTitle = prior.pages[page.id] ? displayTitle(prior.pages[page.id]) : title;
+          const priorTitleKept =
+            !same(priorTitle, title) &&
+            targets.some(
+              (other) =>
+                other.id !== page.id && other.trashedAt === null && same(displayTitle(other), priorTitle),
+            );
+          return [
+            page.id,
+            same(priorTitle, title) || priorTitleKept ? [title] : [title, priorTitle],
+          ] as const;
+        }),
+      );
       for (const other of targets) {
         if (other.id === id && target === row.parentId && back.id === prop.id) continue;
-        const title = displayTitle(other);
-        const priorTitle = prior.pages[other.id] ? displayTitle(prior.pages[other.id]) : title;
-        const priorTitleKept =
-          !same(priorTitle, title) &&
-          targets.some((page) => page.id !== other.id && same(displayTitle(page), priorTitle));
-        const titles = same(priorTitle, title) || priorTitleKept ? [title] : [title, priorTitle];
-        const adds = added.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
-        const takes = removed.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
-        if (!adds && !takes) continue;
-        // a live row carrying the same title is the one the value
-        // names; the trashed twin is left alone. wave37: only the
-        // titles the link change actually names count — a batch
-        // rename gives the trashed row two titles, and a link naming
-        // only the prior one, which no live row carries, names the
-        // trashed row even though a live row carries its new title
-        const named = titles.filter((candidate) =>
-          [...added, ...removed].some((wanted) => same(wanted, candidate)),
-        );
-        if (
-          other.trashedAt !== null &&
-          named.every((candidate) =>
+        const titles = batchTitles.get(other.id)!;
+        // wave37/38: attribution is per title. A title names this
+        // row when it is one of its batch titles — except that a
+        // trashed row is left alone for a title a live row carries
+        // in this batch, current or prior: the live row is the one
+        // the value names. So a batch that renames a trashed row
+        // onto a live twin's title while switching the link from
+        // the prior title to the new one unlinks the trashed row:
+        // the added title never named it, the removed one did
+        const namesThis = (wanted: string) =>
+          titles.some((candidate) => same(wanted, candidate)) &&
+          !(
+            other.trashedAt !== null &&
             targets.some(
               (page) =>
-                page.id !== other.id && page.trashedAt === null && same(displayTitle(page), candidate),
-            ),
-          )
-        )
-          continue;
+                page.id !== other.id &&
+                page.trashedAt === null &&
+                batchTitles.get(page.id)!.some((candidate) => same(wanted, candidate)),
+            )
+          );
+        const addedNamed = added.filter(namesThis);
+        const removedNamed = removed.filter(namesThis);
+        let adds = addedNamed.length > 0;
+        const takes = removedNamed.length > 0;
+        if (!adds && !takes) continue;
+        // wave38: a live renamed row switched away from the same
+        // way — every added title is also carried by another row
+        // while a removed title is this row's alone — is unlinked
+        // too, so the same final forward value does not leave it
+        // linked or not depending on the starting set. With no
+        // other row carrying the added title the switch is just
+        // following the rename and the link stays
+        if (adds && takes) {
+          const shared = (wanted: string) =>
+            targets.some(
+              (page) =>
+                page.id !== other.id &&
+                batchTitles.get(page.id)!.some((candidate) => same(wanted, candidate)),
+            );
+          if (addedNamed.every(shared) && removedNamed.some((wanted) => !shared(wanted))) adds = false;
+        }
         const pending = changes.get(other.id) ?? {};
         // a pending null is a deliberate emptying earlier in this
         // batch, not an absence to fall through to the stored value
