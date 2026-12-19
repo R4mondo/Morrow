@@ -292,11 +292,16 @@ export class McpVaultManager {
   }
 
   public searchPages(query: string, limit = 20): SearchResult[] {
-    return searchWorkspace(this.state, query, limit);
+    // wave48: same口径 as the assistant's search_pages (wave22) —
+    // a locked or unreadable page read_page refuses must not answer
+    // an external caller with its title, tags or snippets
+    return searchWorkspace(this.state, query, limit, 1, {
+      exclude: (page) => page.encrypted || this.unreadable.has(page.id),
+    });
   }
 
   public listTags(): TagSummary[] {
-    return collectTags(this.state);
+    return collectTags(this.state, this.unreadable);
   }
 
   public getGraph(options?: Partial<GraphOptions>): { nodes: GraphNode[]; links: GraphLink[] } {

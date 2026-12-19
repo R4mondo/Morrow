@@ -86,7 +86,7 @@ export function pageMenuEntries(pageId: PageId, rename: () => void): MenuEntry[]
       onSelect: () => openDialog({ kind: 'history', pageId }),
     },
     // a page with flashcards on it or inside it can be studied on its own
-    ...(cardsInDeck(collectCards(getState()), getState().pages, pageId).length > 0
+    ...(cardsInDeck(collectCards(getState(), getSession().unreadable), getState().pages, pageId).length > 0
       ? [
           {
             label: t('pageMenu.studyFlashcards'),

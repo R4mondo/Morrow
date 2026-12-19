@@ -190,9 +190,9 @@ export function Sidebar() {
     () => collectTasks(state, getSession().unreadable).filter((task) => !task.checked).length,
     [state],
   );
-  const tagCount = useMemo(() => collectTags(state).length, [state]);
+  const tagCount = useMemo(() => collectTags(state, getSession().unreadable).length, [state]);
   const reviewLog = useReviewLog();
-  const cards = useMemo(() => collectCards(state), [state]);
+  const cards = useMemo(() => collectCards(state, getSession().unreadable), [state]);
   const dueCount = useMemo(() => dueCards(cards, reviewLog, new Date()).length, [cards, reviewLog]);
   const [newMenu, setNewMenu] = useState<HTMLElement | null>(null);
   const [vaultMenu, setVaultMenu] = useState<{

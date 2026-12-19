@@ -70,12 +70,15 @@ function readCards(pageId: PageId, doc: DocNode): Card[] {
   return cards;
 }
 
-export function collectCards(state: WorkspaceState): Card[] {
+// wave48: an unreadable page's retained doc stays out too, as in
+// tasks — its stale card front/back otherwise feeds Review while
+// the same page at load contributes nothing
+export function collectCards(state: WorkspaceState, unreadable: ReadonlySet<PageId> = new Set()): Card[] {
   const cards: Card[] = [];
   const seen = new Set<string>();
   for (const page of activePages(state.pages)) {
     const doc = state.docs[page.id];
-    if (!doc || page.encrypted) continue;
+    if (!doc || page.encrypted || unreadable.has(page.id)) continue;
     for (const card of cardsInDoc(page.id, doc)) {
       if (seen.has(card.id)) continue;
       seen.add(card.id);

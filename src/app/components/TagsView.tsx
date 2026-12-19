@@ -6,7 +6,7 @@ import { collectTags, pagesWithTag, tagClass } from '../../core/tags';
 import { ancestorsOf } from '../../core/tree';
 import { normalizeTag } from '../../core/vault/frontmatter';
 import { navigate, openPage } from '../router';
-import { run, useWorkspace } from '../workspace';
+import { getSession, run, useWorkspace } from '../workspace';
 import { relativeTime, useShowMore } from './primitives';
 import { t } from '../i18n';
 import { PageIcon } from './Sidebar';
@@ -16,7 +16,7 @@ import { useTagColors } from '../tagColors';
 
 export function TagsView() {
   const state = useWorkspace();
-  const tags = useMemo(() => collectTags(state), [state]);
+  const tags = useMemo(() => collectTags(state, getSession().unreadable), [state]);
   useTagColors();
   const [colouring, setColouring] = useState<{ tag: string; at: DOMRect } | null>(null);
   return (
@@ -65,7 +65,7 @@ export function TagsView() {
 
 export function TagView({ tag }: { tag: string }) {
   const state = useWorkspace();
-  const pages = useMemo(() => pagesWithTag(state, tag), [state, tag]);
+  const pages = useMemo(() => pagesWithTag(state, tag, getSession().unreadable), [state, tag]);
   const { shown, more } = useShowMore(pages, 60);
   useTagColors();
   const [colouring, setColouring] = useState<HTMLElement | null>(null);
@@ -157,7 +157,7 @@ export function PageTags({ page, editable }: { page: PageMeta; editable: boolean
   const state = useWorkspace();
   useTagColors();
   // tags used elsewhere in the vault that start with what is typed, the most used first
-  const known = useMemo(() => (adding ? collectTags(state) : []), [adding, state]);
+  const known = useMemo(() => (adding ? collectTags(state, getSession().unreadable) : []), [adding, state]);
   const typed = draft.trim().replace(/^#/, '').toLowerCase();
   const suggestions = typed
     ? known

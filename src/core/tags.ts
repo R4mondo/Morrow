@@ -44,9 +44,14 @@ export interface TagSummary {
   pages: PageId[];
 }
 
-export function collectTags(state: WorkspaceState): TagSummary[] {
+// wave48: encrypted and unreadable pages stay out of the tag
+// aggregation, as in tasks/cards — inline tags of a retained or
+// unlocked-encrypted doc otherwise aggregate into Tags/Sidebar and
+// out over MCP list_tags
+export function collectTags(state: WorkspaceState, unreadable: ReadonlySet<PageId> = new Set()): TagSummary[] {
   const byTag = new Map<string, { tag: string; pages: Set<PageId> }>();
   for (const page of activePages(state.pages)) {
+    if (page.encrypted || unreadable.has(page.id)) continue;
     for (const tag of tagsOf(page, state.docs[page.id])) {
       const key = tag.toLowerCase();
       const entry = byTag.get(key) ?? { tag, pages: new Set<PageId>() };
@@ -59,8 +64,13 @@ export function collectTags(state: WorkspaceState): TagSummary[] {
     .sort((a, b) => a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }));
 }
 
-export function pagesWithTag(state: WorkspaceState, wanted: string): PageMeta[] {
+export function pagesWithTag(
+  state: WorkspaceState,
+  wanted: string,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): PageMeta[] {
   return activePages(state.pages)
+    .filter((page) => !page.encrypted && !unreadable.has(page.id))
     .filter((page) => tagsOf(page, state.docs[page.id]).some((tag) => tagMatches(tag, wanted)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }

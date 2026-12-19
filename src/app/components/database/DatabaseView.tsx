@@ -410,8 +410,14 @@ function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
   // title+date in-session (nothing at load) — neither goes out
   if (getSession().unreadable.has(dbId)) return;
   const page = getState().pages[dbId];
+  // wave48: an encrypted database is not exported as plain text,
+  // same gate (and feedback) as the page exports in operations.ts
+  if (page?.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
   const events = rows
-    .filter((row) => !getSession().unreadable.has(row.id))
+    .filter((row) => !row.encrypted && !getSession().unreadable.has(row.id))
     .flatMap((row) => {
       const value = row.properties[propId];
       return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
