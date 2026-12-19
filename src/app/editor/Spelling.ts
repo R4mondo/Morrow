@@ -14,6 +14,10 @@ const verdicts = new Map<string, boolean>();
 const waiting = new Set<string>();
 const listeners = new Set<() => void>();
 let batch: Set<string> | null = null;
+// bumped whenever verdicts are forgotten, so a batch asked before a
+// language change or a dictionary addition cannot write its now-stale
+// answers over the cleared cache when it returns
+let generation = 0;
 
 export function ownSpelling(): boolean {
   return !!desktop?.spellCheck && getPreferences().spellcheck;
@@ -60,27 +64,40 @@ function ask(words: Iterable<string>): void {
     for (const word of fresh) batch.add(word);
     return;
   }
-  batch = new Set(fresh);
+  const pending = new Set(fresh);
+  batch = pending;
+  const asked = generation;
   setTimeout(() => {
-    const words = [...(batch ?? [])];
-    batch = null;
+    if (batch === pending) batch = null;
+    // forgotten before it was even sent: the re-ask owns these words now
+    if (asked !== generation) return;
+    const words = [...pending];
     void desktop!.spellCheck!(words)
       .then(({ wrong }) => {
-        const bad = new Set(wrong);
-        for (const word of words) {
-          verdicts.set(word, !bad.has(word));
-          waiting.delete(word);
+        // a stale batch neither writes verdicts nor frees words the
+        // re-ask is waiting on; it only prompts a redraw
+        if (asked === generation) {
+          const bad = new Set(wrong);
+          for (const word of words) {
+            verdicts.set(word, !bad.has(word));
+            waiting.delete(word);
+          }
         }
         for (const listener of listeners) listener();
       })
       .catch(() => {
-        for (const word of words) waiting.delete(word);
+        if (asked === generation) for (const word of words) waiting.delete(word);
       });
   }, 120);
 }
 
 // a word added to the dictionary or the languages changing are checked again everywhere
 export function forgetSpelling(word?: string): void {
+  generation++;
+  // words in flight are asked again under the new generation rather
+  // than filtered out as still waiting on the stale batch
+  waiting.clear();
+  batch = null;
   if (word) verdicts.set(word, true);
   else verdicts.clear();
   for (const listener of listeners) listener();
