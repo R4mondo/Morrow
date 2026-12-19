@@ -221,7 +221,10 @@ export function fillBackRelation(
     const title = displayTitle(other);
     const pointing = sources
       .filter((row) => titlesOf(row.properties[prop.id]).some((item) => same(item, title)))
-      .map(displayTitle);
+      .map(displayTitle)
+      // wave40: twin source rows carry one folded title between
+      // them, the way a direct edit and reconcile already dedupe
+      .filter((name, index, names) => !names.some((other, at) => at < index && same(other, name)));
     if (!pointing.length) return [];
     const current = titlesOf(other.properties[backId]);
     const merged = [...current, ...pointing.filter((name) => !current.some((item) => same(item, name)))];
