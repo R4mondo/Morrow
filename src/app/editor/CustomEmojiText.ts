@@ -12,6 +12,9 @@ const SHORT_NAME = /:([a-z0-9_-]{1,32}):/g;
 export function customEmojiDecorations(doc: PMNode): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
+    // code is literal: a code block's text carries no code mark, so the
+    // block itself is what keeps :name: written out there
+    if (node.type.spec.code) return false;
     if (!node.isText) return true;
     if (node.marks.some((mark) => mark.type.name === 'code')) return false;
     const text = node.text ?? '';
