@@ -64,19 +64,39 @@ export function dragArea(
   if (ratio) {
     // in fractions, a shape of ratio r has h = w * pictureRatio / r
     const factor = pictureRatio / ratio;
-    const width = right - left;
-    let height = width * factor;
     const fromTop = handle.includes('n');
+    const fromLeft = handle.includes('w');
+    const sideways = handle.includes('w') || handle.includes('e');
+    const upright = fromTop || handle.includes('s');
+    // the drag drives the frame by whichever side it moved more, so a purely
+    // vertical drag (the n/s edges, a corner pulled straight up or down) is
+    // not discarded in favour of the unchanged width
+    const byWidth = right - left;
+    const byHeight = (bottom - top) / factor;
+    const driven =
+      sideways && upright
+        ? Math.abs(byHeight - start.w) > Math.abs(byWidth - start.w)
+          ? byHeight
+          : byWidth
+        : upright
+          ? byHeight
+          : byWidth;
+    // the side opposite the handle stays put (the middle, for an n/s edge),
+    // which bounds how large the frame can grow inside the picture
+    const centre = start.x + start.w / 2;
+    const roomAcross = fromLeft ? right : sideways ? 1 - left : 2 * Math.min(centre, 1 - centre);
+    const roomDown = (fromTop ? bottom : 1 - top) / factor;
+    const smallest = Math.max(SMALLEST, SMALLEST / factor);
+    const width = clamp(driven, Math.min(smallest, roomAcross, roomDown), Math.min(roomAcross, roomDown));
+    const height = width * factor;
+    if (fromLeft) left = right - width;
+    else if (sideways) right = left + width;
+    else {
+      left = centre - width / 2;
+      right = left + width;
+    }
     if (fromTop) top = bottom - height;
     else bottom = top + height;
-    if (top < 0 || bottom > 1) {
-      height = fromTop ? bottom : 1 - top;
-      const fitted = height / factor;
-      if (handle.includes('w')) left = right - fitted;
-      else right = left + fitted;
-      if (fromTop) top = bottom - height;
-      else bottom = top + height;
-    }
   }
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
