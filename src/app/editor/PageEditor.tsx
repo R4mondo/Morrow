@@ -783,7 +783,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       commit();
       pendingCommit.current = null;
       unregister();
-      setFocusedEditor(null);
+      setFocusedEditor(null, instance);
       setEditor(null);
       setBlockMenu(null);
       // menus unregister their plugins during the same unmount, destroy once they are done

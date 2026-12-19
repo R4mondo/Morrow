@@ -12,10 +12,31 @@ export function registerCommit(commit: () => void): () => void {
 }
 
 export function commitEditors(): void {
-  for (const commit of pending) commit();
+  // snapshot: an editor mounted by a commit during this flush waits for the
+  // next one, and one unmounted mid-flush has already committed itself in
+  // its cleanup. Every editor is attempted even when one throws, so a
+  // broken editor cannot starve the others' keystrokes; the first error
+  // still surfaces to the caller once all have run.
+  let failure: unknown;
+  let failed = false;
+  for (const commit of [...pending]) {
+    if (!pending.has(commit)) continue;
+    try {
+      commit();
+    } catch (error) {
+      if (!failed) {
+        failed = true;
+        failure = error;
+      }
+    }
+  }
+  if (failed) throw failure;
 }
 
-export function setFocusedEditor(editor: Editor | null): void {
+export function setFocusedEditor(editor: Editor | null, onlyIf?: Editor): void {
+  // an unmounting editor clears focus only when it still holds it, never
+  // the editor that took focus after it
+  if (onlyIf && focused !== onlyIf) return;
   focused = editor;
 }
 
