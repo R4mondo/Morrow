@@ -129,7 +129,7 @@ describe('wave27 backup carries only the files of the pages it carries', () => {
   });
 
   it('operations backupFiles goes through the backup-scoped collector (wiring)', () => {
-    expect(read('src/app/operations.ts')).toMatch(/backupFileIds\(getState\(\), await getSession\(\)\.allSnapshots\(\)\)/);
+    expect(read('src/app/operations.ts')).toMatch(/backupFileIds\(getState\(\), await getSession\(\)\.allSnapshots\(\), getSession\(\)\.unreadable\)/);
   });
 });
 

@@ -46,12 +46,22 @@ export interface InsertPlan {
   problems: string[];
 }
 
-export function createBackup(state: WorkspaceState, now: Date, files: BackupFile[] = []): Backup {
+export function createBackup(
+  state: WorkspaceState,
+  now: Date,
+  files: BackupFile[] = [],
+  unreadable: ReadonlySet<PageId> = new Set(),
+): Backup {
   // encrypted pages are left out, their encrypted files in the vault are their backup.
   // wave27: a doc whose page is not carried (encrypted, or deleted
   // with its doc left behind) is not carried either — it was plaintext
   // of a page the backup claims to leave out.
-  const pages = Object.values(state.pages).filter((page) => !page.encrypted);
+  // wave46: unreadable pages are left out too, as their notice
+  // promises — corrupted in-session the retained doc is stale
+  // plaintext, unreadable at load only an empty shell shipped.
+  const pages = Object.values(state.pages).filter(
+    (page) => !page.encrypted && !unreadable.has(page.id),
+  );
   const carried = new Set(pages.map((page) => page.id));
   return {
     format: BACKUP_FORMAT,
@@ -80,11 +90,18 @@ export function referencedFileIds(state: WorkspaceState): Set<FileId> {
 // cover and attachment bytes in plaintext beside a page list that
 // excluded it, plus snapshot files of encrypted/deleted pages that
 // restore never brings back. A file shared with a carried page stays.
-export function backupFileIds(state: WorkspaceState, snapshots: Snapshot[] = []): Set<FileId> {
-  const ids = collectFileIds(state, (page) => !page.encrypted);
+export function backupFileIds(
+  state: WorkspaceState,
+  snapshots: Snapshot[] = [],
+  unreadable: ReadonlySet<PageId> = new Set(),
+): Set<FileId> {
+  // wave46: an unreadable page is not carried, so neither are files
+  // only it (or its snapshots) name; a file shared with a carried
+  // page stays, same as the encrypted rule.
+  const ids = collectFileIds(state, (page) => !page.encrypted && !unreadable.has(page.id));
   for (const snapshot of snapshots) {
     const page = state.pages[snapshot.pageId];
-    if (!page || page.encrypted) continue;
+    if (!page || page.encrypted || unreadable.has(page.id)) continue;
     for (const id of snapshotFileIds([snapshot], state)) ids.add(id);
   }
   return ids;

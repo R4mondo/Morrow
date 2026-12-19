@@ -994,7 +994,7 @@ async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
   if (!includeAttachments) return [];
   // wave27: only the files of the pages the backup carries — an
   // encrypted page's cover/attachments must not ride along in plaintext
-  const ids = backupFileIds(getState(), await getSession().allSnapshots());
+  const ids = backupFileIds(getState(), await getSession().allSnapshots(), getSession().unreadable);
   const files: BackupFile[] = [];
   for (const id of ids) {
     const file = await getSession().getFile(id);
@@ -1006,7 +1006,7 @@ async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
 async function backupJson(includeAttachments = true): Promise<string> {
   commitEditors();
   await getSession().flush();
-  return JSON.stringify(createBackup(getState(), new Date(), await backupFiles(includeAttachments)));
+  return JSON.stringify(createBackup(getState(), new Date(), await backupFiles(includeAttachments), getSession().unreadable));
 }
 
 export async function exportBackup(): Promise<void> {
