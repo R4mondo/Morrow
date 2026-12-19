@@ -189,7 +189,11 @@ export function reconcileBackRelations(
         !targets.some((other) => other.id !== page.id && same(displayTitle(other), displayTitle(page)));
       const forward = titlesOf(row.properties[prop.id]);
       for (const other of targets) {
-        if (other.id === id || !titleUnique(other)) continue;
+        // wave39: a self link in a two-property pair (blocks/
+        // blockedBy) has a second side to fill, the way a direct
+        // edit already fills it; only the symmetric same-property
+        // pair has none
+        if ((other.id === id && back.id === prop.id) || !titleUnique(other)) continue;
         if (forward.some((title) => same(title, displayTitle(other)))) add(other, back.id, name);
         if (
           nameUnique &&
