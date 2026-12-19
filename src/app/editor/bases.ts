@@ -67,7 +67,10 @@ export function renderBase(source: string): { html: string; error: boolean } {
   if (!source.trim()) return { html: '', error: false };
   try {
     const session = getSession();
-    const views = runBase(source, getState(), { pathOf: (id) => session.pathOf(id) });
+    const views = runBase(source, getState(), {
+      pathOf: (id) => session.pathOf(id),
+      unreadable: session.unreadable,
+    });
     return { html: views.map(viewHtml).join(''), error: false };
   } catch (error) {
     return {
