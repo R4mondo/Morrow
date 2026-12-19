@@ -43,14 +43,22 @@ export function replaceAnchorSlice(doc: DocNode, anchor: string, blocks: DocNode
   const top = doc.content ?? [];
   if (isBlockAnchor(anchor)) {
     const id = anchor.slice(1);
-    // the id goes on the first line of what replaces the block
-    let placed = false;
-    const keepId = (node: DocNode): DocNode => {
-      if (placed) return node;
+    // the id goes on the first line of what replaces the block that can carry it back to disk: an empty
+    // line writes no ^id, so the first paragraph with words wins, then any paragraph, then the first block
+    let carrier: DocNode | null = null;
+    let fallback: DocNode | null = null;
+    const seek = (node: DocNode): void => {
+      if (carrier) return;
       if (node.type === 'paragraph') {
-        placed = true;
-        return { ...node, attrs: { ...node.attrs, blockId: id } };
+        fallback ??= node;
+        if (inlineText(node).trim()) carrier = node;
       }
+      node.content?.forEach(seek);
+    };
+    blocks.forEach(seek);
+    const target = carrier ?? fallback ?? blocks[0] ?? null;
+    const keepId = (node: DocNode): DocNode => {
+      if (node === target) return { ...node, attrs: { ...node.attrs, blockId: id } };
       return node.content ? { ...node, content: node.content.map(keepId) } : node;
     };
     const replacement = blocks.map(keepId);
