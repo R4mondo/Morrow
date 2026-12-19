@@ -1,18 +1,17 @@
 import { EyeOff, GripVertical, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Command } from '../../../core/commands';
-import { convertValue, formatValue, formulaResult, optionsFromValues, rowsOf } from '../../../core/database';
+import { formatValue, formulaResult, rowsOf } from '../../../core/database';
 import { FORMULA_NAMES } from '../../../core/formula';
 import { COLORS, displayTitle, PROP_TYPES } from '../../../core/model';
 import type { ColorName, DatabaseDef, PageId, PropDef, PropType, ViewDef } from '../../../core/model';
 import { reservedPropertyName } from '../../../core/vault/pageFile';
 import { newId } from '../../platform/files';
 import { toast } from '../../ui';
-import { getSession, getState, runAll, useWorkspace } from '../../workspace';
+import { getSession, getState, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { Select } from '../Select';
 import { Switch } from '../primitives';
-import { setValues, updateDatabase, updateProp, updateView } from './data';
+import { changePropType, setValues, updateDatabase, updateProp, updateView } from './data';
 import { fillBackRelation } from '../../../core/backRelations';
 import { DraftInput } from './PropertyValue';
 import { t } from '../../i18n';
@@ -36,7 +35,7 @@ export function PropertySettings({
   anchor: HTMLElement;
   onClose: () => void;
 }) {
-  const state = useWorkspace();
+  useWorkspace();
   // the panel stays open while the property changes, so it reads the latest version of it
   const prop = database.properties.find((item) => item.id === opened.id) ?? opened;
   // an option dragged by its handle, or moved with the arrow keys, to where it shows in menus and on boards
@@ -51,39 +50,7 @@ export function PropertySettings({
       options.splice(to, 0, moved!);
       return { ...current, options };
     });
-  const changeType = (type: PropType) => {
-    if (type === prop.type) return;
-    const rows = rowsOf(state, dbId);
-    const options =
-      type === 'select' || type === 'multiSelect'
-        ? prop.type === 'select' || prop.type === 'multiSelect'
-          ? prop.options
-          : optionsFromValues(
-              prop,
-              rows.map((row) => row.properties[prop.id] ?? null),
-              newId,
-            )
-        : [];
-    const next: PropDef = { ...prop, type, options };
-    const commands: Command[] = [
-      {
-        type: 'database.set',
-        id: dbId,
-        now: Date.now(),
-        database: {
-          ...database,
-          properties: database.properties.map((item) => (item.id === prop.id ? next : item)),
-        },
-      },
-      ...rows.map<Command>((row) => ({
-        type: 'page.setProperties',
-        id: row.id,
-        now: Date.now(),
-        values: { [prop.id]: convertValue(prop, next, row.properties[prop.id] ?? null) },
-      })),
-    ];
-    runAll(commands);
-  };
+  const changeType = (type: PropType) => changePropType(dbId, prop.id, type);
   return (
     <Popover
       anchor={anchor}

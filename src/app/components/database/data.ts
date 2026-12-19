@@ -1,6 +1,14 @@
 import type { Command } from '../../../core/commands';
-import { newOption, rowsOf } from '../../../core/database';
-import type { DatabaseDef, PageId, PropDef, PropValue, SelectOption, ViewDef } from '../../../core/model';
+import { convertValue, newOption, optionsFromValues, rowsOf } from '../../../core/database';
+import type {
+  DatabaseDef,
+  PageId,
+  PropDef,
+  PropType,
+  PropValue,
+  SelectOption,
+  ViewDef,
+} from '../../../core/model';
 import { adoptRows } from '../../../core/properties';
 import { newId } from '../../platform/files';
 import { getSession, getState, run, runAll } from '../../workspace';
@@ -47,6 +55,55 @@ export function updateDatabase(
 // turns frontmatter keys the rows already have into columns, with a type that fits their values
 export function addColumnsFromPages(id: PageId, keys: string[]): boolean {
   return updateDatabase(id, (database) => database, keys);
+}
+
+// changing a property's type converts every row's value in the same
+// batch as the schema change; converting to a select kind learns the
+// options from the values the rows already hold. wave76: this used to
+// build that batch from every row in PropertySettings, bypassing
+// updateDatabase's wave42 choke point — a locked-in-session row's
+// retained value taught the shared schema new options, and its
+// page.setProperties poisoned the batch so the schema change and
+// every readable conversion were refused whole. Unreadable rows are
+// filtered once here and that one set feeds both the options source
+// and the command targets; the locked row keeps its old value in
+// place, the wave42 rule
+export function changePropType(dbId: PageId, propId: string, type: PropType): boolean {
+  const database = databaseOf(dbId);
+  const prop = database?.properties.find((item) => item.id === propId);
+  if (!database || !prop) return false;
+  if (type === prop.type) return true;
+  const unreadable = getSession().unreadable;
+  const rows = rowsOf(getState(), dbId).filter((row) => !unreadable.has(row.id));
+  const options =
+    type === 'select' || type === 'multiSelect'
+      ? prop.type === 'select' || prop.type === 'multiSelect'
+        ? prop.options
+        : optionsFromValues(
+            prop,
+            rows.map((row) => row.properties[prop.id] ?? null),
+            newId,
+          )
+      : [];
+  const next: PropDef = { ...prop, type, options };
+  const now = Date.now();
+  return runAll([
+    {
+      type: 'database.set',
+      id: dbId,
+      now,
+      database: {
+        ...database,
+        properties: database.properties.map((item) => (item.id === prop.id ? next : item)),
+      },
+    },
+    ...rows.map<Command>((row) => ({
+      type: 'page.setProperties',
+      id: row.id,
+      now,
+      values: { [prop.id]: convertValue(prop, next, row.properties[prop.id] ?? null) },
+    })),
+  ]).ok;
 }
 
 export function updateProp(dbId: PageId, propId: string, change: (prop: PropDef) => PropDef): void {
