@@ -73,7 +73,7 @@ import { toast } from '../../ui';
 import { openPage } from '../../router';
 import { createRowFromTemplate, trashRows } from '../../operations';
 import { databaseTemplates } from '../../../core/templates';
-import { getState, run, useWorkspace } from '../../workspace';
+import { getSession, getState, run, useWorkspace } from '../../workspace';
 import { usePreferences } from '../../platform/preferences';
 import { Menu } from '../Menu';
 import { Popover } from '../Popover';
@@ -406,23 +406,30 @@ export function DatabaseView({
 
 // the rows with a date go out as a calendar file, all day events on their dates
 function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
+  // wave47: an unreadable database/row keeps only stale retained
+  // title+date in-session (nothing at load) — neither goes out
+  if (getSession().unreadable.has(dbId)) return;
   const page = getState().pages[dbId];
-  const events = rows.flatMap((row) => {
-    const value = row.properties[propId];
-    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
-      ? [
-          {
-            uid: `${row.id}@morrow`,
-            date: value.slice(0, 10),
-            time: null,
-            title: displayTitle(row),
-            description: '',
-          },
-        ]
-      : [];
-  });
+  const events = rows
+    .filter((row) => !getSession().unreadable.has(row.id))
+    .flatMap((row) => {
+      const value = row.properties[propId];
+      return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
+        ? [
+            {
+              uid: `${row.id}@morrow`,
+              date: value.slice(0, 10),
+              time: null,
+              title: displayTitle(row),
+              description: '',
+            },
+          ]
+        : [];
+    });
   const name = page ? displayTitle(page) : 'Calendar';
-  void recordedSaveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar', { label: 'database calendar (.ics)' });
+  void recordedSaveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar', {
+    label: 'database calendar (.ics)',
+  });
 }
 
 // each event in a calendar file becomes a row on its date, with its notes as the row's text

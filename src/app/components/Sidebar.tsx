@@ -186,7 +186,10 @@ export function Sidebar() {
   const templateCount = useMemo(() => listTemplates(state).length, [state]);
   const trashCount = useMemo(() => trashedPages(state.pages).length, [state.pages]);
   const archiveCount = useMemo(() => archivedPages(state.pages).length, [state.pages]);
-  const openTasks = useMemo(() => collectTasks(state).filter((task) => !task.checked).length, [state]);
+  const openTasks = useMemo(
+    () => collectTasks(state, getSession().unreadable).filter((task) => !task.checked).length,
+    [state],
+  );
   const tagCount = useMemo(() => collectTags(state).length, [state]);
   const reviewLog = useReviewLog();
   const cards = useMemo(() => collectCards(state), [state]);

@@ -23,7 +23,7 @@ const factsCache = new WeakMap<WorkspaceState, ReturnType<typeof computeFacts>>(
 function computeFacts(state: WorkspaceState) {
   const today = new Date();
   return {
-    openTasks: collectTasks(state).filter((task) => !task.checked),
+    openTasks: collectTasks(state, getSession().unreadable).filter((task) => !task.checked),
     words: totalWords(state),
     memories: onThisDay(state, today),
     again: rediscover(state, today),

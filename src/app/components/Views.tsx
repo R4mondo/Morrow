@@ -21,7 +21,7 @@ import type { TaskRef } from '../../core/tasks';
 import { ancestorsOf, archivedPages, trashedPages } from '../../core/tree';
 import { deleteForever, emptyTrash, restorePage, setArchived } from '../operations';
 import { openPage } from '../router';
-import { run, useWorkspace } from '../workspace';
+import { getSession, run, useWorkspace } from '../workspace';
 import { relativeTime, useShowMore } from './primitives';
 import { PageIcon } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -144,7 +144,7 @@ export function TasksView() {
   const [filter, setFilter] = useState<TaskFilter>('open');
   const [layout, setLayoutState] = useState<TaskLayout>(readLayout);
   const [calendarsMenu, setCalendarsMenu] = useState<HTMLElement | null>(null);
-  const all = useMemo(() => collectTasks(state), [state]);
+  const all = useMemo(() => collectTasks(state, getSession().unreadable), [state]);
   const shown = all.filter((task) =>
     filter === 'all' ? true : filter === 'open' ? !task.checked : task.checked,
   );
@@ -289,7 +289,9 @@ function CalendarsPanel({ tasks, state }: { tasks: TaskRef[]; state: WorkspaceSt
           description: state.pages[task.pageId]?.title ?? '',
           uid: `${task.pageId}-${task.index}@morrow`,
         });
-    void recordedSaveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar', { label: 'tasks calendar (.ics)' });
+    void recordedSaveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar', {
+      label: 'tasks calendar (.ics)',
+    });
   };
   return (
     <div className="calendars-panel">
