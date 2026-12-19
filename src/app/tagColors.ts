@@ -7,7 +7,9 @@ import { setPickedTagColors } from '../core/tags';
 import { desktop } from './platform/desktop';
 
 const FILE = '.morrow/tag-colors.json';
-let colors: Record<string, ColorName> = {};
+// no prototype, as in core/tags: __proto__ is a name a tag can have, not a setter to swallow it
+const noPrototype = (): Record<string, ColorName> => Object.create(null) as Record<string, ColorName>;
+let colors: Record<string, ColorName> = noPrototype();
 let loaded: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -24,7 +26,7 @@ export function loadTagColors(): Promise<void> {
     try {
       const text = await desktop?.vault?.readText(FILE);
       const raw = text ? (JSON.parse(text) as { colors?: Record<string, unknown> }) : null;
-      const next: Record<string, ColorName> = {};
+      const next: Record<string, ColorName> = noPrototype();
       for (const [key, value] of Object.entries(raw?.colors ?? {}))
         if ((COLORS as readonly string[]).includes(value as string))
           next[key.toLowerCase()] = value as ColorName;
@@ -49,7 +51,7 @@ export function useTagColors(): Record<string, ColorName> {
 
 export async function setTagColor(name: string, color: ColorName | null): Promise<void> {
   await loadTagColors();
-  const next = { ...colors };
+  const next = Object.assign(noPrototype(), colors);
   if (color) next[name.toLowerCase()] = color;
   else delete next[name.toLowerCase()];
   publish(next);

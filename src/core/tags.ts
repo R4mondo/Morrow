@@ -77,9 +77,11 @@ export function pagesWithTag(
 
 // every tag keeps the same colour everywhere, picked from its name
 // colours picked for tags and options, by their name in small letters. the rest get one from their name
-let picked: Record<string, ColorName> = {};
+// no prototype: a tag or option can be named constructor, toString or __proto__,
+// and those names are data here, not members inherited from Object.prototype
+let picked: Record<string, ColorName> = Object.create(null) as Record<string, ColorName>;
 export function setPickedTagColors(colors: Record<string, ColorName>): void {
-  picked = colors;
+  picked = Object.assign(Object.create(null) as Record<string, ColorName>, colors);
 }
 
 export function tagColor(tag: string): ColorName {
