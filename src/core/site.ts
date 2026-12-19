@@ -585,8 +585,13 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
 export function databaseHtml(state: WorkspaceState, page: PageMeta, context: RenderContext): string {
   const database = page.database!;
   // wave45: an unreadable row's retained values stay unpublished
-  // even though its (readable) database table is
-  const rows = rowsOf(state, page.id).filter((row) => !context.unreadable?.has(row.id));
+  // even though its (readable) database table is. wave55: an
+  // unlocked encrypted row is not unreadable, so it slipped past
+  // that filter — encrypted pages are never published (buildSite's
+  // included set), and their row values are no exception
+  const rows = rowsOf(state, page.id).filter(
+    (row) => !row.encrypted && !context.unreadable?.has(row.id),
+  );
   const head = `<tr><th>Name</th>${database.properties.map((prop) => `<th>${escape(prop.name)}</th>`).join('')}</tr>`;
   const body = rows
     .map((row) => {
