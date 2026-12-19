@@ -16,7 +16,8 @@ export interface BlockMenuRequest {
   range?: { from: number; to: number };
 }
 
-// finds the block the selection is in, preferring the nearest list item
+// finds the block the selection is in: the nearest list item, or the block directly in a
+// column, a toggle or the page, the way the handle and the turn into menu pick it
 function movableBlock(
   state: EditorState,
 ): { start: number; node: PMNode; parent: PMNode; index: number } | null {
@@ -30,6 +31,10 @@ function movableBlock(
   let depth = 0;
   for (let d = $from.depth; d > 0; d--) {
     if (MOVABLE_ITEMS.has($from.node(d).type.name)) {
+      depth = d;
+      break;
+    }
+    if (['doc', 'column', 'detailsContent'].includes($from.node(d - 1).type.name)) {
       depth = d;
       break;
     }
