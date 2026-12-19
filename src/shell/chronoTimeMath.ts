@@ -7,15 +7,19 @@ import type { PageMeta } from '../core/model';
 import { daysUntil, fmtDate, propLabel, stripDatePrefix } from './data';
 
 const DAY = 86_400_000;
-export const parseDay = (value: string): number | null => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const t = new Date(`${value}T00:00:00`).getTime();
-  return Number.isNaN(t) ? null : t;
-};
 const isoOf = (t: number): string => {
   const d = new Date(t);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+export const parseDay = (value: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const t = new Date(`${value}T00:00:00`).getTime();
+  // Date rolls a nonexistent day into the next month (30 Feb -> 2 Mar)
+  // instead of failing; the row would sort and display as the written
+  // date while bucketing as the rolled one. Round-trip or undated —
+  // the same treatment a month-13 date already got.
+  return Number.isNaN(t) || isoOf(t) !== value ? null : t;
 };
 
 // ---------------------------------------------------------------- Chronology
@@ -67,7 +71,10 @@ export function chronologyPhases(
     if (proceedingsAt >= 0 && i >= proceedingsAt) return 'proceedings';
     if (disputeStart === null || i < disputeAt) return 'contract';
     const t = parseDay(String(r.properties.date))!;
-    return t - disputeStart <= 14 * DAY ? 'diversion' : 'aftermath';
+    // 14 calendar days: across a DST fall-back that span is 337
+    // absolute hours, so a raw millisecond window would drop the
+    // +14d event the spring equivalent keeps
+    return Math.round((t - disputeStart) / DAY) <= 14 ? 'diversion' : 'aftermath';
   };
   const labels: Record<string, string> = {
     contract: 'Contract & performance',
@@ -95,7 +102,7 @@ export function chronologyPhases(
         .sort();
       const amounts = group
         .map((r) => r.properties.amount)
-        .filter((a): a is number => typeof a === 'number');
+        .filter((a): a is number => typeof a === 'number' && Number.isFinite(a));
       return {
         id,
         label: labels[id]!,
@@ -124,7 +131,7 @@ export function chronologySummary(
 ): ChronoSummary {
   const amounts = rows
     .map((r) => r.properties.amount)
-    .filter((a): a is number => typeof a === 'number');
+    .filter((a): a is number => typeof a === 'number' && Number.isFinite(a));
   const dates = rows
     .map((r) => String(r.properties.date ?? ''))
     .filter((d) => parseDay(d) !== null)
