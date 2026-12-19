@@ -19,6 +19,9 @@ export interface SiteOptions {
   // formulas as html, the app renders them with katex
   renderMath?: (latex: string, display: boolean) => string;
   font?: SiteFont;
+  // wave45: pages the session cannot read are never published,
+  // same as encrypted ones (retained doc/tags/row values included)
+  unreadable?: ReadonlySet<PageId>;
 }
 
 export interface SiteFile {
@@ -44,7 +47,9 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
     : livePages(state.pages);
   const live = new Set(livePages(state.pages).map((page) => page.id));
   // encrypted pages are never published
-  const included = pages.filter((page) => live.has(page.id) && !page.encrypted);
+  const included = pages.filter(
+    (page) => live.has(page.id) && !page.encrypted && !options.unreadable?.has(page.id),
+  );
   const ids = new Set(included.map((page) => page.id));
 
   // short readable file names, the published root is the home page
@@ -130,6 +135,7 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
     assetPath,
     titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
     renderMath: options.renderMath,
+    unreadable: options.unreadable,
   };
   const files: SiteFile[] = [{ path: 'style.css', content: SITE_CSS }];
   for (const page of included) {
@@ -234,6 +240,7 @@ export interface RenderContext {
   assetPath: (fileId: FileId) => string;
   titleOf: (id: PageId) => string | null;
   renderMath: ((latex: string, display: boolean) => string) | undefined;
+  unreadable?: ReadonlySet<PageId>;
 }
 
 const MARK_TAGS: Record<string, [string, string]> = {
@@ -577,7 +584,9 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
 
 export function databaseHtml(state: WorkspaceState, page: PageMeta, context: RenderContext): string {
   const database = page.database!;
-  const rows = rowsOf(state, page.id);
+  // wave45: an unreadable row's retained values stay unpublished
+  // even though its (readable) database table is
+  const rows = rowsOf(state, page.id).filter((row) => !context.unreadable?.has(row.id));
   const head = `<tr><th>Name</th>${database.properties.map((prop) => `<th>${escape(prop.name)}</th>`).join('')}</tr>`;
   const body = rows
     .map((row) => {

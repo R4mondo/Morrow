@@ -821,6 +821,10 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
     });
     return;
   }
+  // wave45: a page that cannot be read exports nothing — corrupted
+  // in-session its retained doc is stale plaintext, locked at load
+  // there is no doc and the export silently did nothing
+  if (getSession().unreadable.has(id)) return;
   const name = safeFileName(displayTitle(page));
   const ids = fileIdsInDoc(doc);
   if (ids.length === 0) {
@@ -847,6 +851,7 @@ export async function exportPageHtml(id: PageId): Promise<void> {
     toast(t('toasts.encryptedNotExported'), { tone: 'error' });
     return;
   }
+  if (getSession().unreadable.has(id)) return;
   const pictures = new Map<string, string>();
   for (const fileId of fileIdsInDoc(doc)) {
     const file = await getSession().getFile(fileId);
@@ -883,6 +888,7 @@ export async function exportPageDocx(id: PageId): Promise<void> {
     toast(t('toasts.encryptedNotExported'), { tone: 'error' });
     return;
   }
+  if (getSession().unreadable.has(id)) return;
   const pictures = new Map<string, DocxPicture>();
   for (const fileId of fileIdsInDoc(doc)) {
     const file = await getSession().getFile(fileId);
@@ -932,7 +938,7 @@ export async function exportPageDocx(id: PageId): Promise<void> {
 export async function exportPagePdf(id: PageId): Promise<void> {
   commitEditors();
   const page = getState().pages[id];
-  if (!page || !desktop) return;
+  if (!page || !desktop || getSession().unreadable.has(id)) return;
   const showing = panesShowing((route) => route.name === 'page' && route.id === id);
   if (showing.length === 0) openPage(id);
   // pictures and diagrams get a moment to finish drawing
@@ -1014,7 +1020,7 @@ export async function exportBackup(): Promise<void> {
 
 export async function exportAllMarkdown(): Promise<void> {
   commitEditors();
-  const { files, attachments } = workspaceMarkdownFiles(finalState(getState()), await fileIndex());
+  const { files, attachments } = workspaceMarkdownFiles(finalState(getState()), await fileIndex(), getSession().unreadable);
   if (files.length === 0) {
     toast(t('toasts.noPagesToExport'));
     return;
@@ -1030,6 +1036,7 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
   commitEditors();
   const state = getState();
   const root = rootId ? state.pages[rootId] : undefined;
+  if (rootId && getSession().unreadable.has(rootId)) return;
   const location = getSession().location;
   const title = root
     ? displayTitle(root)
@@ -1042,6 +1049,7 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
       rootId,
       title,
       renderMath: renderMathHtml,
+      unreadable: getSession().unreadable,
     });
     const folder = safeFileName(title);
     const entries: Record<string, Uint8Array> = {};

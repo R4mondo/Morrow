@@ -615,8 +615,12 @@ export interface ExportFile {
 export function workspaceMarkdownFiles(
   state: WorkspaceState,
   fileMetas: Record<FileId, FileMeta> = {},
+  // wave45: a page the session cannot read is excluded like an
+  // encrypted one — corrupted in-session its stale doc would ship,
+  // locked at load an empty file would pose as its export
+  unreadable: ReadonlySet<PageId> = new Set(),
 ): { files: ExportFile[]; attachments: Map<FileId, string> } {
-  const live = livePages(state.pages).filter((page) => !page.encrypted);
+  const live = livePages(state.pages).filter((page) => !page.encrypted && !unreadable.has(page.id));
   const referenced = live.flatMap((page) => (state.docs[page.id] ? fileIdsInDoc(state.docs[page.id]!) : []));
   const attachments = new Map(
     [...attachmentNames(referenced, fileMetas)].map(([id, name]) => [id, `attachments/${name}`]),
@@ -630,7 +634,7 @@ export function workspaceMarkdownFiles(
     const used = new Set<string>(['attachments']);
     const up = '../'.repeat(depth);
     for (const page of childrenOf(state.pages, parentId)) {
-      if (page.encrypted) continue;
+      if (page.encrypted || unreadable.has(page.id)) continue;
       const name = uniqueName(safeFileName(displayTitle(page)), used);
       const filePath = (id: FileId) => {
         const target = attachments.get(id);
