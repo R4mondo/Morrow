@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { ACCENTS, setPreferences, usePreferences } from '../platform/preferences';
 import type { ThemePreference, WritingFont } from '../platform/preferences';
+import { isSubmitEnter } from '../../shell/ime';
 import { closeDialog } from '../ui';
 import { Dialog } from './primitives';
 
@@ -29,7 +30,7 @@ export function WelcomeDialog() {
           placeholder={t('settings.general.yourNamePlaceholder')}
           defaultValue={prefs.name}
           onChange={(event) => setPreferences({ name: event.target.value.trim() })}
-          onKeyDown={(event) => event.key === 'Enter' && setStep(1)}
+          onKeyDown={(event) => isSubmitEnter(event) && setStep(1)}
         />
       </label>
     </div>,
