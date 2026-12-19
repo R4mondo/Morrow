@@ -207,6 +207,31 @@ export function deleteProp(dbId: PageId, propId: string): boolean {
         hidden: item.hidden.filter((id) => id !== propId),
         groupBy: item.groupBy === propId ? null : item.groupBy,
         dateProp: item.dateProp === propId ? null : item.dateProp,
+        // wave79: the cleanup above missed the view fields added
+        // after it — subGroupBy, endProp, dashboard widgets, column
+        // widths, column totals and the column order kept pointing
+        // at the deleted prop, and a sum tile went on adding up the
+        // deleted column's retained row values. Scalar refs null
+        // like groupBy/dateProp (a widget tile is the user's layout,
+        // only its prop goes); keyed and listed refs drop the entry
+        ...(item.subGroupBy !== undefined
+          ? { subGroupBy: item.subGroupBy === propId ? null : item.subGroupBy }
+          : {}),
+        ...(item.endProp !== undefined ? { endProp: item.endProp === propId ? null : item.endProp } : {}),
+        ...(item.widgets
+          ? {
+              widgets: item.widgets.map((widget) =>
+                widget.prop === propId ? { ...widget, prop: null } : widget,
+              ),
+            }
+          : {}),
+        ...(item.widths
+          ? { widths: Object.fromEntries(Object.entries(item.widths).filter(([id]) => id !== propId)) }
+          : {}),
+        ...(item.totals
+          ? { totals: Object.fromEntries(Object.entries(item.totals).filter(([id]) => id !== propId)) }
+          : {}),
+        ...(item.columns ? { columns: item.columns.filter((id) => id !== propId) } : {}),
       })),
       ...(current.automations
         ? {
