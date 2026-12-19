@@ -208,16 +208,21 @@ export function reconcileBackRelations(
 }
 
 // when a relation is first made two-way, the rows on the other side are given the links they should already
-// have, keeping the ones they had
+// have, keeping the ones they had. wave41: a target row that could not
+// be read is skipped instead of poisoning the fill batch — the session
+// guard refuses the whole executeAll, so one locked target used to
+// leave every readable target unfilled too (the wave34 applySync rule)
 export function fillBackRelation(
   state: WorkspaceState,
   sourceId: PageId,
   prop: PropDef,
   target: PageId,
   backId: string,
+  skip?: ReadonlySet<PageId>,
 ): Array<{ id: PageId; values: Record<string, PropValue> }> {
   const sources = rowsOf(state, sourceId);
   return rowsOf(state, target).flatMap((other) => {
+    if (skip?.has(other.id)) return [];
     const title = displayTitle(other);
     const pointing = sources
       .filter((row) => titlesOf(row.properties[prop.id]).some((item) => same(item, title)))

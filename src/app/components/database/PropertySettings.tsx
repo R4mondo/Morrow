@@ -8,7 +8,7 @@ import type { ColorName, DatabaseDef, PageId, PropDef, PropType, ViewDef } from 
 import { reservedPropertyName } from '../../../core/vault/pageFile';
 import { newId } from '../../platform/files';
 import { toast } from '../../ui';
-import { getState, runAll, useWorkspace } from '../../workspace';
+import { getSession, getState, runAll, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { Select } from '../Select';
 import { Switch } from '../primitives';
@@ -440,11 +440,13 @@ function TwoWay({ dbId, prop }: { dbId: PageId; prop: PropDef }) {
     if (target.id === dbId) {
       updateProp(dbId, prop.id, (current) => ({ ...current, backProp: current.id }));
       setValues(
-        fillBackRelation(getState(), dbId, prop, dbId, prop.id).map(({ id, values }) => ({
-          rowId: id,
-          propId: prop.id,
-          value: values[prop.id] ?? null,
-        })),
+        fillBackRelation(getState(), dbId, prop, dbId, prop.id, getSession().unreadable).map(
+          ({ id, values }) => ({
+            rowId: id,
+            propId: prop.id,
+            value: values[prop.id] ?? null,
+          }),
+        ),
       );
       return;
     }
@@ -465,11 +467,13 @@ function TwoWay({ dbId, prop }: { dbId: PageId; prop: PropDef }) {
       return;
     updateProp(dbId, prop.id, (current) => ({ ...current, backProp: backId }));
     setValues(
-      fillBackRelation(getState(), dbId, prop, target.id, backId).map(({ id, values }) => ({
-        rowId: id,
-        propId: backId,
-        value: values[backId] ?? null,
-      })),
+      fillBackRelation(getState(), dbId, prop, target.id, backId, getSession().unreadable).map(
+        ({ id, values }) => ({
+          rowId: id,
+          propId: backId,
+          value: values[backId] ?? null,
+        }),
+      ),
     );
   };
   return (
