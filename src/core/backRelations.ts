@@ -43,8 +43,7 @@ export function backRelationUpdates(
     // rewrites trashed holders; only an inserted trashed row stays
     // unlinked until it is restored
     const trashedOk =
-      options.trashedRows === true ||
-      (options.trashedRows instanceof Set && options.trashedRows.has(id));
+      options.trashedRows === true || (options.trashedRows instanceof Set && options.trashedRows.has(id));
     if (!row || (row.trashedAt !== null && !trashedOk)) continue;
     const name = displayTitle(row);
     // wave34: a batch can rename the row or its target alongside the
@@ -86,14 +85,21 @@ export function backRelationUpdates(
         const takes = removed.some((wanted) => titles.some((candidate) => same(wanted, candidate)));
         if (!adds && !takes) continue;
         // a live row carrying the same title is the one the value
-        // names; the trashed twin is left alone
+        // names; the trashed twin is left alone. wave37: only the
+        // titles the link change actually names count — a batch
+        // rename gives the trashed row two titles, and a link naming
+        // only the prior one, which no live row carries, names the
+        // trashed row even though a live row carries its new title
+        const named = titles.filter((candidate) =>
+          [...added, ...removed].some((wanted) => same(wanted, candidate)),
+        );
         if (
           other.trashedAt !== null &&
-          targets.some(
-            (page) =>
-              page.id !== other.id &&
-              page.trashedAt === null &&
-              titles.some((candidate) => same(displayTitle(page), candidate)),
+          named.every((candidate) =>
+            targets.some(
+              (page) =>
+                page.id !== other.id && page.trashedAt === null && same(displayTitle(page), candidate),
+            ),
           )
         )
           continue;
