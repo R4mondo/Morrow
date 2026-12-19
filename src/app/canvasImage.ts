@@ -498,16 +498,26 @@ export function drawCanvas(data: CanvasData, options: CanvasImageOptions): HTMLC
 }
 
 // a picture the page's menu asked for, taken by the canvas once its page is open. it waits here rather
-// than in an event alone, since the canvas may not be on screen yet when the menu is used
-let wanted: string | null = null;
+// than in an event alone, since the canvas may not be on screen yet when the menu is used. the wait is
+// bounded: when the canvas never mounts (its page unreadable or gone, navigation gone elsewhere) an
+// unbounded request would fire on some later unrelated open and save a picture nobody asked for then,
+// so a request only lives long enough for the navigation it rode in on to mount its canvas, lazy
+// chunk and all (wave69 ⑤, wave73). the monotonic clock, so a wall-clock change cannot revive it
+const REQUEST_TTL_MS = 30_000;
+let wanted: { pageId: string; at: number } | null = null;
 
 export function requestCanvasImage(pageId: string): void {
-  wanted = pageId;
+  wanted = { pageId, at: performance.now() };
   window.dispatchEvent(new CustomEvent('morrow:canvas-image'));
 }
 
 export function takeCanvasImageRequest(pageId: string): boolean {
-  if (wanted !== pageId) return false;
+  if (!wanted) return false;
+  if (performance.now() - wanted.at > REQUEST_TTL_MS) {
+    wanted = null;
+    return false;
+  }
+  if (wanted.pageId !== pageId) return false;
   wanted = null;
   return true;
 }
