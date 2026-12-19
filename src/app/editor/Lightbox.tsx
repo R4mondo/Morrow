@@ -58,9 +58,15 @@ export function Lightbox({
     const element = stage.current;
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
+      // a purely horizontal wheel is not a zoom gesture; leave it alone
+      if (!event.deltaY) return;
       event.preventDefault();
-      const step = Math.max(1, Math.round(Math.abs(event.deltaY) / (event.ctrlKey ? 2 : 8)));
-      setZoom((current) => clamp(current + (event.deltaY < 0 ? step : -step)));
+      // deltaY may arrive in lines or pages rather than pixels (Firefox);
+      // bring it back to pixels so a notch zooms the same either way
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight || window.innerHeight : 1;
+      const pixels = event.deltaY * unit;
+      const step = Math.max(1, Math.round(Math.abs(pixels) / (event.ctrlKey ? 2 : 8)));
+      setZoom((current) => clamp(current + (pixels < 0 ? step : -step)));
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
