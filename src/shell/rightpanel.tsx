@@ -157,9 +157,8 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
     // ProseMirror re-renders can wipe inline style/dataset off the node
     // (sweep-caught): re-find and re-apply for the highlight's lifetime
     const paint = (node: HTMLElement) => {
-      node.style.transition = 'background 0.3s ease';
-      node.style.background = 'rgba(255, 213, 79, 0.45)';
-      node.style.outline = '2px solid rgba(255, 213, 79, 0.9)';
+      node.style.setProperty('background', 'rgba(255, 213, 79, 0.45)', 'important');
+      node.style.setProperty('outline', '2px solid rgba(255, 213, 79, 0.9)', 'important');
       node.dataset.citationJump = 'true';
     };
     paint(el);
@@ -170,9 +169,8 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
       if (ticks >= 14) {
         window.clearInterval(timer);
         if (node) {
-          node.style.background = '';
-          node.style.outline = '';
-          node.style.transition = '';
+          node.style.removeProperty('background');
+          node.style.removeProperty('outline');
           delete node.dataset.citationJump;
         }
         return;
