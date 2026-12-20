@@ -547,6 +547,17 @@ export interface ApplySuggestionOptions {
    *  markup (still returned as a disclosure event — turning tracking
    *  off must not make edits invisible to the log). Default true. */
   tracking?: boolean;
+  /** The caller declares `text` is clean document wording, not marked
+   *  text: any `{--…--}` / `{++…++}` in it is literal prose the author
+   *  typed, never a pending revision. Closed literal markup is
+   *  indistinguishable from a hand-written revision inside this
+   *  function, so only the caller (which knows whether a marked sidecar
+   *  exists) can make that call. With cleanBase the surroundings are
+   *  escaped into the marked text, so Accept/Reject/Accept-all/
+   *  Reject-all restore the literal wording byte-for-byte instead of
+   *  plainText swallowing it as a deletion/insertion. Default false:
+   *  `text` is marked text and existing markup is real revisions. */
+  cleanBase?: boolean;
 }
 
 export type ApplySuggestionResult =
@@ -603,7 +614,10 @@ export function applySuggestion(
   if (find === '' && replace === '') return { ok: false, error: 'empty' };
   if (find !== '' && find === replace) return { ok: false, error: 'no-op' };
 
-  const existing = parseRevisions(text);
+  const cleanBase = opts.cleanBase ?? false;
+  // clean base: literal markup in the wording is not a revision, so it
+  // neither blocks the suggestion as overlap nor reserves its ids
+  const existing = cleanBase ? [] : parseRevisions(text);
   const existingIds = new Set(existing.map((r) => r.id));
 
   // resolve target ranges [start, end) in the marked text
@@ -650,7 +664,13 @@ export function applySuggestion(
   if (!tracking) {
     let out = text;
     for (const range of [...ranges].reverse()) {
-      out = out.slice(0, range.start) + escapeRevisionText(replace) + out.slice(range.end);
+      // clean base stays clean wording: the replacement lands verbatim,
+      // literal markup and all; marked text needs it escaped so it
+      // cannot be misread as a revision
+      out =
+        out.slice(0, range.start) +
+        (cleanBase ? replace : escapeRevisionText(replace)) +
+        out.slice(range.end);
     }
     const event = makeEvent(
       'revision.untracked-edit',
@@ -667,16 +687,40 @@ export function applySuggestion(
   if (ids.some((id) => existingIds.has(id))) return { ok: false, error: 'duplicate-id' };
 
   const ts = opts.ts ?? new Date().toISOString();
-  let out = text;
-  for (let i = ranges.length - 1; i >= 0; i--) {
-    const range = ranges[i]!;
+  const replacementFor = (i: number): string => {
     const meta: Meta = { id: ids[i], author, ts, source, note: opts.note };
-    const replacement =
+    return (
       (find !== '' ? markup('del', find, meta) : '') +
-      (replace !== '' ? markup('ins', replace, meta) : '');
-    out = out.slice(0, range.start) + replacement + out.slice(range.end);
+      (replace !== '' ? markup('ins', replace, meta) : '')
+    );
+  };
+  let out: string;
+  if (cleanBase) {
+    // Escape each literal chunk around the ranges (search offsets stay
+    // in original coordinates, so a find inside/across literal markup
+    // still lands). A chunk ending in a backslash needs the same root
+    // revisionFromTextChange gives its head, or the last backslash
+    // escapes the markup opener that follows it.
+    out = '';
+    let cursor = 0;
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i]!;
+      const chunk = text.slice(cursor, range.start);
+      out += escapeRevisionText(chunk) + (chunk.endsWith('\\') ? '\\' : '') + replacementFor(i);
+      cursor = range.end;
+    }
+    out += escapeRevisionText(text.slice(cursor));
+  } else {
+    out = text;
+    for (let i = ranges.length - 1; i >= 0; i--) {
+      const range = ranges[i]!;
+      out = out.slice(0, range.start) + replacementFor(i) + out.slice(range.end);
+    }
   }
   const revisions = parseRevisions(out).filter((r) => ids.includes(r.id));
+  // never hand back ok with a suggestion that does not parse back as
+  // exactly the revisions claimed (callers persist ids[0] as pending)
+  if (revisions.length !== ids.length) return { ok: false, error: 'overlap' };
   const event = makeEvent(
     source === 'ai' ? 'revision.suggested' : 'revision.created',
     source,

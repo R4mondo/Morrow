@@ -17,6 +17,7 @@ import {
   rejectRevision,
 } from './trackchanges';
 import type { RevisionEvent } from './trackchanges';
+import { hashText, parseRevisionStore, serializeRevisionStore } from './revisionStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -156,6 +157,98 @@ describe('applySuggestion', () => {
     expect(hasRevisions(r.text)).toBe(false);
     expect(r.event.kind).toBe('revision.untracked-edit');
     expect(r.event.actor).toBe('user');
+  });
+
+  // 2026-12-20 attack: AI suggestion on a clean document whose wording
+  // literally contains CriticMarkup. Unescaped surroundings were read
+  // back as real revisions, so Accept-all/Reject-all swallowed the
+  // literal markers (probe6). cleanBase = caller declares clean wording.
+  it('cleanBase: literal markup surroundings survive every decision verbatim', () => {
+    const bases = [
+      'Clause {--draft--} stays. Payment overdue.',
+      'Clause {++draft++} stays. Payment overdue.',
+      'Clause {--draft stays. Payment overdue.',
+      'Clause {++draft stays. Payment overdue.',
+      'Clause {----} and {++++} stay. Payment overdue.',
+      'Clause --} and ++} stay. Payment overdue.',
+      'Path \\} and \\{ noted. Payment overdue.',
+      'Clause \\{--draft--\\} stays. Payment overdue.',
+      'Clause \\\\{--draft--} stays. Payment overdue.',
+      'Path \\ Payment overdue.',
+      'Payment overdue. Clause {--draft--} stays.',
+    ];
+    for (const base of bases) {
+      const r = applySuggestion(base, 'overdue', 'late', 'AI', {
+        source: 'ai',
+        id: 'r-ai',
+        cleanBase: true,
+      });
+      if (!r.ok) throw new Error(`${base}: ${r.error}`);
+      const accepted = base.replace('overdue', 'late');
+      expect(parseRevisions(r.text).map((x) => x.id)).toEqual(['r-ai']);
+      expect(plainText(r.text, 'original')).toBe(base);
+      expect(plainText(r.text, 'final')).toBe(accepted);
+      expect(acceptRevision(r.text, 'r-ai').text).toBe(accepted);
+      expect(rejectRevision(r.text, 'r-ai').text).toBe(base);
+      expect(acceptAllRevisions(r.text).text).toBe(accepted);
+      expect(rejectAllRevisions(r.text).text).toBe(base);
+      // pending coherence: baseHash over the verbatim clean base must
+      // survive a sidecar round-trip (reload must not drop the pending)
+      const docs = {
+        d: {
+          marked: r.text,
+          pending: {
+            revisionIds: ['r-ai'],
+            baseVersion: 1,
+            baseHash: hashText(base),
+            from: 'overdue',
+            to: 'late',
+            suggestedAt: '2026-12-20T00:00:00.000Z',
+            origin: 'ai' as const,
+          },
+          tracking: true,
+        },
+      };
+      expect(parseRevisionStore(serializeRevisionStore(docs))).toEqual(docs);
+    }
+  });
+
+  it('cleanBase: find inside / equal to literal markup, insertion splitting markers', () => {
+    const base = 'Clause {--draft--} stays.';
+    const inside = applySuggestion(base, 'draft', 'final', 'AI', { id: 'r1', cleanBase: true });
+    if (!inside.ok) throw new Error(inside.error);
+    expect(acceptAllRevisions(inside.text).text).toBe('Clause {--final--} stays.');
+    expect(rejectAllRevisions(inside.text).text).toBe(base);
+
+    const whole = applySuggestion(base, '{--draft--}', 'final', 'AI', { id: 'r2', cleanBase: true });
+    if (!whole.ok) throw new Error(whole.error);
+    expect(acceptAllRevisions(whole.text).text).toBe('Clause final stays.');
+    expect(rejectAllRevisions(whole.text).text).toBe(base);
+
+    for (const at of [7, 8, 9, 10, 15, 16, 17]) {
+      const ins = applySuggestion(base, '', 'X', 'AI', { at, id: 'r3', cleanBase: true });
+      if (!ins.ok) throw new Error(ins.error);
+      expect(acceptAllRevisions(ins.text).text).toBe(base.slice(0, at) + 'X' + base.slice(at));
+      expect(rejectAllRevisions(ins.text).text).toBe(base);
+    }
+  });
+
+  it('cleanBase tracking off lands verbatim; marked mode still treats markup as revisions', () => {
+    const base = 'Clause {--draft--} stays. Payment overdue.';
+    const off = applySuggestion(base, 'overdue', '{++late++}', 'AI', {
+      tracking: false,
+      cleanBase: true,
+    });
+    if (!off.ok) throw new Error(off.error);
+    expect(off.text).toBe('Clause {--draft--} stays. Payment {++late++}.');
+
+    // without cleanBase the same wording is marked text: the hand-written
+    // deletion is a real pending revision and stays one
+    const marked = applySuggestion('alpha {--draft--} beta gamma', 'gamma', 'GAMMA', 'AI', {
+      id: 'r9',
+    });
+    if (!marked.ok) throw new Error(marked.error);
+    expect(parseRevisions(marked.text).map((x) => x.id)).toEqual(['rev-1', 'r9']);
   });
 });
 

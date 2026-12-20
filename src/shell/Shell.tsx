@@ -459,8 +459,10 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
     commitEditors();
     const fresh = state.marked ?? docText(getState().docs[page.id]);
     const candidate = REVISION_CANDIDATES.find((c) => fresh.includes(c.from));
+    // no marked sidecar = fresh is clean document wording: literal
+    // {--…--} in it is prose, not a pending revision (cleanBase)
     const r = candidate
-      ? applySuggestion(fresh, candidate.from, candidate.to, 'AI', { source: 'ai', note: 'Attribution is disputed; do not pre-find the fact.' })
+      ? applySuggestion(fresh, candidate.from, candidate.to, 'AI', { source: 'ai', cleanBase: state.marked === null, note: 'Attribution is disputed; do not pre-find the fact.' })
       : null;
     if (r?.ok && candidate) {
       persist({
@@ -468,7 +470,10 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
         pending: {
           revisionIds: r.revisions.map((rev) => rev.id),
           baseVersion: page.updatedAt,
-          baseHash: hashText(revisionPlainText(fresh)),
+          // base is the clean wording verbatim (literal markup kept);
+          // plainText('final') would swallow it and the sidecar
+          // coherence check would drop this pending on reload
+          baseHash: hashText(state.marked === null ? fresh : revisionPlainText(fresh, 'original')),
           from: candidate.from,
           to: candidate.to,
           suggestedAt: new Date().toISOString(),
