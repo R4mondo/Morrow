@@ -148,6 +148,10 @@ export function CommandPalette() {
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    // keys that belong to an IME composition (confirming with Enter,
+    // cancelling with Escape, picking a candidate with the arrows) are
+    // not palette keys; keyCode 229 is the same signal shell/ime.ts uses
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActive((index) => Math.min(entries.length - 1, index + 1));

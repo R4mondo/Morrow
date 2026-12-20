@@ -64,8 +64,9 @@ export function Dialog({
       if (openDialogs[openDialogs.length - 1] !== element) return;
       // a menu or dropdown open over the dialog closes first
       if ((event.target as HTMLElement | null)?.closest?.('.floating-layer')) return;
-      // escape while composing cancels the composition, it does not close the dialog
-      if (event.key === 'Escape' && !event.isComposing) {
+      // escape while composing cancels the composition, it does not close the dialog;
+      // keyCode 229 is the IME-owned keydown shell/ime.ts also guards against
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
