@@ -111,16 +111,15 @@ export class SaveQueue {
   async flush(): Promise<boolean> {
     this.clearTimer();
     // keep writing until nothing is outstanding, including changes that arrive while a
-    // write is running. a failed attempt of our own stops the loop: the ids are re-queued
-    // and the retry timer owns the next attempt, so flush resolves false instead of spinning
-    let attempted = false;
+    // write is running. a failed attempt stops the loop, whether this flush started it
+    // or only waited on it: the ids are re-queued and the retry timer owns the next
+    // attempt, so flush resolves false instead of spinning, and concurrent flush
+    // callers cannot each retry at once and defeat the backoff. a flush that arrives
+    // after the failure settled finds no write in flight and attempts now as usual
     while (!this.disposed && (this.inFlight || this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0)) {
-      if (!this.inFlight) {
-        this.inFlight = this.writeOnce();
-        attempted = true;
-      }
+      if (!this.inFlight) this.inFlight = this.writeOnce();
       const written = await this.inFlight;
-      if (!written && attempted) break;
+      if (!written) break;
     }
     if (!this.hasPending()) this.clearTimer();
     return !this.hasPending();
