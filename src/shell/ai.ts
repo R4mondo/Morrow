@@ -778,7 +778,10 @@ export function extractQuote(p: Passage): string {
       })
       .filter(Boolean);
     const line = facts.join(' · ');
-    return p.truncated && line ? `${line} …` : line;
+    // a lone field citation (source: [[…]] / amount: 500000) must not
+    // quote as empty — fall back to the cleaned field text (kimi26)
+    if (!line) return cleanExtract(p.text);
+    return p.truncated ? `${line} …` : line;
   }
   const text = cleanExtract(p.text);
   if (text.length <= 280) return p.truncated ? `${text}…` : text;

@@ -89,7 +89,7 @@ const normPassageText = (t: string): string =>
 
 export function findPassageElement(
   root: ParentNode,
-  passage: Pick<Passage, 'text' | 'anchor'>,
+  passage: Pick<Passage, 'text' | 'anchor'> & { title?: string },
 ): HTMLElement | null {
   const blocks = [...root.querySelectorAll<HTMLElement>(
     '.ProseMirror p, .ProseMirror li, .ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror td, .ProseMirror blockquote',
@@ -113,6 +113,19 @@ export function findPassageElement(
     }
     if (best && bestLen >= 24) return best;
   }
+  // field citations (amount: 500000) have no paragraph to land on: find
+  // the value in the body (comma variants folded), else the title heading
+  const fieldValue = /^[^:]{1,30}:\s*(.+)$/.exec(passage.text.trim())?.[1];
+  if (passage.anchor === 'properties' && fieldValue) {
+    const digits = fieldValue.replace(/[^\d]/g, '');
+    const valueNorm = normPassageText(fieldValue);
+    const hit = pool.find((el) => {
+      const hay = normPassageText(el.textContent ?? '');
+      return (valueNorm.length >= 3 && hay.includes(valueNorm)) ||
+        (digits.length >= 4 && hay.replace(/ /g, '').includes(digits));
+    });
+    if (hit) return hit;
+  }
   const anchor = normPassageText(passage.anchor);
   if (anchor && anchor !== 'properties' && anchor !== 'title') {
     const heading = pool.find(
@@ -120,10 +133,19 @@ export function findPassageElement(
     );
     if (heading) return heading;
   }
+  if (passage.title) {
+    const titleNorm = normPassageText(passage.title).replace(/^\d{4} \d{2} \d{2} /, '');
+    const heading = pool.find((el) => {
+      if (!/^H[1-6]$/.test(el.tagName)) return false;
+      const hay = normPassageText(el.textContent ?? '');
+      return hay === titleNorm || titleNorm.includes(hay) || hay.includes(titleNorm);
+    });
+    if (heading) return heading;
+  }
   return null;
 }
 
-export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor'>): void {
+export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'>): void {
   if (typeof document === 'undefined') return;
   const attempt = (tries: number) => {
     const el = findPassageElement(document, passage);

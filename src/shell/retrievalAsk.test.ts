@@ -147,6 +147,12 @@ describe('citation jump target (kimi26)', () => {
     const byAnchor = findPassageElement(document, { text: 'amount: 500000', anchor: 'Payment instructions' });
     expect(byAnchor?.tagName).toBe('H2');
     expect(findPassageElement(document, { text: 'nothing like this exists here', anchor: 'Nope' })).toBeNull();
+    // field citation lands on the value in the body, else the title heading
+    const byField = findPassageElement(document, { text: 'amount: 500000', anchor: 'properties', title: 'C-4 Invoice INV-1041' });
+    expect(byField?.textContent).toContain('500,000');
+    document.body.innerHTML = '<div class="ProseMirror"><h1>Invoice INV-1041 issued</h1><p>2025-03-20 · Aldermere · Agreed</p></div>';
+    const byTitle = findPassageElement(document, { text: 'source: [[C-4 Invoice INV-1041]]', anchor: 'properties', title: '2025-03-20 Invoice INV-1041 issued' });
+    expect(byTitle?.tagName).toBe('H1');
   });
 });
 
