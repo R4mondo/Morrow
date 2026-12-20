@@ -222,11 +222,13 @@ describe('definite-1 second wave: re-attack from other angles', () => {
     expect(body).toContain('suggesting.current = false');
   });
 
-  it('readState null after flush -> state-unavailable, never the stale snapshot', () => {
+  it('readState null -> state-unavailable before any flush, never the stale snapshot', () => {
     const h = harness(clean, BASE);
     h.ref.current = null;
-    const outcome = h.suggest(clean, () => {});
-    expect(outcome.kind).toBe('state-unavailable');
+    const flush = vi.fn();
+    const outcome = h.suggest(clean, flush);
+    expect(outcome).toEqual({ kind: 'state-unavailable', flushed: false });
+    expect(flush).not.toHaveBeenCalled();
     expect(h.persisted).toHaveLength(0);
   });
 
@@ -356,12 +358,13 @@ describe('P2 wave (2026-12-20 kimi26 review of 192cff3): attribution, flushed fl
     expect(outcome).toEqual({ kind: 'suggest-failed', flushed: true, message: 'doc gone' });
   });
 
-  it('U3 attack: readState null after flush -> refuse, never judge on the stale snapshot', () => {
+  it('U3 attack: readState null -> refuse before flushing, never judge on the stale snapshot', () => {
     const flush = vi.fn();
     const outcome = plan({ flush, readState: () => null });
-    // pre-check falls back to the snapshot only to decide flushing;
-    // post-flush null must not reopen the definite-1 stale judgement
-    expect(outcome.kind).toBe('state-unavailable');
+    // D1: the null ref is caught at the pre-check so the flush never
+    // commits typing tracelessly; snapshot fallback is tracking-off only
+    expect(outcome).toEqual({ kind: 'state-unavailable', flushed: false });
+    expect(flush).not.toHaveBeenCalled();
   });
 
   it('Shell wiring: notices distinguish flushed tracking-off and failure stage', () => {
@@ -375,4 +378,148 @@ describe('P2 wave (2026-12-20 kimi26 review of 192cff3): attribution, flushed fl
     // the unflushed wording survives only behind the flushed check
     expect(body).not.toMatch(/tracking-off'\) \{\s*suggesting\.current = false;\s*setNotice\('[^']*Nothing was edited/);
   });
+});
+
+describe('D1/D2 wave (2026-12-20 kimi26 review of 07afb75): null-ref flush, hostile throwables', () => {
+  const plan = (over: Partial<Parameters<typeof planAiSuggestion>[0]>) =>
+    planAiSuggestion({
+      state: clean,
+      candidates: CANDIDATES,
+      flush: () => {},
+      readState: () => clean,
+      readDocText: () => BASE,
+      baseVersion: 7,
+      ts: TS,
+      ...over,
+    });
+  const evil = {
+    toString() {
+      throw new Error('toString boom');
+    },
+  };
+
+  it('D1 attack: ref null at pre-check -> state-unavailable WITHOUT flushing (no traceless typing commit)', () => {
+    const flush = vi.fn();
+    const outcome = plan({ flush, readState: () => null });
+    expect(outcome).toEqual({ kind: 'state-unavailable', flushed: false });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it('D1 guard: ref null but snapshot tracking-off -> tracking-off, still no flush', () => {
+    const off: DocRevisionState = { marked: null, pending: null, tracking: false };
+    const flush = vi.fn();
+    const outcome = plan({ state: off, flush, readState: () => null });
+    expect(outcome).toEqual({ kind: 'tracking-off', flushed: false });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it('D1 attack: ref turns null during flush -> state-unavailable flagged flushed for disclosure', () => {
+    let current: DocRevisionState | null = clean;
+    const outcome = plan({
+      readState: () => current,
+      flush: () => {
+        current = null;
+      },
+    });
+    expect(outcome).toEqual({ kind: 'state-unavailable', flushed: true });
+  });
+
+  it('D1 Shell wiring: state-unavailable notice discloses saved edits when flushed', () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const shell = readFileSync(path.join(root, 'src/shell/Shell.tsx'), 'utf8');
+    const branch = shell.slice(shell.indexOf("outcome.kind === 'state-unavailable'"));
+    const body = branch.slice(0, branch.indexOf("outcome.kind === 'tracking-off'"));
+    expect(body).toContain('outcome.flushed');
+    expect(body).toContain('Your latest edits were saved first');
+    expect(body).toContain('suggesting.current = false');
+  });
+
+  it('D2 attack: flush throws non-Error with throwing toString -> flush-failed, plan does not throw', () => {
+    const outcome = plan({
+      flush: () => {
+        throw evil;
+      },
+    });
+    expect(outcome).toEqual({ kind: 'flush-failed', message: 'unknown error' });
+  });
+
+  it('D2 attack: pre-check readState throws hostile object -> suggest-failed unflushed', () => {
+    const flush = vi.fn();
+    const outcome = plan({
+      flush,
+      readState: () => {
+        throw evil;
+      },
+    });
+    expect(outcome).toEqual({
+      kind: 'suggest-failed',
+      flushed: false,
+      message: 'unknown error',
+    });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it('D2 attack: readDocText throws hostile object after flush -> suggest-failed flushed', () => {
+    const outcome = plan({
+      readDocText: () => {
+        throw evil;
+      },
+    });
+    expect(outcome).toEqual({
+      kind: 'suggest-failed',
+      flushed: true,
+      message: 'unknown error',
+    });
+  });
+
+  it('D2 attack: Error with throwing message getter and hostile proxy -> fixed fallback', () => {
+    const badError = new Error('x');
+    Object.defineProperty(badError, 'message', {
+      get() {
+        throw new Error('message boom');
+      },
+    });
+    expect(
+      plan({
+        flush: () => {
+          throw badError;
+        },
+      }),
+    ).toEqual({ kind: 'flush-failed', message: 'unknown error' });
+    const proxy = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error('proto boom');
+        },
+      },
+    );
+    expect(
+      plan({
+        flush: () => {
+          throw proxy;
+        },
+      }),
+    ).toEqual({ kind: 'flush-failed', message: 'unknown error' });
+  });
+  it('D2 second angle: throwing tracking getter at pre-check -> suggest-failed, plan does not throw', () => {
+    const hostile = {};
+    Object.defineProperty(hostile, 'tracking', {
+      get() {
+        throw evil;
+      },
+    });
+    const flush = vi.fn();
+    const outcome = plan({
+      flush,
+      readState: () => hostile as DocRevisionState,
+    });
+    expect(outcome).toEqual({
+      kind: 'suggest-failed',
+      flushed: false,
+      message: 'unknown error',
+    });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
 });

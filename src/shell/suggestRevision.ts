@@ -22,23 +22,38 @@ export type AiSuggestOutcome =
   | { kind: 'tracking-off'; flushed: boolean }
   | { kind: 'pending' }
   | { kind: 'not-found' }
-  // post-flush state unreadable: refuse rather than judge on the
-  // stale snapshot (that judgement is definite-1's failure shape)
-  | { kind: 'state-unavailable' }
+  // state unreadable (readState null): refuse rather than judge on
+  // the stale snapshot (that judgement is definite-1's failure
+  // shape). flushed=false when caught at the pre-check — the flush
+  // must not run while the ref is null, or its typing commit lands
+  // in the vault with no pending trace (typing handler no-ops on a
+  // null ref); flushed=true only if the ref turned null mid-flush,
+  // so Shell can disclose the edits were already saved (D1)
+  | { kind: 'state-unavailable'; flushed: boolean }
   // failure stage is part of the outcome so Shell cannot misattribute
   // a planning/read error to the flush (or vice versa)
   | { kind: 'flush-failed'; message: string }
   | { kind: 'suggest-failed'; flushed: boolean; message: string }
   | { kind: 'suggested'; state: DocRevisionState; event: RevisionEvent };
 
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+// planAiSuggestion must never throw (Shell has no catch around it and
+// its suggesting guard would stick): a hostile throwable — non-Error
+// with a throwing toString, Error with a throwing message getter —
+// must not re-throw from inside a catch block (D2)
+const messageOf = (error: unknown): string => {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return 'unknown error';
+  }
+};
 
 export function planAiSuggestion(args: {
-  /** render-closure snapshot; fallback for the tracking pre-check
-   *  only when readState() is not ready yet — the pre-check itself
-   *  reads the latest state so a same-tick tracking-off is honoured
-   *  without flushing (tracking-off must not flush the editor) */
+  /** render-closure snapshot; fallback only for a tracking-off
+   *  refusal when readState() is not ready yet — the pre-check
+   *  itself reads the latest state so a same-tick tracking-off is
+   *  honoured without flushing (tracking-off must not flush the
+   *  editor, and neither may a null ref: D1) */
   state: DocRevisionState;
   candidates: readonly { from: string; to: string }[];
   /** synchronous editor flush; may mutate the revision state via the
@@ -51,13 +66,20 @@ export function planAiSuggestion(args: {
   baseVersion: number;
   ts: string;
 }): AiSuggestOutcome {
-  let pre: DocRevisionState;
   try {
-    pre = args.readState() ?? args.state;
+    const pre = args.readState();
+    if (!pre) {
+      // ref not ready: never flush into a null ref (D1 traceless
+      // typing commit). The snapshot fallback survives only for the
+      // tracking-off refusal, which is safe without flushing.
+      return args.state.tracking
+        ? { kind: 'state-unavailable', flushed: false }
+        : { kind: 'tracking-off', flushed: false };
+    }
+    if (!pre.tracking) return { kind: 'tracking-off', flushed: false };
   } catch (error) {
     return { kind: 'suggest-failed', flushed: false, message: messageOf(error) };
   }
-  if (!pre.tracking) return { kind: 'tracking-off', flushed: false };
   try {
     args.flush();
   } catch (error) {
@@ -69,7 +91,7 @@ export function planAiSuggestion(args: {
     // overwrite an undecided revision, P1-1) or cleared one by typing
     // back to the original (suggest on the fresh clean text).
     const state = args.readState();
-    if (!state) return { kind: 'state-unavailable' };
+    if (!state) return { kind: 'state-unavailable', flushed: true };
     if (!state.tracking) return { kind: 'tracking-off', flushed: true };
     if (state.pending) return { kind: 'pending' };
     const fresh = state.marked ?? args.readDocText();

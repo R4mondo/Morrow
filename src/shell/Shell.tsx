@@ -475,7 +475,11 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
       );
     } else if (outcome.kind === 'state-unavailable') {
       suggesting.current = false;
-      setNotice('Revision state is still loading — try again in a moment. No suggestion was made.');
+      setNotice(
+        outcome.flushed
+          ? 'Revision state is still loading — try again in a moment. Your latest edits were saved first; no suggestion was made.'
+          : 'Revision state is still loading — try again in a moment. No suggestion was made.',
+      );
     } else if (outcome.kind === 'tracking-off') {
       suggesting.current = false;
       setNotice(
