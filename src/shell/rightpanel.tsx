@@ -108,7 +108,10 @@ export function findPassageElement(
       let n = 0;
       while (n < needle.length && n < hay.length && needle[n] === hay[n]) n++;
       const contained = hay.includes(needle.slice(0, 48)) ? 48 : 0;
-      const score = Math.max(n, contained);
+      // table cells render as separate blocks: a cell fully inside the
+      // cited passage text is that passage (¶5 invoice row)
+      const reverse = hay.length >= 24 && needle.includes(hay) ? hay.length : 0;
+      const score = Math.max(n, contained, reverse);
       if (score > bestLen) { bestLen = score; best = el; }
     }
     if (best && bestLen >= 24) return best;
