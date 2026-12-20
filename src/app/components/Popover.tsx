@@ -62,7 +62,9 @@ export function Popover({
       closeRef.current();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      // an Escape cancelling an IME composition in the panel's own input
+      // belongs to the IME (isComposing / keyCode 229, as in shell/ime.ts)
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       event.stopPropagation();
       closeRef.current();
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
