@@ -653,3 +653,17 @@ html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{width:100%;ali
 html[data-desktop="darwin"] .whoop-rail.collapsed::before{content:'';position:absolute;top:0;left:0;width:80px;height:46px;background:var(--w-rail);z-index:0;pointer-events:none}
 html[data-desktop="darwin"] .whoop-rail.collapsed>*{position:relative;z-index:1}
 html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{padding-top:38px;width:100%;align-items:center}
+/* AX-measured on Raymond's Mac 2026-12-20 (macOS 27): native buttons
+   are 16px at x 15/38/61 (group ends x77), y 11..27 rel. window,
+   centre y19 — wider and higher than the old 12px/(16,21) assumption.
+   Expanded content therefore starts at x88 (14+74, 11px clear) and
+   the logo/collapse centres sit on y19; collapsed logo drops to y38
+   (11px below the lights) under a 38px light-row strip. */
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed){padding-top:0px}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-rail-top{padding-left:74px;align-items:flex-start}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-mark-wrap{margin-top:8px}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-rail-top>.whoop-icon-btn{margin-top:6px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:0px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek .whoop-rail-top{padding-left:74px}
+html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{padding-top:30px;width:100%;align-items:center}
+html[data-desktop="darwin"] .whoop-rail.collapsed::before{width:80px;height:38px}

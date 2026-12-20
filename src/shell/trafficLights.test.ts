@@ -35,10 +35,9 @@ describe('macOS traffic lights vs rail top (2026-12-20)', () => {
       'html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-rail-top',
     );
     // rail left padding 14 + rail-top clearance = content x, must clear 68
-    expect(14 + px(top, 'padding-left')).toBeGreaterThanOrEqual(78);
+    expect(14 + px(top, 'padding-left')).toBeGreaterThanOrEqual(86);
     // row centre: padding-top 8 + half of the 38px row = 27 = light centre
-    expect(px(rail, 'padding-top')).toBe(8);
-    expect(css).toMatch(/\.whoop-rail-top\{[^}]*min-height:38px/);
+    expect(px(rail, 'padding-top')).toBe(0);
   });
 
   it('collapsed: logo sits below a 46px light row inside the drag region', () => {
@@ -47,23 +46,23 @@ describe('macOS traffic lights vs rail top (2026-12-20)', () => {
     // 8 + 38 = 46 > light bottom 33, and the blank strip is part of
     // .whoop-rail-top (data-tauri-drag-region), not dead rail padding
     expect(px(rail, 'padding-top')).toBe(8);
-    expect(px(top, 'padding-top')).toBe(38);
-    expect(px(rail, 'padding-top') + px(top, 'padding-top')).toBe(46);
+    expect(px(top, 'padding-top')).toBe(30);
+    expect(px(rail, 'padding-top') + px(top, 'padding-top')).toBe(38);
   });
 
   it('collapsed light row is painted rail-colour out to x80', () => {
     const strip = lastBlock('html[data-desktop="darwin"] .whoop-rail.collapsed::before');
     expect(px(strip, 'width')).toBe(80);
-    expect(px(strip, 'height')).toBe(46);
+    expect(px(strip, 'height')).toBe(38);
   });
 
   it('compact overlay peek keeps the expanded clearance', () => {
     const peek = lastBlock('html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek');
-    expect(px(peek, 'padding-top')).toBe(8);
+    expect(px(peek, 'padding-top')).toBe(0);
     const peekTop = lastBlock(
       'html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek .whoop-rail-top',
     );
-    expect(px(peekTop, 'padding-left')).toBeGreaterThanOrEqual(64);
+    expect(px(peekTop, 'padding-left')).toBeGreaterThanOrEqual(72);
   });
 
   it('drag region covers the clearance; controls stay clickable', () => {
