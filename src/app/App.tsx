@@ -243,7 +243,8 @@ function useLifecycle() {
 
     const unsubscribe = desktop?.onCommand(async (id) => {
       if (id === 'app.prepareToClose') {
-        commitEditors();
+        // awaited: a pdf highlight commit finishes writing asynchronously
+        await commitEditors();
         flushPlaces();
         await session.flush();
         await writeAutoBackup();

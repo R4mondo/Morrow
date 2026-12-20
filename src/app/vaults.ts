@@ -10,7 +10,9 @@ export async function switchVault(dir: string, options: { copyLegacy?: boolean }
   const vault = desktop?.vault;
   if (!vault) return false;
   try {
-    commitEditors();
+    // awaited: a pdf highlight commit finishes writing asynchronously,
+    // and the reload below must not beat it to disk
+    await commitEditors();
     await getSession().flush();
   } catch {
     // no workspace is open yet when choosing the first vault

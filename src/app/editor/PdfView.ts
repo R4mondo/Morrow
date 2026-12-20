@@ -9,6 +9,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { t } from '../i18n';
 import { getSession } from '../workspace';
 import { toast } from '../ui';
+import { registerCommit } from './commits';
 import { pdfNotes } from './pdfNotes';
 import type { PdfNotes } from './pdfNotes';
 
@@ -203,6 +204,21 @@ export async function mountPdf(
     timer = setTimeout(() => void save(), SAVE_DELAY_MS);
   };
   noteChanged = changed;
+  // a highlight still in its debounce, or mid-write, is owed like an
+  // editor's keystrokes: switching vault or closing commits first and
+  // waits for this, instead of reloading before the write lands. a
+  // failed save leaves dirty with no timer, so a flush retries it once;
+  // a change made while that runs is saved by the next turn of the loop
+  const flushSave = async () => {
+    while (timer || dirty || saving) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const wasDirty = dirty;
+      await save().catch(() => undefined);
+      if (wasDirty && dirty && !timer) break; // the retry failed too, nothing more to do here
+    }
+  };
+  const unregisterCommit = registerCommit(flushSave);
 
   if (canHighlight) {
     const storage = pdf.annotationStorage as unknown as {
@@ -320,15 +336,8 @@ export async function mountPdf(
       notes?.destroy();
       resize.disconnect();
       labeller.disconnect();
-      // a failed save leaves dirty with no timer, so leaving retries it once;
-      // a change made while that runs is saved by the next turn of the loop
-      while (timer || dirty || saving) {
-        if (timer) clearTimeout(timer);
-        timer = null;
-        const wasDirty = dirty;
-        await save().catch(() => undefined);
-        if (wasDirty && dirty && !timer) break; // the retry failed too, nothing more to do here
-      }
+      unregisterCommit();
+      await flushSave();
       destroyed = true;
       if (timer) clearTimeout(timer);
       // a viewer let go of before its first page was read would report the pdf as broken

@@ -3,15 +3,18 @@ import { isMac } from '../platform/desktop';
 import { stepProperties } from '../workspace';
 
 // open editors register here so exports and shutdown can save the latest keystrokes first
-const pending = new Set<() => void>();
+// a commit may finish asynchronously (a pdf highlight is written by a worker
+// and then to disk); callers about to reload or close await the returned
+// promise, callers that cannot wait still start every commit synchronously
+const pending = new Set<() => void | Promise<void>>();
 let focused: Editor | null = null;
 
-export function registerCommit(commit: () => void): () => void {
+export function registerCommit(commit: () => void | Promise<void>): () => void {
   pending.add(commit);
   return () => pending.delete(commit);
 }
 
-export function commitEditors(): void {
+export function commitEditors(): Promise<void> {
   // snapshot: an editor mounted by a commit during this flush waits for the
   // next one, and one unmounted mid-flush has already committed itself in
   // its cleanup. Every editor is attempted even when one throws, so a
@@ -19,10 +22,12 @@ export function commitEditors(): void {
   // still surfaces to the caller once all have run.
   let failure: unknown;
   let failed = false;
+  const finishing: Promise<void>[] = [];
   for (const commit of [...pending]) {
     if (!pending.has(commit)) continue;
     try {
-      commit();
+      const done = commit();
+      if (done) finishing.push(done);
     } catch (error) {
       if (!failed) {
         failed = true;
@@ -30,7 +35,13 @@ export function commitEditors(): void {
       }
     }
   }
-  if (failed) throw failure;
+  if (failed) {
+    // async commits already started keep going; the sync error is the
+    // caller's to see now, exactly as before async commits existed
+    void Promise.allSettled(finishing);
+    throw failure;
+  }
+  return Promise.all(finishing).then(() => undefined);
 }
 
 export function setFocusedEditor(editor: Editor | null, onlyIf?: Editor): void {
