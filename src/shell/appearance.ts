@@ -11,6 +11,14 @@
 export type FontFamilyChoice = 'serif' | 'sans';
 export type ThemeChoice = 'light' | 'dark' | 'system';
 export type DensityChoice = 'compact' | 'comfortable' | 'spacious';
+/** Writing surface (2026-12-20): A paper / B minimal / C margin notes. */
+export type WritingSurface = 'paper' | 'minimal' | 'margin';
+
+export const WRITING_SURFACES: { id: WritingSurface; label: string; hint: string }[] = [
+  { id: 'paper', label: 'Paper', hint: 'Centred warm page — read and revise in one pass' },
+  { id: 'minimal', label: 'Minimal', hint: 'Borderless, chrome fades — draft in one direction' },
+  { id: 'margin', label: 'Margin', hint: 'Text + margin notes — decide revisions one by one' },
+];
 
 export interface TypographySettings {
   /** Document reading size in px (14–32). Display only, not file format. */
@@ -32,6 +40,7 @@ export interface AppearanceSettings {
   theme: ThemeChoice;
   density: DensityChoice;
   reduceMotion: boolean;
+  writingSurface: WritingSurface;
 }
 
 export const TYPOGRAPHY_LIMITS = {
@@ -57,6 +66,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: 'light',
   density: 'comfortable',
   reduceMotion: false,
+  writingSurface: 'paper',
 };
 
 export interface TypographyPreset {
@@ -98,7 +108,8 @@ export const FONT_STACKS: Record<FontFamilyChoice, string> = {
   // Source Serif 4 ships with Morrow (@fontsource-variable/source-serif-4);
   // Georgia/Times/Songti are the on-device fallbacks an arbitrator's
   // machine is most likely to have. No webfont is fetched at runtime.
-  serif: "'Source Serif 4 Variable','Source Serif 4',Georgia,'Times New Roman','Songti SC',SimSun,serif",
+  serif:
+    "'Source Serif 4 Variable','Source Serif 4',Charter,'Iowan Old Style',Georgia,'Songti SC','Noto Serif SC',SimSun,serif",
   sans: "Inter,system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
 };
 
@@ -143,6 +154,9 @@ export function clampAppearance(input: AppearanceInput): AppearanceSettings {
     theme: a.theme === 'dark' || a.theme === 'system' ? a.theme : 'light',
     density: a.density === 'compact' || a.density === 'spacious' ? a.density : 'comfortable',
     reduceMotion: a.reduceMotion === true,
+    // old archives have no field: paper is the pre-variant surface
+    writingSurface:
+      a.writingSurface === 'minimal' || a.writingSurface === 'margin' ? a.writingSurface : 'paper',
   };
 }
 
@@ -291,7 +305,7 @@ export function applyAppearance(el: StyleTarget, settings: AppearanceSettings): 
  */
 export function appearanceRootClass(settings: AppearanceSettings, focus = false): string {
   const a = clampAppearance(settings);
-  const parts = ['ap-root', `ap-theme-${a.theme}`, `ap-density-${a.density}`];
+  const parts = ['ap-root', `ap-theme-${a.theme}`, `ap-density-${a.density}`, `ws-${a.writingSurface}`];
   if (a.reduceMotion) parts.push('ap-reduce-motion');
   if (focus) parts.push('ap-focus');
   return parts.join(' ');
@@ -301,6 +315,7 @@ export function appearanceRootClass(settings: AppearanceSettings, focus = false)
 
 export interface KeyEventLike {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -324,4 +339,16 @@ export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '⌘⇧F', action: 'Focus workspace (hide both rails)' },
   { keys: 'Esc', action: 'Leave focus workspace' },
   { keys: '⌘+ / ⌘−', action: 'Reading size up / down (in Aa)' },
+  { keys: '⌘⇧1 / 2 / 3', action: 'Writing surface: Paper / Minimal / Margin' },
 ];
+
+/**
+ * Writing-surface switch: Cmd/Ctrl+Shift+1/2/3. ⌘⇧F stays focus and
+ * ⌘⇧R is the browser hard-reload, so digits carry the three surfaces;
+ * `code` is checked because Shift turns 1/2/3 into !/@/# on many layouts.
+ */
+export function writingSurfaceShortcutAction(e: KeyEventLike): WritingSurface | null {
+  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return null;
+  const digit = e.code?.match(/^Digit([123])$/)?.[1] ?? ({ '1': '1', '!': '1', '2': '2', '@': '2', '3': '3', '#': '3' } as Record<string, string>)[e.key];
+  return digit === '1' ? 'paper' : digit === '2' ? 'minimal' : digit === '3' ? 'margin' : null;
+}

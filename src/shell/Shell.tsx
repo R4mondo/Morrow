@@ -98,6 +98,8 @@ import './shell.css';
 import './polish-tokens.css';
 import './polish-layout.css';
 import './polish-nav.css';
+import './writing.css';
+import { writingSurfaceShortcutAction } from './appearance';
 import { Collapse, FileCenter, ROOT_TARGET, evidenceGroups } from './filecenter';
 import type { CenterTarget } from './filecenter';
 import {
@@ -539,7 +541,7 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
     ? page.extra.importedClassificationClaim
     : null;
   return (
-    <div style={{ marginTop: 16 }}>
+    <div className="whoop-revisions">
       {importClaim && (
         <p className="whoop-error" role="status">
           Imported file claimed {importClaim}; held at L3 until you downgrade it.{' '}
@@ -553,7 +555,7 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
         AI · Check attribution
       </button>
       {notice && <p className="whoop-error" role="alert">{notice}</p>}
-      <RevisionBar text={current} title="Revisions" disabled={resolvingUi}
+      <RevisionBar text={current} title="Revisions" disabled={resolvingUi} showPreview={false}
         tracking={state?.tracking ?? true}
         onTrackingChange={(tracking) => {
           if (state) persist({ ...state, tracking });
@@ -939,6 +941,40 @@ export function Shell({ webDemo }: ShellProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  // writing surface: Cmd/Ctrl+Shift+1/2/3 (Paper/Minimal/Margin).
+  // Root-class only — the editor node, cursor and uncommitted
+  // keystrokes survive the switch (sweep-proven).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const surface = writingSurfaceShortcutAction(e);
+      if (!surface) return;
+      e.preventDefault();
+      setAppearance({ ...appearance, writingSurface: surface });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [appearance, setAppearance]);
+  // Minimal surface: chrome fades while typing, returns 1.5s after the
+  // last keystroke (CSS in writing.css; hover/Esc also wake it there)
+  useEffect(() => {
+    let timer = 0;
+    const root = () => document.querySelector('.whoop');
+    const wake = () => { window.clearTimeout(timer); root()?.classList.remove('ws-typing'); };
+    const onInput = (e: Event) => {
+      if (!(e.target as HTMLElement | null)?.closest?.('.whoop-editor')) return;
+      root()?.classList.add('ws-typing');
+      window.clearTimeout(timer);
+      timer = window.setTimeout(wake, 1500);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') wake(); };
+    document.addEventListener('input', onInput, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('input', onInput, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, []);
   const toggleRail = () => {
     // preference only; narrow overlay behaviour is toggleRailFrame (E)
@@ -1810,7 +1846,9 @@ export function Shell({ webDemo }: ShellProps) {
           >
             <SaveAll size={16} aria-hidden />
           </button>
-          <AaPopover typography={appearance.typography} onChange={updateTypography} />
+          <AaPopover typography={appearance.typography} onChange={updateTypography}
+            writingSurface={appearance.writingSurface}
+            onWritingSurfaceChange={(writingSurface) => setAppearance({ ...appearance, writingSurface })} />
           <FocusToggle focus={focus} onChange={setFocus} />
           </div>
           {webDemo && !webDemo.persistent && (
@@ -1914,7 +1952,7 @@ export function Shell({ webDemo }: ShellProps) {
             vaultLabel="Aldermere v. Vostrel" synthetic />
         )}
         {screen === 'doc' && open && (
-          <>
+          <div className="whoop-doc-wrap">
           <DocScreen
             key={open.id}
             page={open}
@@ -1978,7 +2016,7 @@ export function Shell({ webDemo }: ShellProps) {
               record(kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`));
               return { status: 'applied' };
             }} />
-          </>
+          </div>
         )}
       </main>
       <div

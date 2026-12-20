@@ -170,10 +170,10 @@ describe('applyTypography / applyAppearance', () => {
 
 describe('appearanceRootClass + focus shortcuts', () => {
   it('root class carries theme, density, motion and focus', () => {
-    expect(appearanceRootClass(DEFAULT_APPEARANCE)).toBe('ap-root ap-theme-light ap-density-comfortable');
+    expect(appearanceRootClass(DEFAULT_APPEARANCE)).toBe('ap-root ap-theme-light ap-density-comfortable ws-paper');
     expect(
       appearanceRootClass({ ...DEFAULT_APPEARANCE, theme: 'system', reduceMotion: true }, true),
-    ).toBe('ap-root ap-theme-system ap-density-comfortable ap-reduce-motion ap-focus');
+    ).toBe('ap-root ap-theme-system ap-density-comfortable ws-paper ap-reduce-motion ap-focus');
   });
 
   it('Cmd/Ctrl+Shift+F toggles focus; plain Cmd+F is left to find', () => {

@@ -1,0 +1,171 @@
+/* =====================================================================
+   Writing surface three variants (Raymond 2026-12-20 23:14: the old
+   surface gave no desire to write). Diagnosis + parameters:
+   hidden_files/writing-surface-20261220-diagnosis.md — the document
+   appeared twice (editor + Revisions card + full read-only preview),
+   text was 39% of screen width inside a grey card-in-card, and a
+   frosted 9-control capsule floated over the words.
+
+   A ws-paper   centred warm page, 648px text (36em at 18px), 1.7
+   B ws-minimal borderless, 722px text (38em at 19px), 1.78, chrome
+                fades while typing
+   C ws-margin  text 578px (34em at 17px) + 256px margin-note column
+
+   Sizes are deltas on the Aa settings (A +0, B +1px, C -1px) so the
+   Aa sliders keep working in every variant; at the Chambers default
+   (18px / 1.65) they land exactly on the diagnosis parameters. Line
+   width is em-of-body-text, never ch-of-UI-font (the old 72ch was
+   measured against 13px Inter and silently meant ~530px).
+
+   Frameless pass (Raymond, late 2026-12-20: fewer boxes and lines;
+   a kept box stays near-empty, one focus per box): the paper is a
+   background step only (no border, no shadow), the top capsule and
+   Aa pill lose their frames, margin notes are spaced text not cards,
+   and Accept/Reject are words, not boxed buttons. Whitespace,
+   alignment and type hierarchy do the dividing.
+
+   One document only: RevisionBar renders with showPreview={false} in
+   every variant; pending revisions show as an inline strip under the
+   page (A/B) or margin cards beside it (C) — excerpt only, never a
+   second copy of the text. Switching variants changes only the root
+   ws-* class; the editor node is never remounted.
+   ===================================================================== */
+
+/* --- shared -------------------------------------------------------- */
+.whoop.ap-root .whoop-doc-wrap{padding-bottom:160px}
+.whoop.ap-root .whoop-editor .ProseMirror{caret-color:#25466a;color:#262a30}
+.whoop.ap-root .whoop-editor .ProseMirror::selection{background:rgba(37,70,106,.16)}
+.whoop.ap-root .whoop-editor .ProseMirror h1{font-size:1.78em}
+.whoop.ap-root .whoop-editor .ProseMirror h2{font-size:1.34em}
+.whoop.ap-root .whoop-editor .ProseMirror h3{font-size:1.12em}
+.whoop.ap-root .whoop-doc-crumb{margin:0 0 20px;font-size:12px;letter-spacing:.04em}
+.whoop.ap-root .whoop-doc>h1{font-family:var(--whoop-font-family,serif);font-size:1.78em;
+  font-weight:650;line-height:1.28;margin:0 0 20px;color:#262a30}
+/* backlinks live on the page, not in a second card */
+.whoop.ap-root .whoop-doc .whoop-card{background:transparent;border:0;
+  border-radius:0;box-shadow:none;padding:16px 0 0;margin:44px 0 0}
+.whoop.ap-root .whoop-doc .whoop-card h2{font-size:11px;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--w-faint);margin:0 0 8px}
+/* the writing surface carries no demo chrome (diagnosis bottom line 3);
+   Reset / Demo-Local remain on every other screen and in Settings */
+.whoop.ap-root:has(.whoop-doc-wrap) .whoop-reset-btn,
+.whoop.ap-root:has(.whoop-doc-wrap) .whoop-mode-pill{display:none}
+/* revision strip / margin cards: excerpt + decision, no preview copy */
+.whoop.ap-root .whoop-revisions{margin:14px auto 0}
+.whoop.ap-root .whoop-revisions .whoop-capsule{background:transparent;border:0;
+  color:var(--w-muted);font-size:12px;padding:4px 2px}
+.whoop.ap-root .whoop-revisions .whoop-capsule:hover{color:var(--w-ink)}
+.whoop.ap-root .whoop-revisions .tc-bar{margin-top:10px}
+.whoop.ap-root .whoop-revisions .tc-title{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--w-faint)}
+.whoop.ap-root .whoop-revisions .tc-empty{padding:10px 2px;color:var(--w-faint)}
+.whoop.ap-root .whoop-revisions .tc-btn,.whoop.ap-root .whoop-revisions .tc-select{
+  border:0;background:transparent;padding:4px 2px}
+.whoop.ap-root .whoop-revisions .tc-btn-accept{color:#25466a;font-weight:650}
+.whoop.ap-root .whoop-revisions .tc-btn-reject{color:#8a4b3f}
+.whoop.ap-root .whoop-revisions .tc-btn:hover:not(:disabled){background:transparent;text-decoration:underline;text-underline-offset:3px}
+.whoop.ap-root .whoop-revisions .tc-count{background:transparent;padding:0;color:#25466a}
+.whoop.ap-root .whoop-revisions .tc-badge{border:0;background:transparent;padding:0}
+/* Aa pill + segmented switch: selected state is a wash, not a frame */
+.whoop.ap-root:has(.whoop-doc-wrap) .ap-capsule{background:transparent;border-color:transparent}
+.whoop.ap-root .ap-seg{border:0;background:transparent}
+.whoop.ap-root .ap-seg button.on{box-shadow:none;background:var(--ap-accent-soft,#e2e2de)}
+
+/* --- A paper: one warm page on a quiet canvas ---------------------- */
+.whoop.ap-root.ws-paper:has(.whoop-doc-wrap) .whoop-main{background:#e8e5de}
+.whoop.ap-root.ws-paper:has(.whoop-doc-wrap) .whoop-top::before{
+  background:linear-gradient(to bottom,#e8e5de 0,#e8e5de calc(100% - 6px),transparent)}
+.whoop.ap-root.ws-paper:has(.whoop-doc-wrap) .whoop-top-capsule{
+  background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border:1px solid transparent;box-shadow:none;height:40px}
+.whoop.ap-root.ws-paper .whoop-doc{max-width:calc(var(--whoop-font-size,18px)*36 + 144px);
+  margin:14px auto 0;background:#faf8f3;border-radius:2px;color:#262a30;
+  box-shadow:none;
+  padding:64px 72px 76px}
+.whoop.ap-root.ws-paper .whoop-editor{background:transparent;border:0;box-shadow:none;
+  padding:0;margin:0;min-height:52vh}
+.whoop.ap-root.ws-paper .whoop-editor .ProseMirror{
+  font-size:var(--whoop-font-size,18px);line-height:calc(var(--whoop-line-height,1.65) + .05)}
+.whoop.ap-root.ws-paper .whoop-editor .ProseMirror p{margin-bottom:.8em}
+.whoop.ap-root.ws-paper .whoop-revisions{max-width:calc(var(--whoop-font-size,18px)*36 + 144px)}
+.whoop.ap-root.ws-paper .whoop-revisions .tc-bar{background:transparent;border:0;border-radius:0;overflow:visible}
+.whoop.ap-root.ws-paper .whoop-revisions .tc-head{background:transparent;border-bottom:0;padding:6px 2px}
+.whoop.ap-root.ws-paper .whoop-revisions .tc-list{max-height:340px}
+.whoop.ap-root.ws-paper .whoop-revisions .tc-item{background:transparent;border:0;padding:12px 2px}
+
+/* --- B minimal: no page, no frame, chrome leaves while typing ------ */
+.whoop.ap-root.ws-minimal:has(.whoop-doc-wrap) .whoop-main{background:#faf8f3}
+.whoop.ap-root.ws-minimal:has(.whoop-doc-wrap) .whoop-top::before{
+  background:linear-gradient(to bottom,#faf8f3 0,#faf8f3 calc(100% - 6px),transparent)}
+.whoop.ap-root.ws-minimal:has(.whoop-doc-wrap) .whoop-top-capsule{
+  background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border:1px solid transparent;box-shadow:none;height:40px}
+.whoop.ap-root.ws-minimal .whoop-doc-wrap{padding-bottom:220px}
+.whoop.ap-root.ws-minimal .whoop-doc{max-width:calc((var(--whoop-font-size,18px) + 1px)*38);
+  margin:64px auto 0;background:transparent;color:#262a30;padding:0}
+.whoop.ap-root.ws-minimal .whoop-editor{background:transparent;border:0;box-shadow:none;
+  padding:0;margin:0;min-height:56vh}
+.whoop.ap-root.ws-minimal .whoop-editor .ProseMirror{
+  font-size:calc(var(--whoop-font-size,18px) + 1px);
+  line-height:calc(var(--whoop-line-height,1.65) + .13)}
+.whoop.ap-root.ws-minimal .whoop-editor .ProseMirror p{margin-bottom:.95em}
+.whoop.ap-root.ws-minimal .whoop-doc-crumb{opacity:.55}
+.whoop.ap-root.ws-minimal .whoop-revisions{max-width:calc((var(--whoop-font-size,18px) + 1px)*38)}
+.whoop.ap-root.ws-minimal .whoop-revisions .tc-bar{background:transparent;border:0;border-radius:0;overflow:visible}
+.whoop.ap-root.ws-minimal .whoop-revisions .tc-head{background:transparent;border-bottom:0;padding:6px 2px}
+.whoop.ap-root.ws-minimal .whoop-revisions .tc-list{max-height:340px}
+.whoop.ap-root.ws-minimal .whoop-revisions .tc-item{background:transparent;border:0;padding:12px 2px}
+/* typing fade: top bar + dot rail go, file rail dims; hover wakes */
+.whoop.ap-root.ws-minimal .whoop-top,
+.whoop.ap-root.ws-minimal>.dn-rail,
+.whoop.ap-root.ws-minimal .whoop-rail{transition:opacity .18s ease}
+.whoop.ap-root.ws-minimal.ws-typing:has(.whoop-doc-wrap) .whoop-top,
+.whoop.ap-root.ws-minimal.ws-typing:has(.whoop-doc-wrap)>.dn-rail{opacity:0;pointer-events:none}
+.whoop.ap-root.ws-minimal.ws-typing:has(.whoop-doc-wrap) .whoop-rail{opacity:.32}
+.whoop.ap-root.ws-minimal.ws-typing .whoop-top:hover,
+.whoop.ap-root.ws-minimal.ws-typing .whoop-rail:hover{opacity:1;pointer-events:auto}
+
+/* --- C margin: page + margin-note column, decisions beside text ---- */
+.whoop.ap-root.ws-margin:has(.whoop-doc-wrap) .whoop-main{background:#e8e5de}
+.whoop.ap-root.ws-margin:has(.whoop-doc-wrap) .whoop-top::before{
+  background:linear-gradient(to bottom,#e8e5de 0,#e8e5de calc(100% - 6px),transparent)}
+.whoop.ap-root.ws-margin:has(.whoop-doc-wrap) .whoop-top-capsule{
+  background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border:1px solid transparent;box-shadow:none;height:40px}
+.whoop.ap-root.ws-margin .whoop-doc-wrap{display:grid;
+  grid-template-columns:minmax(0,calc((var(--whoop-font-size,18px) - 1px)*34 + 64px)) 256px;
+  gap:32px;justify-content:center;align-items:start;padding-bottom:140px}
+.whoop.ap-root.ws-margin .whoop-doc{max-width:none;margin:14px 0 0;background:#faf8f3;
+  border-radius:2px;color:#262a30;padding:48px 32px 60px;box-shadow:none}
+.whoop.ap-root.ws-margin .whoop-editor{background:transparent;border:0;box-shadow:none;
+  padding:0;margin:0;min-height:52vh}
+.whoop.ap-root.ws-margin .whoop-editor .ProseMirror{
+  font-size:calc(var(--whoop-font-size,18px) - 1px);line-height:var(--whoop-line-height,1.65)}
+.whoop.ap-root.ws-margin .whoop-editor .ProseMirror p{margin-bottom:.7em}
+.whoop.ap-root.ws-margin .whoop-revisions{margin:14px 0 0;position:sticky;top:64px;min-width:0}
+.whoop.ap-root.ws-margin .whoop-revisions .tc-bar{background:transparent;border:0;border-radius:0;overflow:visible}
+.whoop.ap-root.ws-margin .whoop-revisions .tc-head{background:transparent;border-bottom:0;
+  padding:2px 2px 8px;row-gap:6px}
+.whoop.ap-root.ws-margin .whoop-revisions .tc-list{max-height:calc(100vh - 240px);overflow:auto;
+  display:flex;flex-direction:column;gap:20px}
+.whoop.ap-root.ws-margin .whoop-revisions .tc-item{background:transparent;
+  border:0;border-radius:0;padding:2px;box-shadow:none}
+.whoop.ap-root.ws-margin .whoop-revisions .tc-empty{background:transparent;
+  border:0;border-radius:0;padding:2px}
+
+/* narrow: margin column folds under the page, page padding breathes less */
+.whoop.ap-root.is-narrow.ws-margin .whoop-doc-wrap{grid-template-columns:minmax(0,1fr)}
+.whoop.ap-root.is-narrow.ws-margin .whoop-revisions{position:static;max-width:calc((var(--whoop-font-size,18px) - 1px)*34 + 64px);margin-inline:auto;width:100%}
+.whoop.ap-root.is-compact.ws-paper .whoop-doc{padding:40px 26px 52px}
+.whoop.ap-root.is-compact.ws-margin .whoop-doc{padding:36px 22px 48px}
+.whoop.ap-root.is-compact.ws-minimal .whoop-doc{margin-top:36px}
+
+/* dark theme: same geometry, paper goes deep warm grey, ink softens */
+.whoop.ap-root.ap-theme-dark.ws-paper:has(.whoop-doc-wrap) .whoop-main,
+.whoop.ap-root.ap-theme-dark.ws-margin:has(.whoop-doc-wrap) .whoop-main{background:#1d1f23}
+.whoop.ap-root.ap-theme-dark.ws-minimal:has(.whoop-doc-wrap) .whoop-main{background:#24262a}
+.whoop.ap-root.ap-theme-dark .whoop-doc{background:#24262a;color:#ece9e2}
+.whoop.ap-root.ap-theme-dark.ws-minimal .whoop-doc{background:transparent}
+.whoop.ap-root.ap-theme-dark .whoop-editor .ProseMirror,
+.whoop.ap-root.ap-theme-dark .whoop-doc>h1{color:#ece9e2}
+.whoop.ap-root.ap-theme-dark.ws-margin .whoop-revisions .tc-item,
+.whoop.ap-root.ap-theme-dark.ws-margin .whoop-revisions .tc-empty{background:transparent}
