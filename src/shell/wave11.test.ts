@@ -317,9 +317,9 @@ const shell = read('src/shell/Shell.tsx');
 // the in-flight guard must run before any logEvent in onChange, so an
 // Accept-then-Reject during the async write-back cannot log a
 // rejection that never happened
-const onChange = shell.slice(shell.indexOf('onChange={(next, event)'));
-expect(onChange.slice(0, 400)).toMatch(/resolving\.current/);
-expect(shell).toContain('disabled={resolving');
+const onChange = shell.slice(shell.indexOf('const decide = (next: string'));
+expect(onChange.slice(0, 700)).toMatch(/resolving\.current/);
+expect(shell).toContain('disabled={resolvingUi}');
 // double-clicking Suggest in one tick must not create two revisions
 const suggest = shell.slice(shell.indexOf('const suggest = ()'));
 expect(suggest.slice(0, 600)).toMatch(/suggesting\.current|resolving\.current/);

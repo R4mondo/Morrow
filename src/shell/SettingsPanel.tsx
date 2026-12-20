@@ -73,7 +73,6 @@ import {
   SHORTCUTS,
   TYPOGRAPHY_LIMITS,
   TYPOGRAPHY_PRESETS,
-  WRITING_SURFACES,
   applyAppearance,
   applyPreset,
   appearanceRootClass,
@@ -90,7 +89,6 @@ import type {
   FontFamilyChoice,
   ThemeChoice,
   TypographySettings,
-  WritingSurface,
 } from './appearance';
 import { providerLocalityLabel, readAiConfig } from './ai';
 import { AiModeSwitch } from './controls';
@@ -318,22 +316,6 @@ function Segmented<T extends string>({
   );
 }
 
-export function WritingSurfaceSegmented({
-  value,
-  onChange,
-}: {
-  value: WritingSurface;
-  onChange: (next: WritingSurface) => void;
-}) {
-  return (
-    <Segmented<WritingSurface>
-      ariaLabel="Writing surface"
-      value={value}
-      onChange={onChange}
-      options={WRITING_SURFACES.map((w) => ({ id: w.id, label: w.label, title: w.hint }))}
-    />
-  );
-}
 
 function Switch({
   on,
@@ -501,8 +483,6 @@ function TypographyControls({
 export interface AaPopoverProps {
   typography: TypographySettings;
   onChange: (next: TypographySettings) => void;
-  writingSurface: WritingSurface;
-  onWritingSurfaceChange: (next: WritingSurface) => void;
 }
 
 /**
@@ -510,7 +490,7 @@ export interface AaPopoverProps {
  * onChange; the shell writes CSS variables, so the document behind the
  * popover reflows as you drag. ⌘+ / ⌘− adjust size while it is open.
  */
-export function AaPopover({ typography, onChange, writingSurface, onWritingSurfaceChange }: AaPopoverProps) {
+export function AaPopover({ typography, onChange }: AaPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -587,11 +567,6 @@ export function AaPopover({ typography, onChange, writingSurface, onWritingSurfa
             <button className="ap-icon-btn" aria-label="Close typography" title="Close" onClick={() => setOpen(false)}>
               <X size={15} aria-hidden />
             </button>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="ap-muted">Writing surface</span>
-            <span style={{ flex: 1 }} />
-            <WritingSurfaceSegmented value={writingSurface} onChange={onWritingSurfaceChange} />
           </div>
           <TypographyControls typography={t} onChange={onChange} compact />
           <p
@@ -778,12 +753,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
                   { id: 'dark', label: <><Moon size={13} aria-hidden /> Dark</> },
                   { id: 'system', label: <><Monitor size={13} aria-hidden /> System</> },
                 ]}
-              />
-            </Row>
-            <Row label="Writing surface" hint="⌘⇧1 Paper · ⌘⇧2 Minimal · ⌘⇧3 Margin">
-              <WritingSurfaceSegmented
-                value={a.writingSurface}
-                onChange={(writingSurface) => setA({ writingSurface })}
               />
             </Row>
             <Row label="Density">

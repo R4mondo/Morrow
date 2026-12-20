@@ -305,7 +305,9 @@ export function applyAppearance(el: StyleTarget, settings: AppearanceSettings): 
  */
 export function appearanceRootClass(settings: AppearanceSettings, focus = false): string {
   const a = clampAppearance(settings);
-  const parts = ['ap-root', `ap-theme-${a.theme}`, `ap-density-${a.density}`, `ws-${a.writingSurface}`];
+  // one habit writing surface (2026-12-20 23:59): the archived
+  // writingSurface field no longer drives the interface
+  const parts = ['ap-root', `ap-theme-${a.theme}`, `ap-density-${a.density}`, 'ws-habit'];
   if (a.reduceMotion) parts.push('ap-reduce-motion');
   if (focus) parts.push('ap-focus');
   return parts.join(' ');
@@ -339,16 +341,5 @@ export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '⌘⇧F', action: 'Focus workspace (hide both rails)' },
   { keys: 'Esc', action: 'Leave focus workspace' },
   { keys: '⌘+ / ⌘−', action: 'Reading size up / down (in Aa)' },
-  { keys: '⌘⇧1 / 2 / 3', action: 'Writing surface: Paper / Minimal / Margin' },
 ];
 
-/**
- * Writing-surface switch: Cmd/Ctrl+Shift+1/2/3. ⌘⇧F stays focus and
- * ⌘⇧R is the browser hard-reload, so digits carry the three surfaces;
- * `code` is checked because Shift turns 1/2/3 into !/@/# on many layouts.
- */
-export function writingSurfaceShortcutAction(e: KeyEventLike): WritingSurface | null {
-  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return null;
-  const digit = e.code?.match(/^Digit([123])$/)?.[1] ?? ({ '1': '1', '!': '1', '2': '2', '@': '2', '3': '3', '#': '3' } as Record<string, string>)[e.key];
-  return digit === '1' ? 'paper' : digit === '2' ? 'minimal' : digit === '3' ? 'margin' : null;
-}

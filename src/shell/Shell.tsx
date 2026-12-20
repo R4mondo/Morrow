@@ -28,7 +28,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
@@ -80,8 +80,8 @@ import {
 } from './dotnav';
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
-import { RevisionBar } from './RevisionBar';
-import { applyPlainTextChangeToDoc } from './trackchanges';
+import { acceptAllRevisions, acceptRevision, applyPlainTextChangeToDoc, authorLabel, parseRevisions, rejectAllRevisions, rejectRevision } from './trackchanges';
+import { chooseAnchor, stackMarginTops, wordCount } from './inlineRevision';
 import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
@@ -99,7 +99,6 @@ import './polish-tokens.css';
 import './polish-layout.css';
 import './polish-nav.css';
 import './writing.css';
-import { writingSurfaceShortcutAction } from './appearance';
 import { Collapse, FileCenter, ROOT_TARGET, evidenceGroups } from './filecenter';
 import type { CenterTarget } from './filecenter';
 import {
@@ -269,11 +268,24 @@ function DocScreen({
   onCommit: (prev: DocNode, next: DocNode) => void;
 }) {
   const firstHeading = doc?.content?.find((n) => n.type === 'heading');
+  const props = Object.entries(page.properties ?? {}).filter(
+    ([, v]) => v !== null && v !== undefined && String(v) !== '',
+  );
   return (
     <article className="whoop-doc">
       {/* the editor carries the document's own heading; the shell title is
           a small breadcrumb, not a second headline */}
       {firstHeading ? <div className="whoop-doc-crumb">{displayTitle(page)}</div> : <h1>{displayTitle(page)}</h1>}
+      {props.length > 0 && (
+        <details className="whoop-properties">
+          <summary>Properties</summary>
+          {props.map(([k, v]) => (
+            <div key={k} className="whoop-prop-row">
+              <span className="whoop-muted">{k}</span> {Array.isArray(v) ? v.join(', ') : String(v)}
+            </div>
+          ))}
+        </details>
+      )}
       <div className="whoop-editor">
         <Suspense fallback={<pre>{docText(doc) || '(empty)'}</pre>}>
           <PageEditor
@@ -288,8 +300,8 @@ function DocScreen({
         </Suspense>
       </div>
       {backlinks.length > 0 && (
-        <div className="whoop-card">
-          <h2>Linked from</h2>
+        <details className="whoop-backlinks">
+          <summary>Linked from · {backlinks.length}</summary>
           {backlinks.map((b) => (
             <div key={b.id} className="whoop-backlink">
               <button className="whoop-link" onClick={() => onOpen(b.id)}>
@@ -298,7 +310,7 @@ function DocScreen({
               {b.contexts[0] && <span className="whoop-muted"> — {b.contexts[0]}</span>}
             </div>
           ))}
-        </div>
+        </details>
       )}
     </article>
   );
@@ -347,8 +359,10 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDowngrade }: {
+function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
+  /** Word navigation pane / Obsidian outline: document headings */
+  headings: { level: number; text: string }[];
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
   onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
@@ -540,50 +554,264 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
   const importClaim = typeof page.extra?.importedClassificationClaim === 'string'
     ? page.extra.importedClassificationClaim
     : null;
-  return (
-    <div className="whoop-revisions">
-      {importClaim && (
-        <p className="whoop-error" role="status">
-          Imported file claimed {importClaim}; held at L3 until you downgrade it.{' '}
-          <button className="whoop-capsule" onClick={() => onDowngrade(importClaim)}>
-            Downgrade to {importClaim}
-          </button>
-        </p>
-      )}
-      <button className="whoop-capsule" onClick={suggest} disabled={!state}
-        title="AI checks attribution wording and proposes a tracked revision">
-        AI · Check attribution
-      </button>
-      {notice && <p className="whoop-error" role="alert">{notice}</p>}
-      <RevisionBar text={current} title="Revisions" disabled={resolvingUi} showPreview={false}
-        tracking={state?.tracking ?? true}
-        onTrackingChange={(tracking) => {
-          if (state) persist({ ...state, tracking });
-        }}
-        onChange={(next, event) => {
-          // wave11: a decision is already applying — a second click
-          // (Accept then Reject during the async write-back) must not
-          // log a decision that never happens
-          if (!state || resolving.current) return;
-          // accept/reject are logged once by the resolve path, after
-          // the vault write actually lands; a blocked decision logs
-          // revision.blocked instead of a false acceptance/rejection.
-          // R1: decided-ness is judged by pending coverage, never by
-          // re-parsing the decided clean text for markup.
-          const outcome = applyRevisionDecision(state, next, event);
-          if (outcome.action === 'resolve') void resolve(outcome.target, state, event.kind);
-          else if (outcome.action === 'persist') {
-            logEvent(event);
-            persist(outcome.state);
-          }
-        }}
-        onRevisionEvent={(event) => {
-          // accept/reject already logged via onChange; only the
-          // tracking toggle arrives solely through this hook
-          if (event.kind.startsWith('revision.tracking')) logEvent(event);
-        }} />
-    </div>
+  // habit surface (2026-12-20 23:59): revisions live where Word puts
+  // them — the half present in the editor is underlined/struck in
+  // place, the other half is a margin note anchored to its paragraph,
+  // Accept/Reject happens in place. No list card, no second document.
+  const revisions = useMemo(
+    () => (state?.marked ? parseRevisions(state.marked) : []),
+    [state],
   );
+  const [openRev, setOpenRev] = useState<string | null>(null);
+  const [tops, setTops] = useState<number[]>([]);
+  // visible ins/del line layer: ::highlight paint is not reliable in
+  // every Chromium build, so the underline/strikethrough is also drawn
+  // as positioned lines over the anchored words (pointer-events none)
+  const [marks, setMarks] = useState<{ kind: 'ins' | 'del'; left: number; top: number; width: number }[]>([]);
+  const rangesRef = useRef<{ id: string; range: Range }[]>([]);
+  const decide = (next: string, event: RevisionEvent | null) => {
+    if (!event) return;
+    // wave11: a decision is already applying — a second click must not
+    // log a decision that never happens. Accept/reject are logged once
+    // by the resolve path after the vault write lands (R1: decided-ness
+    // judged by pending coverage, never by re-parsing decided text).
+    if (!state || resolving.current) return;
+    const outcome = applyRevisionDecision(state, next, event);
+    if (outcome.action === 'resolve') void resolve(outcome.target, state, event.kind);
+    else if (outcome.action === 'persist') {
+      logEvent(event);
+      persist(outcome.state);
+    }
+    setOpenRev(null);
+  };
+  const toggleTracking = () => {
+    if (!state || resolvingUi) return;
+    const tracking = !state.tracking;
+    persist({ ...state, tracking });
+    logEvent({
+      kind: tracking ? 'revision.tracking-on' : 'revision.tracking-off',
+      actor: 'user',
+      summary: tracking
+        ? 'Track changes turned on'
+        : 'Track changes turned OFF — subsequent edits will not be shown as revisions',
+      revisionIds: [],
+      ts: new Date().toISOString(),
+    });
+  };
+  // anchor layout: measure each revision's paragraph, draw the inline
+  // mark via CSS Custom Highlight (never mutates the ProseMirror DOM),
+  // and align its margin note to the paragraph top (Word balloons).
+  useLayoutEffect(() => {
+    const layout = () => {
+      const wrap = document.querySelector('.whoop-doc-wrap');
+      const editor = wrap?.querySelector('.ProseMirror');
+      if (!wrap || !editor) return;
+      const editorText = editor.textContent ?? '';
+      const wrapTop = wrap.getBoundingClientRect().top;
+      const insRanges: Range[] = [];
+      const delRanges: Range[] = [];
+      const found: { id: string; range: Range }[] = [];
+      const rawTops: number[] = [];
+      editor.querySelectorAll('.whoop-anchor-para').forEach((el) => el.classList.remove('whoop-anchor-para'));
+      for (const rev of revisions) {
+        const anchor = chooseAnchor(rev, editorText, state?.pending?.origin ?? rev.source);
+        const range = anchor ? findTextRange(editor, anchor.index, anchor.text.length) : null;
+        if (anchor && range) {
+          (anchor.kind === 'ins' ? insRanges : delRanges).push(range);
+          found.push({ id: rev.id, range });
+          const para = (range.startContainer.parentElement as HTMLElement | null)?.closest('p,h1,h2,h3,li,blockquote');
+          para?.classList.add('whoop-anchor-para');
+          rawTops.push((para ?? editor).getBoundingClientRect().top - wrapTop);
+        } else {
+          rawTops.push(rawTops.length ? rawTops[rawTops.length - 1]! + 110 : 120);
+        }
+      }
+      rangesRef.current = found;
+      const wrapRect = wrap.getBoundingClientRect();
+      const lines: typeof marks = [];
+      for (const [kind, ranges] of [['ins', insRanges], ['del', delRanges]] as const) {
+        for (const range of ranges) {
+          for (const rect of range.getClientRects()) {
+            lines.push({
+              kind,
+              left: rect.left - wrapRect.left,
+              top: (kind === 'ins' ? rect.bottom - 2 : rect.top + rect.height * 0.55) - wrapRect.top,
+              width: rect.width,
+            });
+          }
+        }
+      }
+      setMarks((prev) => (JSON.stringify(prev) === JSON.stringify(lines) ? prev : lines));
+      const stacked = stackMarginTops(rawTops, 92, 18);
+      setTops((prev) => (prev.length === stacked.length && prev.every((t, i) => Math.abs(t - stacked[i]!) < 1) ? prev : stacked));
+      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+      const HighlightCtor = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+      if (highlights && HighlightCtor) {
+        if (insRanges.length) highlights.set('whoop-ins', new HighlightCtor(...insRanges));
+        else highlights.delete('whoop-ins');
+        if (delRanges.length) highlights.set('whoop-del', new HighlightCtor(...delRanges));
+        else highlights.delete('whoop-del');
+      }
+    };
+    layout();
+    const editor = document.querySelector('.whoop-doc-wrap .ProseMirror');
+    const ro = typeof ResizeObserver !== 'undefined' && editor ? new ResizeObserver(layout) : null;
+    if (editor && ro) ro.observe(editor);
+    window.addEventListener('resize', layout);
+    // clicking the underlined/struck words opens the decision in place
+    const onClick = (e: MouseEvent) => {
+      for (const { id, range } of rangesRef.current) {
+        for (const rect of range.getClientRects()) {
+          if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+            setOpenRev(id);
+            return;
+          }
+        }
+      }
+    };
+    editor?.addEventListener('click', onClick as EventListener);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', layout);
+      editor?.removeEventListener('click', onClick as EventListener);
+      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+      highlights?.delete('whoop-ins');
+      highlights?.delete('whoop-del');
+    };
+  }, [revisions, text, state?.pending?.origin]);
+  const jumpHeading = (index: number) => {
+    const heads = document.querySelectorAll(
+      '.whoop-doc-wrap .ProseMirror h1,.whoop-doc-wrap .ProseMirror h2,.whoop-doc-wrap .ProseMirror h3',
+    );
+    heads[index]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  return (
+    <>
+      {marks.map((m, i) => (
+        <span key={i} aria-hidden className={`whoop-mark-line whoop-mark-${m.kind}`}
+          style={{ left: m.left, top: m.top, width: m.width }} />
+      ))}
+      <div className="whoop-margin">
+        {headings.length > 1 && (
+          <nav className="whoop-outline" aria-label="Document outline">
+            {headings.map((h, i) => (
+              <button key={i} className="whoop-outline-item" style={{ paddingLeft: (h.level - 1) * 12 }}
+                onClick={() => jumpHeading(i)}>
+                {h.text}
+              </button>
+            ))}
+          </nav>
+        )}
+        {importClaim && (
+          <p className="whoop-error" role="status">
+            Imported file claimed {importClaim}; held at L3 until you downgrade it.{' '}
+            <button className="whoop-link" onClick={() => onDowngrade(importClaim)}>
+              Downgrade to {importClaim}
+            </button>
+          </p>
+        )}
+        {notice && <p className="whoop-error" role="alert">{notice}</p>}
+        {revisions.length > 1 && (
+          <div className="whoop-margin-all">
+            <button className="whoop-decide whoop-decide-accept" disabled={resolvingUi}
+              onClick={() => { const r = acceptAllRevisions(current); decide(r.text, r.event); }}>
+              Accept all
+            </button>
+            <button className="whoop-decide whoop-decide-reject" disabled={resolvingUi}
+              onClick={() => { const r = rejectAllRevisions(current); decide(r.text, r.event); }}>
+              Reject all
+            </button>
+          </div>
+        )}
+        {revisions.map((rev, i) => (
+          <div key={rev.id} className="whoop-margin-note" style={{ top: tops[i] ?? 120 }}>
+            <button className="whoop-margin-meta" aria-expanded={openRev === rev.id}
+              onClick={() => setOpenRev(openRev === rev.id ? null : rev.id)}>
+              {authorLabel(rev.author)}{rev.source === 'ai' ? ' · AI' : ''}
+            </button>
+            <div className="whoop-margin-body">
+              {rev.deleted !== undefined && <del>{rev.deleted}</del>}
+              {rev.deleted !== undefined && rev.inserted !== undefined && ' '}
+              {rev.inserted !== undefined && <ins>{rev.inserted}</ins>}
+            </div>
+            {rev.note && <div className="whoop-margin-note-text">{rev.note}</div>}
+            <div className="whoop-margin-actions">
+              <button className="whoop-decide whoop-decide-accept" disabled={resolvingUi}
+                aria-label={`Accept revision by ${authorLabel(rev.author)}`}
+                onClick={() => { const r = acceptRevision(current, rev.id); decide(r.text, r.event); }}>
+                Accept
+              </button>
+              <button className="whoop-decide whoop-decide-reject" disabled={resolvingUi}
+                aria-label={`Reject revision by ${authorLabel(rev.author)}`}
+                onClick={() => { const r = rejectRevision(current, rev.id); decide(r.text, r.event); }}>
+                Reject
+              </button>
+            </div>
+            {openRev === rev.id && (
+              <div className="whoop-rev-pop" role="dialog" aria-label="Revision decision">
+                <div className="whoop-margin-body">
+                  {rev.deleted !== undefined && <del>{rev.deleted}</del>}
+                  {rev.deleted !== undefined && rev.inserted !== undefined && ' → '}
+                  {rev.inserted !== undefined && <ins>{rev.inserted}</ins>}
+                </div>
+                <div className="whoop-margin-actions">
+                  <button className="whoop-decide whoop-decide-accept" disabled={resolvingUi}
+                    onClick={() => { const r = acceptRevision(current, rev.id); decide(r.text, r.event); }}>
+                    Accept
+                  </button>
+                  <button className="whoop-decide whoop-decide-reject" disabled={resolvingUi}
+                    onClick={() => { const r = rejectRevision(current, rev.id); decide(r.text, r.event); }}>
+                    Reject
+                  </button>
+                  <button className="whoop-decide" onClick={() => setOpenRev(null)}>Close</button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="whoop-statusbar">
+        <span>{wordCount(text)} words</span>
+        <span aria-label={`${revisions.length} pending revisions`}>{revisions.length} pending</span>
+        <button className="whoop-status-btn" role="switch" aria-checked={state?.tracking ?? true}
+          aria-label="Track changes" disabled={!state || resolvingUi} onClick={toggleTracking}>
+          Track changes {state?.tracking === false ? 'off' : 'on'}
+        </button>
+        <span className="whoop-top-spacer" />
+        <button className="whoop-status-btn" onClick={suggest} disabled={!state}
+          title="AI checks attribution wording and proposes a tracked revision">
+          AI · Check attribution
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Range over the editor's concatenated text nodes (textContent order),
+// so an anchor offset from chooseAnchor maps back into the DOM without
+// touching ProseMirror's own tree.
+function findTextRange(root: Element, index: number, length: number): Range | null {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const text = node as Text;
+    const len = text.data.length;
+    if (!startNode && index < seen + len) {
+      startNode = text;
+      startOffset = index - seen;
+    }
+    if (startNode && index + length <= seen + len) {
+      const range = document.createRange();
+      range.setStart(startNode, startOffset);
+      range.setEnd(text, index + length - seen);
+      return range;
+    }
+    seen += len;
+  }
+  return null;
 }
 
 // Cmd+K: search titles and body text across the vault, Enter opens
@@ -834,18 +1062,28 @@ export function Shell({ webDemo }: ShellProps) {
     prevMode.current = mode;
     setOverlayOpen({ left: false, right: false });
   }, [mode]);
-  const railOverlay = leftRailOverlay(mode, railCollapsed) && overlayOpen.left;
-  const effCollapsed = effectiveRailCollapsed(mode, railCollapsed) && !railOverlay;
+  // habit surface: opening a document collapses the file rail to the
+  // narrow track (Obsidian file tree put away while writing); expanding
+  // it is a per-document act and resets on the next document. The rail
+  // preference itself is untouched, so other screens keep their layout.
+  const [docRail, setDocRail] = useState<{ id: string | null; open: boolean }>({ id: null, open: false });
+  const docRailOpen = docRail.id === openId ? docRail.open : null;
+  const setDocRailOpen = (open: boolean) => setDocRail({ id: openId, open });
+  const frameRailCollapsed = screen === 'doc' ? !(docRailOpen ?? false) : railCollapsed;
+  const railOverlay = leftRailOverlay(mode, frameRailCollapsed) && overlayOpen.left;
+  const effCollapsed = effectiveRailCollapsed(mode, frameRailCollapsed) && !railOverlay;
   const rightOverlay = rightRailOverlay(mode, rightOpen) && overlayOpen.right;
   const rightShown = rightOpen && (mode === 'wide' || overlayOpen.right);
   const toggleRailFrame = () => {
     if (mode === 'narrow') {
       if (overlayOpen.left) setOverlayOpen((o) => ({ ...o, left: false }));
       else {
-        if (railCollapsed) toggleRail();
+        if (screen === 'doc') setDocRailOpen(true);
+        else if (railCollapsed) toggleRail();
         setOverlayOpen((o) => ({ ...o, left: true }));
       }
-    } else toggleRail();
+    } else if (screen === 'doc') setDocRailOpen(effCollapsed);
+    else toggleRail();
   };
   const toggleRightFrame = () => {
     if (focus) {
@@ -941,40 +1179,6 @@ export function Shell({ webDemo }: ShellProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-  // writing surface: Cmd/Ctrl+Shift+1/2/3 (Paper/Minimal/Margin).
-  // Root-class only — the editor node, cursor and uncommitted
-  // keystrokes survive the switch (sweep-proven).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const surface = writingSurfaceShortcutAction(e);
-      if (!surface) return;
-      e.preventDefault();
-      setAppearance({ ...appearance, writingSurface: surface });
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [appearance, setAppearance]);
-  // Minimal surface: chrome fades while typing, returns 1.5s after the
-  // last keystroke (CSS in writing.css; hover/Esc also wake it there)
-  useEffect(() => {
-    let timer = 0;
-    const root = () => document.querySelector('.whoop');
-    const wake = () => { window.clearTimeout(timer); root()?.classList.remove('ws-typing'); };
-    const onInput = (e: Event) => {
-      if (!(e.target as HTMLElement | null)?.closest?.('.whoop-editor')) return;
-      root()?.classList.add('ws-typing');
-      window.clearTimeout(timer);
-      timer = window.setTimeout(wake, 1500);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') wake(); };
-    document.addEventListener('input', onInput, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('input', onInput, true);
-      window.removeEventListener('keydown', onKey);
-    };
   }, []);
   const toggleRail = () => {
     // preference only; narrow overlay behaviour is toggleRailFrame (E)
@@ -1540,7 +1744,8 @@ export function Shell({ webDemo }: ShellProps) {
         summary: `${filesSummary(treeCounts.files, treeCounts.folders)} — show in sidebar`,
         active: false,
         onSelect: () => {
-          if (railCollapsed) toggleRail();
+          if (screen === 'doc') setDocRailOpen(true);
+          else if (railCollapsed) toggleRail();
           if (!sections.files) toggleSection('files');
           // visible answer to the click even when Files is already open:
           // scroll the tree into view and pulse it once (brief 72 §14)
@@ -1593,7 +1798,7 @@ export function Shell({ webDemo }: ShellProps) {
     ) : null;
 
   return (
-    <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed, railWidth, rightOpen, rightWidth }) }}>
+    <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed: frameRailCollapsed, railWidth, rightOpen, rightWidth }) }}>
       {focus && <FocusHint onExit={() => setFocus(false)} />}
       <aside aria-hidden={focus || undefined} className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top" data-tauri-drag-region>
@@ -1846,9 +2051,7 @@ export function Shell({ webDemo }: ShellProps) {
           >
             <SaveAll size={16} aria-hidden />
           </button>
-          <AaPopover typography={appearance.typography} onChange={updateTypography}
-            writingSurface={appearance.writingSurface}
-            onWritingSurfaceChange={(writingSurface) => setAppearance({ ...appearance, writingSurface })} />
+          <AaPopover typography={appearance.typography} onChange={updateTypography} />
           <FocusToggle focus={focus} onChange={setFocus} />
           </div>
           {webDemo && !webDemo.persistent && (
@@ -1971,7 +2174,14 @@ export function Shell({ webDemo }: ShellProps) {
               typingRef.current?.(docText(prev), docText(next));
             }}
           />
-          <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
+          <DocRevisions key={`rev-${open.id}`} page={open} text={docText(state.docs[open.id])}
+            headings={(state.docs[open.id]?.content ?? [])
+              .filter((n) => n.type === 'heading')
+              .map((n) => ({
+                level: Number(n.attrs?.level ?? 1),
+                text: (n.content ?? []).map((c) => c.text ?? '').join(''),
+              }))
+              .filter((h) => h.text)}
             registerTyping={registerTyping}
             onDowngrade={(claim) => guardedEdit(() => {
               // D2: rewrite every classification bag quarantine touched

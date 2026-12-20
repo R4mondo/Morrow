@@ -48,8 +48,12 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const root = createRoot(host);
     await act(async () => root.render(createElement(Shell)));
     const text = () => host.textContent ?? '';
+    // habit surface: the doc screen puts the rail away to icons, so a
+    // nav button may carry its label only as aria-label
     const button = (label: string) =>
-      [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
+      [...host.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label,
+      )!;
     const click = async (el: Element) => {
       await act(async () => {
         el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -420,6 +424,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     // file centre (brief 72 §12/13): Evidence folder -> bundle groups
     // in the centre column, group -> documents, icon view, open a file,
     // Back returns into the centre, breadcrumb returns to the groups
+    // opening the new file put the rail away (habit surface); expand it
+    await click(byLabel('Expand sidebar'));
     const evidenceRow = host.querySelector('.whoop-files .whoop-tree-row.is-folder .whoop-tree-name')!;
     await click(evidenceRow);
     expect(host.querySelector('.fc-root')).toBeTruthy();

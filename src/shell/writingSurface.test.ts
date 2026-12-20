@@ -1,125 +1,116 @@
-// Woop writing surface three variants (Raymond 2026-12-20 23:14):
-// A paper (default) / B minimal / C margin. Pure-logic + source-shape
-// guards; live node-identity / no-lost-keystroke proof is the CDP sweep
-// in hidden_files/writing-surface-20261220/sweep.mjs.
+// Woop writing surface, habit edition (Raymond 2026-12-20 23:59: A/B/C
+// none selectable — one surface built from Word/Obsidian habits).
+// Decision record: hidden_files/writing-surface-20261220/habits-decision.md
+// Pure-logic + source-shape guards; live geometry / anchor / no-lost-
+// keystroke proof is the CDP sweep (shots2/).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_APPEARANCE,
-  DEFAULT_TYPOGRAPHY,
   appearanceRootClass,
   clampAppearance,
-  loadAppearance,
-  saveAppearance,
-  saveTypography,
-  writingSurfaceShortcutAction,
 } from './appearance';
-import type { StorageLike } from './appearance';
+import { chooseAnchor, stackMarginTops, wordCount } from './inlineRevision';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shell = readFileSync(path.join(here, 'Shell.tsx'), 'utf8');
 const settings = readFileSync(path.join(here, 'SettingsPanel.tsx'), 'utf8');
+const css = readFileSync(path.join(here, 'writing.css'), 'utf8');
 
-function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Map<string, string> } {
-  const data = new Map(Object.entries(initial));
-  return {
-    data,
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => void data.set(k, v),
-  };
-}
-
-describe('writingSurface setting', () => {
-  it('defaults to paper; old archives without the field fall back to paper', () => {
-    expect(DEFAULT_APPEARANCE.writingSurface).toBe('paper');
-    expect(clampAppearance(null).writingSurface).toBe('paper');
-    expect(clampAppearance({ theme: 'dark' }).writingSurface).toBe('paper');
-    const old = memoryStorage({
-      'whoop-appearance': JSON.stringify({ typography: DEFAULT_TYPOGRAPHY, theme: 'light' }),
-    });
-    expect(loadAppearance(old).writingSurface).toBe('paper');
-  });
-
-  it('accepts the three variants and rejects anything else', () => {
-    expect(clampAppearance({ writingSurface: 'minimal' }).writingSurface).toBe('minimal');
-    expect(clampAppearance({ writingSurface: 'margin' }).writingSurface).toBe('margin');
-    expect(clampAppearance({ writingSurface: 'zen' as never }).writingSurface).toBe('paper');
-    expect(clampAppearance({ writingSurface: 42 as never }).writingSurface).toBe('paper');
-  });
-
-  it('round-trips through storage and saveTypography does not erase it', () => {
-    const storage = memoryStorage();
-    saveAppearance({ ...DEFAULT_APPEARANCE, writingSurface: 'margin' }, storage);
-    expect(loadAppearance(storage).writingSurface).toBe('margin');
-    saveTypography({ ...DEFAULT_TYPOGRAPHY, fontSize: 20 }, storage);
-    const loaded = loadAppearance(storage);
-    expect(loaded.writingSurface).toBe('margin');
-    expect(loaded.typography.fontSize).toBe(20);
-  });
-
-  it('root class carries exactly one ws-* class alongside theme/density/focus', () => {
+describe('single habit surface, no variant choice', () => {
+  it('root class is always ws-habit whatever the archived writingSurface says', () => {
     for (const ws of ['paper', 'minimal', 'margin'] as const) {
       const cls = appearanceRootClass({ ...DEFAULT_APPEARANCE, writingSurface: ws }, true);
-      const wsClasses = cls.split(' ').filter((c) => c.startsWith('ws-'));
-      expect(wsClasses).toEqual([`ws-${ws}`]);
-      expect(cls).toContain('ap-theme-light');
+      expect(cls.split(' ').filter((c) => c.startsWith('ws-'))).toEqual(['ws-habit']);
       expect(cls).toContain('ap-focus');
     }
+    expect(clampAppearance(null).writingSurface).toBe('paper'); // archive compat only
   });
 
-  it('Cmd/Ctrl+Shift+1/2/3 switch variants; focus key and plain digits untouched', () => {
-    expect(writingSurfaceShortcutAction({ key: '!', code: 'Digit1', metaKey: true, shiftKey: true })).toBe('paper');
-    expect(writingSurfaceShortcutAction({ key: '@', code: 'Digit2', metaKey: true, shiftKey: true })).toBe('minimal');
-    expect(writingSurfaceShortcutAction({ key: '#', code: 'Digit3', ctrlKey: true, shiftKey: true })).toBe('margin');
-    expect(writingSurfaceShortcutAction({ key: '2', metaKey: true })).toBeNull();
-    expect(writingSurfaceShortcutAction({ key: '2', metaKey: true, shiftKey: true, altKey: true })).toBeNull();
-    expect(writingSurfaceShortcutAction({ key: 'F', metaKey: true, shiftKey: true })).toBeNull();
-    expect(writingSurfaceShortcutAction({ key: '4', code: 'Digit4', metaKey: true, shiftKey: true })).toBeNull();
+  it('no three-segment selector in Aa or Settings, no variant shortcut wiring', () => {
+    expect(settings).not.toContain('WritingSurfaceSegmented');
+    expect(settings).not.toContain('Writing surface');
+    expect(shell).not.toContain('writingSurfaceShortcutAction');
+    expect(shell).not.toContain('onWritingSurfaceChange');
+  });
+
+  it('editor identity protected: key={open.id}, resident wrap, no conditional remount', () => {
+    expect(shell).toMatch(/<DocScreen\s+key=\{open\.id\}/);
+    expect(shell).toMatch(/<DocRevisions key=\{`rev-\$\{open\.id\}`\}/); // distinct from DocScreen key: duplicate keys + fragment = two docs side by side
+    expect(shell).toContain('className="whoop-doc-wrap"');
+  });
+
+  it('no second copy of the document: no RevisionBar strip on the writing surface', () => {
+    expect(shell).not.toContain('<RevisionBar');
+    expect(shell).not.toContain('Document preview');
   });
 });
 
-describe('writing surface wiring (source shape)', () => {
-  it('editor identity is protected: key={open.id} kept, resident wrap, no variant-conditional remount', () => {
-    expect(shell).toMatch(/<DocScreen\s+key=\{open\.id\}/);
-    expect(shell).toMatch(/<DocRevisions key=\{open\.id\}/);
-    // one always-rendered wrap around DocScreen+DocRevisions; only the
-    // root ws-* class changes between variants, never the tree shape
-    expect(shell).toContain('className="whoop-doc-wrap"');
-    expect(shell).not.toMatch(/whoop-doc-wrap[^"]*\$\{/);
-    expect(shell).not.toMatch(/writingSurface\s*===\s*'(paper|minimal|margin)'\s*\?\s*</);
+describe('inline anchor choice (the half that lives in the editor)', () => {
+  const text = 'An email purporting to be from Vostrel requested a change.';
+  it('typing revision: inserted text is in the editor -> ins anchor', () => {
+    const a = chooseAnchor({ deleted: 'Vostrel requested', inserted: 'purporting to be from Vostrel requested' }, text, 'user');
+    expect(a).toEqual({ kind: 'ins', text: 'purporting to be from Vostrel requested', index: 9 });
   });
-
-  it('the second copy of the document is gone in every variant', () => {
-    expect(shell).toContain('showPreview={false}');
+  it('AI pending: vault still holds the original -> del anchor on the old wording', () => {
+    const a = chooseAnchor({ deleted: 'Vostrel requested', inserted: 'An email purporting to be from Vostrel requested' }, 'Vostrel requested a change.', 'ai');
+    expect(a).toEqual({ kind: 'del', text: 'Vostrel requested', index: 0 });
   });
-
-  it('Aa popover and Settings both expose the three-segment switch', () => {
-    expect(settings).toContain('Writing surface');
-    for (const label of ['Paper', 'Minimal', 'Margin']) expect(settings).toContain(label);
-    expect(shell).toContain('writingSurface={appearance.writingSurface}');
+  it('pure insertion / pure deletion anchor on whichever half exists', () => {
+    expect(chooseAnchor({ inserted: 'alleged ' }, 'the alleged dispute', 'user')?.kind).toBe('ins');
+    expect(chooseAnchor({ deleted: 'alleged ' }, 'the alleged dispute', 'user')?.kind).toBe('del');
   });
+  it('block-boundary whitespace in the diff does not break the anchor', () => {
+    const a = chooseAnchor({ inserted: '\nChecked against the bundle.' }, '…end. Checked against the bundle.', 'user');
+    expect(a).toEqual({ kind: 'ins', text: 'Checked against the bundle.', index: 6 });
+  });
+  it('no anchor when neither half is present (margin note still shows)', () => {
+    expect(chooseAnchor({ deleted: 'gone', inserted: 'also gone' }, text, 'user')).toBeNull();
+    expect(chooseAnchor({}, text, 'user')).toBeNull();
+  });
+  it('margin notes stack without overlapping each other', () => {
+    expect(stackMarginTops([100, 110, 400], 80, 16)).toEqual([100, 196, 400]);
+    expect(stackMarginTops([], 80, 16)).toEqual([]);
+  });
+  it('word count for the status bar', () => {
+    expect(wordCount('  one two\nthree  ')).toBe(3);
+    expect(wordCount('')).toBe(0);
+  });
+});
 
-  it('writing.css carries the three real geometries', () => {
-    const css = readFileSync(path.join(here, 'writing.css'), 'utf8');
-    // A: warm paper, 648px text column at 18px/1.7
-    expect(css).toMatch(/\.ws-paper[^{]*\.whoop-doc\{[^}]*\*36 \+ 144px/); // 36em text = 648px at 18px, sweep-measured
+describe('habit layout wiring (source shape)', () => {
+  it('doc screen defaults the file rail to the narrow track', () => {
+    expect(shell).toContain('docRailOpen');
+    expect(shell).toMatch(/screen === 'doc' \? !\(docRailOpen \?\? false\)/);
+  });
+  it('backlinks folded at the bottom as plain link rows; properties folded', () => {
+    expect(shell).toContain('whoop-backlinks');
+    expect(shell).toMatch(/<details className="whoop-backlinks">/);
+    expect(shell).toMatch(/<details className="whoop-properties">/);
+  });
+  it('status bar: word count, pending count, track toggle (Word bottom bar)', () => {
+    expect(shell).toContain('whoop-statusbar');
+    expect(shell).toContain('pending');
+    expect(shell).toContain('Track changes');
+  });
+  it('margin notes + outline + in-place decision popover exist', () => {
+    expect(shell).toContain('whoop-margin-note');
+    expect(shell).toContain('whoop-outline');
+    expect(shell).toContain('whoop-rev-pop');
+    expect(shell).toContain('whoop-ins');
+    expect(shell).toContain('whoop-del');
+  });
+  it('geometry: 36em text, margin column, narrow fallback, frameless', () => {
+    expect(css).toMatch(/\.ws-habit[^{]*\.whoop-doc-wrap\{[^}]*grid-template-columns:minmax\(632px,calc\(var\(--whoop-font-size,18px\)\*36 \+ 112px\)\) 220px/);
+    expect(css).toMatch(/is-narrow[^{]*\.whoop-doc-wrap\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
     expect(css).toContain('#faf8f3');
-    // B: borderless, no paper card, chrome fades while typing
-    expect(css).toMatch(/\.ws-minimal[^{]*\.whoop-editor\{[^}]*border:0/);
-    expect(css).toContain('ws-typing');
-    // C: two-column grid, margin notes beside the text, narrow fallback
-    expect(css).toMatch(/\.ws-margin[^{]*\.whoop-doc-wrap\{[^}]*grid-template-columns/);
-    expect(css).toMatch(/is-narrow[^{]*\.whoop-doc-wrap/);
-    // caret is the brand navy in every variant, not the Morrow rust
     expect(css).toContain('caret-color:#25466a');
-    // Raymond 2026-12-20 late: fewer boxes/lines — paper has no border
-    // or shadow, top capsule and margin cards are frameless, decisions
-    // are text not boxed buttons; whitespace/alignment/type divide
-    expect(css).toMatch(/\.ws-paper \.whoop-doc\{[^}]*box-shadow:none/);
-    expect(css).toMatch(/\.ws-margin[^{]*\.tc-item\{[^}]*border:0/);
-    expect(css).toMatch(/\.whoop-revisions \.tc-btn[^{]*\{[^}]*border:0/);
-    expect(css).not.toMatch(/border-left:3px/);
+    expect(css).toContain('::highlight(whoop-ins)');
+    expect(css).toContain('::highlight(whoop-del)');
+    expect(css).not.toMatch(/\.ws-(paper|minimal|margin)\b/);
+    expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.whoop-reset-btn/);
+    expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.ap-capsule span:last-child\{display:none\}/);
   });
 });
