@@ -21,7 +21,7 @@
         "media-src": "'self' blob: morrow-file: http://morrow-file.localhost",
         "frame-src": "blob: morrow-file: http://morrow-file.localhost",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost http://localhost:11434 http://127.0.0.1:11434",
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'"
