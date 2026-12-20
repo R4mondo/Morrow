@@ -206,28 +206,28 @@ describe('definite-1 second wave: re-attack from other angles', () => {
     expect(h.ref.current?.pending?.origin).toBe('ai');
   });
 
-  it('flush throws -> propagates, nothing persisted (Shell catches and resets its guard)', () => {
+  it('flush throws -> flush-failed outcome, nothing persisted (Shell resets its guard)', () => {
     const h = harness(clean, BASE);
-    expect(() =>
-      h.suggest(clean, () => {
-        throw new Error('broken editor');
-      }),
-    ).toThrow('broken editor');
+    const outcome = h.suggest(clean, () => {
+      throw new Error('broken editor');
+    });
+    expect(outcome).toEqual({ kind: 'flush-failed', message: 'broken editor' });
     expect(h.persisted).toHaveLength(0);
     expect(h.ref.current).toEqual(clean);
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
     const shell = readFileSync(path.join(root, 'src/shell/Shell.tsx'), 'utf8');
     const suggest = shell.slice(shell.indexOf('const suggest = () => {'));
     const body = suggest.slice(0, suggest.indexOf('const resolve ='));
-    expect(body).toContain('catch (error)');
+    expect(body).toContain("outcome.kind === 'flush-failed'");
     expect(body).toContain('suggesting.current = false');
   });
 
-  it('readState null after flush -> falls back to the snapshot, still suggests on fresh doc text', () => {
+  it('readState null after flush -> state-unavailable, never the stale snapshot', () => {
     const h = harness(clean, BASE);
     h.ref.current = null;
     const outcome = h.suggest(clean, () => {});
-    expect(outcome.kind).toBe('suggested');
+    expect(outcome.kind).toBe('state-unavailable');
+    expect(h.persisted).toHaveLength(0);
   });
 
   it('tracking flipped off by flush time -> tracking-off, no suggestion', () => {
@@ -292,5 +292,87 @@ describe('definite-1 second wave: re-attack from other angles', () => {
     );
     expect(roundTripped.doc1?.pending?.origin).toBe('ai');
     expect(roundTripped.doc1?.marked).toBe(outcome.state.marked);
+  });
+});
+
+describe('P2 wave (2026-12-20 kimi26 review of 192cff3): attribution, flushed flag, stale pre-check', () => {
+  const plan = (over: Partial<Parameters<typeof planAiSuggestion>[0]>) =>
+    planAiSuggestion({
+      state: clean,
+      candidates: CANDIDATES,
+      flush: () => {},
+      readState: () => clean,
+      readDocText: () => BASE,
+      baseVersion: 7,
+      ts: TS,
+      ...over,
+    });
+
+  it('P2-3 attack: closure tracking on, ref already off -> tracking-off WITHOUT flushing', () => {
+    const off: DocRevisionState = { marked: null, pending: null, tracking: false };
+    const flush = vi.fn();
+    const outcome = plan({ state: clean, readState: () => off, flush });
+    expect(outcome).toEqual({ kind: 'tracking-off', flushed: false });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it('P2-3 reverse: closure off, ref on -> proceeds instead of a stale refusal', () => {
+    const off: DocRevisionState = { marked: null, pending: null, tracking: false };
+    const flush = vi.fn();
+    const outcome = plan({ state: off, readState: () => clean, flush });
+    expect(outcome.kind).toBe('suggested');
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('P2-2 attack: tracking flips off during flush -> tracking-off flagged flushed', () => {
+    let current: DocRevisionState = clean;
+    const outcome = plan({
+      readState: () => current,
+      flush: () => {
+        current = { marked: null, pending: null, tracking: false };
+      },
+    });
+    expect(outcome).toEqual({ kind: 'tracking-off', flushed: true });
+  });
+
+  it('P2-1 attack: flush throws -> flush-failed outcome, not a generic throw', () => {
+    const outcome = plan({
+      flush: () => {
+        throw new Error('broken editor');
+      },
+    });
+    expect(outcome).toEqual({ kind: 'flush-failed', message: 'broken editor' });
+  });
+
+  it('P2-1 attack: readDocText throws after a good flush -> suggest-failed, not flush blame', () => {
+    const flush = vi.fn();
+    const outcome = plan({
+      flush,
+      readDocText: () => {
+        throw new Error('doc gone');
+      },
+    });
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ kind: 'suggest-failed', flushed: true, message: 'doc gone' });
+  });
+
+  it('U3 attack: readState null after flush -> refuse, never judge on the stale snapshot', () => {
+    const flush = vi.fn();
+    const outcome = plan({ flush, readState: () => null });
+    // pre-check falls back to the snapshot only to decide flushing;
+    // post-flush null must not reopen the definite-1 stale judgement
+    expect(outcome.kind).toBe('state-unavailable');
+  });
+
+  it('Shell wiring: notices distinguish flushed tracking-off and failure stage', () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const shell = readFileSync(path.join(root, 'src/shell/Shell.tsx'), 'utf8');
+    const suggest = shell.slice(shell.indexOf('const suggest = () => {'));
+    const body = suggest.slice(0, suggest.indexOf('const resolve ='));
+    expect(body).toContain("outcome.kind === 'flush-failed'");
+    expect(body).toContain("outcome.kind === 'suggest-failed'");
+    expect(body).toContain('outcome.flushed');
+    // the unflushed wording survives only behind the flushed check
+    expect(body).not.toMatch(/tracking-off'\) \{\s*suggesting\.current = false;\s*setNotice\('[^']*Nothing was edited/);
   });
 });

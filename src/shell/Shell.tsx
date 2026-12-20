@@ -452,27 +452,37 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
     // judge pending/cleanBase/baseHash on the state re-read after the
     // flush (stateRef) — the flush itself can create or clear a
     // typing pending, and the render-closure `state` is stale by then
-    let outcome: ReturnType<typeof planAiSuggestion>;
-    try {
-      outcome = planAiSuggestion({
-        state,
-        candidates: REVISION_CANDIDATES,
-        flush: commitEditors,
-        readState: () => stateRef.current,
-        readDocText: () => docText(getState().docs[page.id]),
-        baseVersion: page.updatedAt,
-        ts: new Date().toISOString(),
-      });
-    } catch (error) {
+    // planAiSuggestion reports its failure stage in the outcome, so
+    // a planning/read error is never blamed on the editor flush
+    const outcome = planAiSuggestion({
+      state,
+      candidates: REVISION_CANDIDATES,
+      flush: commitEditors,
+      readState: () => stateRef.current,
+      readDocText: () => docText(getState().docs[page.id]),
+      baseVersion: page.updatedAt,
+      ts: new Date().toISOString(),
+    });
+    if (outcome.kind === 'flush-failed') {
+      suggesting.current = false;
+      setNotice(`The editor could not be flushed, so no suggestion was made: ${outcome.message}`);
+    } else if (outcome.kind === 'suggest-failed') {
       suggesting.current = false;
       setNotice(
-        `The editor could not be flushed, so no suggestion was made: ${error instanceof Error ? error.message : String(error)}`,
+        outcome.flushed
+          ? `Your latest edits were saved, but no suggestion could be made: ${outcome.message}`
+          : `No suggestion was made: ${outcome.message}`,
       );
-      return;
-    }
-    if (outcome.kind === 'tracking-off') {
+    } else if (outcome.kind === 'state-unavailable') {
       suggesting.current = false;
-      setNotice('Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.');
+      setNotice('Revision state is still loading — try again in a moment. No suggestion was made.');
+    } else if (outcome.kind === 'tracking-off') {
+      suggesting.current = false;
+      setNotice(
+        outcome.flushed
+          ? 'Track changes is off for this document — turn it on to receive AI revisions. Your latest edits were saved first; no AI revision was made.'
+          : 'Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.',
+      );
     } else if (outcome.kind === 'pending') {
       suggesting.current = false;
       // never silently overwrite an undecided revision (P1-1)
