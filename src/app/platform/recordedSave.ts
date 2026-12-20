@@ -25,6 +25,17 @@ export interface RecordedSaveDeps {
   log?: DisclosureLog;
   save?: (name: string, content: BlobPart, type: string) => Promise<boolean>;
   notify?: (message: string) => void;
+  /**
+   * outcome word when the save returns false; default 'cancelled'
+   * (a save dialog the user backed out of). Egress with no cancel
+   * path — automatic backup — passes 'failed' (口径5, kimi26).
+   */
+  failureWord?: string;
+  /** overrides for the two user notices, when "export" is the wrong noun */
+  notices?: {
+    blocked?: (error: unknown) => string;
+    outcomeUnrecorded?: string;
+  };
 }
 
 // one log instance for the Morrow side; appends serialise across
@@ -76,16 +87,18 @@ export async function recordedEgress(
       (saved) =>
         saved
           ? `Export saved (Morrow): ${label} (filename withheld)`
-          : `Export cancelled (Morrow): ${label} (filename withheld)`,
+          : `Export ${deps.failureWord ?? 'cancelled'} (Morrow): ${label} (filename withheld)`,
     );
     if (!result.outcomeRecorded)
       notify(
-        'The file was saved, but the export outcome could not be recorded — the export intent line is in the disclosure log.',
+        deps.notices?.outcomeUnrecorded ??
+          'The file was saved, but the export outcome could not be recorded — the export intent line is in the disclosure log.',
       );
     return result.saved;
   } catch (error) {
     notify(
-      `Export blocked: the disclosure intent line could not be recorded (${error instanceof Error ? error.message : String(error)}). Nothing was exported.`,
+      deps.notices?.blocked?.(error) ??
+        `Export blocked: the disclosure intent line could not be recorded (${error instanceof Error ? error.message : String(error)}). Nothing was exported.`,
     );
     return false;
   }

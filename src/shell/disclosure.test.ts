@@ -359,3 +359,176 @@ describe('wave2 cross-instance append (kimi26)', () => {
     expect(await verifyDisclosure(entries)).toBe(true);
   });
 });
+
+// 口径3 (kimi26): status() distinguishes the five anchor/chain states
+// without mutating anything, and reanchorLegacy() is the one explicit
+// migration for a pre-anchor legacy log. verify/append never trigger it.
+describe('口径3 status + reanchorLegacy (kimi26)', () => {
+  function makeStore() {
+    const store = {
+      text: null as string | null,
+      anchor: null as string | null,
+      logWrites: 0,
+      anchorWrites: 0,
+    };
+    const anchoredAdapter = {
+      read: async () => store.text,
+      write: async (t: string) => { store.logWrites++; store.text = t; },
+      readAnchor: async () => store.anchor,
+      writeAnchor: async (t: string) => { store.anchorWrites++; store.anchor = t; },
+    };
+    const legacyAdapter = {
+      read: async () => store.text,
+      write: async (t: string) => { store.logWrites++; store.text = t; },
+    };
+    const resetWrites = () => { store.logWrites = 0; store.anchorWrites = 0; };
+    return { store, anchoredAdapter, legacyAdapter, resetWrites };
+  }
+
+  async function makeLegacy(summaries: string[]) {
+    const ctx = makeStore();
+    const legacy = new DisclosureLog(ctx.legacyAdapter);
+    for (const s of summaries) await legacy.append('user', 'edit', s);
+    const log = new DisclosureLog(ctx.anchoredAdapter);
+    ctx.resetWrites();
+    return { ...ctx, legacy, log };
+  }
+
+  it('status distinguishes ok / missing-anchor / malformed-anchor / broken / heal, read-only', async () => {
+    // ok: empty anchored log (genesis, no anchor written yet)
+    const empty = makeStore();
+    expect(await new DisclosureLog(empty.anchoredAdapter).status()).toBe('ok');
+
+    // ok: anchored tail matches; ok: chain-only adapter with entries
+    const { store, log, legacy, resetWrites } = await makeLegacy(['one', 'two']);
+    expect(await legacy.status()).toBe('ok');
+
+    // missing-anchor: valid non-empty chain, anchored adapter, no anchor
+    const textBefore = store.text;
+    expect(await log.status()).toBe('missing-anchor');
+    expect(store.text).toBe(textBefore);
+    expect(store.anchor).toBeNull();
+    expect(store.logWrites + store.anchorWrites).toBe(0);
+
+    // malformed-anchor: valid chain, anchor present but unreadable
+    store.anchor = 'not json';
+    expect(await log.status()).toBe('malformed-anchor');
+    expect(store.logWrites + store.anchorWrites).toBe(0);
+
+    // broken: anchor points past a truncated tail
+    const anchored = makeStore();
+    const anchoredLog = new DisclosureLog(anchored.anchoredAdapter);
+    await anchoredLog.append('user', 'edit', 'one');
+    await anchoredLog.append('ai', 'ai.ask', 'two');
+    expect(await anchoredLog.status()).toBe('ok');
+    const lines = anchored.store.text!.trim().split('\n');
+    anchored.store.text = `${lines[0]}\n`;
+    anchored.resetWrites();
+    expect(await anchoredLog.status()).toBe('broken');
+    expect(anchored.store.logWrites + anchored.store.anchorWrites).toBe(0);
+
+    // heal: anchor lags exactly one line; status reports it without
+    // re-anchoring (verify remains the healing path)
+    const entries = parseDisclosure(lines.join('\n'));
+    anchored.store.text = `${lines.join('\n')}\n`;
+    anchored.store.anchor = `${JSON.stringify({ seq: 1, hash: entries[0]!.hash })}\n`;
+    const anchorBefore = anchored.store.anchor;
+    expect(await anchoredLog.status()).toBe('heal');
+    expect(anchored.store.anchor).toBe(anchorBefore);
+    expect(anchored.store.logWrites + anchored.store.anchorWrites).toBe(0);
+    expect(await anchoredLog.verify()).toBe(true);
+    expect(await anchoredLog.status()).toBe('ok');
+    resetWrites();
+  });
+
+  it('status reports broken (not missing/malformed) when the chain itself is invalid or corrupt', async () => {
+    const { store, log } = await makeLegacy(['original']);
+    store.text = store.text!.replace('original', 'rewritten');
+    // missing anchor + broken chain is not a re-anchorable legacy log
+    expect(await log.status()).toBe('broken');
+    store.anchor = 'not json';
+    expect(await log.status()).toBe('broken');
+    store.anchor = null;
+    store.text = `${store.text}not json\n`;
+    expect(await log.status()).toBe('broken');
+    expect(store.logWrites + store.anchorWrites).toBe(0);
+  });
+
+  it('reanchorLegacy adopts a valid legacy log: system re-anchor line naming the legacy tail, then anchored', async () => {
+    const { store, log } = await makeLegacy(['one', 'two']);
+    const legacyTail = parseDisclosure(store.text)[1]!;
+    const entry = await log.reanchorLegacy();
+    expect(entry.actor).toBe('system');
+    expect(entry.kind).toBe('re-anchor');
+    expect(entry.seq).toBe(3);
+    expect(entry.prev).toBe(legacyTail.hash);
+    expect(entry.summary).toContain('legacy tail seq 2');
+    expect(entry.summary).toContain(legacyTail.hash);
+    expect(parseAnchor(store.anchor)).toEqual({ seq: 3, hash: entry.hash });
+    expect(await log.status()).toBe('ok');
+    expect(await log.verify()).toBe(true);
+    // appends resume on the adopted chain
+    const next = await log.append('ai', 'ai.ask', 'after migration');
+    expect(next.seq).toBe(4);
+    expect(next.prev).toBe(entry.hash);
+  });
+
+  it('reanchorLegacy refuses every non-missing-anchor state with zero writes', async () => {
+    // empty log
+    const empty = makeStore();
+    await expect(new DisclosureLog(empty.anchoredAdapter).reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(empty.store.logWrites + empty.store.anchorWrites).toBe(0);
+    expect(empty.store.text).toBeNull();
+    expect(empty.store.anchor).toBeNull();
+
+    // already anchored (ok), then malformed anchor, then heal window
+    const ctx = makeStore();
+    const log = new DisclosureLog(ctx.anchoredAdapter);
+    await log.append('user', 'edit', 'one');
+    await log.append('ai', 'ai.ask', 'two');
+    const goodText = ctx.store.text;
+    const goodAnchor = ctx.store.anchor;
+    ctx.resetWrites();
+    await expect(log.reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(ctx.store.text).toBe(goodText);
+    expect(ctx.store.anchor).toBe(goodAnchor);
+
+    ctx.store.anchor = 'not json';
+    await expect(log.reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(ctx.store.text).toBe(goodText);
+    expect(ctx.store.anchor).toBe('not json');
+
+    const first = parseDisclosure(goodText)[0]!;
+    ctx.store.anchor = `${JSON.stringify({ seq: 1, hash: first.hash })}\n`;
+    await expect(log.reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(ctx.store.text).toBe(goodText);
+    expect(parseAnchor(ctx.store.anchor)).toEqual({ seq: 1, hash: first.hash });
+    expect(ctx.store.logWrites + ctx.store.anchorWrites).toBe(0);
+
+    // broken chain with a missing anchor is not legacy, it is broken
+    const broken = await makeLegacy(['original']);
+    broken.store.text = broken.store.text!.replace('original', 'rewritten');
+    const brokenText = broken.store.text;
+    await expect(broken.log.reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(broken.store.text).toBe(brokenText);
+    expect(broken.store.anchor).toBeNull();
+    expect(broken.store.logWrites + broken.store.anchorWrites).toBe(0);
+
+    // chain-only adapter: no anchor store to write, refuse
+    const chainOnly = await makeLegacy(['one']);
+    await expect(chainOnly.legacy.reanchorLegacy()).rejects.toThrow(/re-anchor/i);
+    expect(chainOnly.store.anchor).toBeNull();
+    expect(chainOnly.store.logWrites + chainOnly.store.anchorWrites).toBe(0);
+  });
+
+  it('verify and append never auto-trigger re-anchoring a legacy log', async () => {
+    const { store, log } = await makeLegacy(['one', 'two']);
+    const textBefore = store.text;
+    expect(await log.verify()).toBe(false);
+    await expect(log.append('ai', 'ai.ask', 'must not adopt')).rejects.toThrow(/anchor is missing/);
+    expect(store.text).toBe(textBefore);
+    expect(store.anchor).toBeNull();
+    expect(store.logWrites + store.anchorWrites).toBe(0);
+    expect(parseDisclosure(store.text)).toHaveLength(2);
+  });
+});

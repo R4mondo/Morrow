@@ -11,11 +11,15 @@ export function AiModeSwitch({
   mode,
   onToggle,
   compact = false,
+  localityLabel,
 }: {
   mode: AiMode;
   onToggle: () => void;
   /** hide the Demo/Local words, keep the switch (narrow top bar) */
   compact?: boolean;
+  /** endpoint-derived locality (policy 4): the mode name alone must
+   *  never promise local/remote — callers pass providerLocalityLabel */
+  localityLabel?: string;
 }) {
   const local = mode === 'local';
   return (
@@ -25,11 +29,13 @@ export function AiModeSwitch({
         type="button"
         role="switch"
         aria-checked={local}
-        aria-label={`AI mode ${local ? 'Local' : 'Demo'}, switch to ${local ? 'Demo' : 'Local'}`}
+        aria-label={`AI mode ${local ? 'Local' : 'Demo'}${localityLabel ? `, ${localityLabel}` : ''}, switch to ${local ? 'Demo' : 'Local'}`}
         title={
-          local
-            ? 'Local · Ollama on this machine, nothing leaves it'
-            : 'Demo · cloud endpoint, synthetic data only'
+          localityLabel
+            ? `${local ? 'Local' : 'Demo'} · ${localityLabel}`
+            : local
+              ? 'Local · Ollama on this machine, nothing leaves it'
+              : 'Demo · cloud endpoint, synthetic data only'
         }
         className={`w-switch${local ? ' on' : ''}`}
         onClick={onToggle}

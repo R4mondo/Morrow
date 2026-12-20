@@ -190,11 +190,11 @@ describe('wave9 Morrow-side egress is disclosure-recorded two-phase', () => {
 });
 
 describe('wave9 Accept flushes uncommitted keystrokes first', () => {
-  it('onApply commits editors before reading the latest doc', () => {
+  it('onResolveText commits editors before reading the latest doc (demo-closure rename, same invariant)', () => {
     const shell = read('src/shell/Shell.tsx');
-    const onApply = shell.slice(shell.indexOf('onApply={async (request)'));
+    const onApply = shell.slice(shell.indexOf('onResolveText={async (targetPlain'));
     const commitAt = onApply.indexOf('commitEditors()');
-    const applyAt = onApply.indexOf('applyRevision(');
+    const applyAt = onApply.indexOf('applyPlainTextChangeToDoc(');
     expect(commitAt).toBeGreaterThanOrEqual(0);
     expect(commitAt).toBeLessThan(applyAt);
     // latest is re-read after the flush, not the pre-flush render snapshot
@@ -217,10 +217,10 @@ describe('wave9 re-attack: selection, PDF, clipboard, accept window', () => {
 
   it('Accept flushes again after the async log gate, with no await before the write', () => {
     const shell = read('src/shell/Shell.tsx');
-    const onApply = shell.slice(shell.indexOf('onApply={async (request)'));
+    const onApply = shell.slice(shell.indexOf('onResolveText={async (targetPlain'));
     const gateAt = onApply.indexOf('logWritable()');
     const secondFlush = onApply.indexOf('commitEditors()', gateAt);
-    const applyAt = onApply.indexOf('applyRevision(');
+    const applyAt = onApply.indexOf('applyPlainTextChangeToDoc(');
     expect(secondFlush).toBeGreaterThan(gateAt);
     expect(secondFlush).toBeLessThan(applyAt);
     expect(onApply.slice(secondFlush, applyAt)).not.toContain('await');

@@ -635,6 +635,26 @@ function providerFor(mode: AiMode, config: AiConfig): ProviderConfig {
     : { id: 'ollama', kind: 'ollama', label: 'Ollama', baseUrl: config.ollamaEndpoint, model: config.ollamaModel };
 }
 
+/**
+ * Demo-closure policy 4 (2026-12-20): locality is decided by the
+ * endpoint, never by the mode/provider name. UI copy must use this:
+ * Local mode pointed at a remote endpoint is remote (and must not
+ * claim nothing leaves), Demo on loopback is local.
+ */
+export function providerLocalityLabel(mode: AiMode, config: AiConfig): string {
+  const provider = providerFor(mode, config);
+  const locality = providerLocality(provider);
+  let host = provider.baseUrl || 'no endpoint configured';
+  try {
+    host = new URL(provider.baseUrl).host;
+  } catch {
+    // keep raw endpoint text
+  }
+  return locality === 'local'
+    ? `local endpoint ${host} — on this machine`
+    : `remote endpoint ${host} — data leaves this machine`;
+}
+
 const cleanExtract = (text: string) => text.replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').replace(/\s+/g, ' ').trim();
 
 /**

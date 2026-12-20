@@ -390,6 +390,54 @@ function restorePage(state: WorkspaceState, id: PageId): Result<Applied> {
   return ok(withChanges(state, { pages: placeAmong(siblings, restored, undefined) }));
 }
 
+/**
+ * Demo-closure policy 1 (2026-12-20): an imported page's self-declared
+ * low classification (L0-L2 in extra/properties/tags) is a claim by
+ * whoever produced the file, not a verdict. Quarantine it to L3 on
+ * insert — the single choke point for single-file/zip/backup imports —
+ * keeping the claim in a non-authoritative key so the user can
+ * explicitly downgrade later (Shell action + disclosure line).
+ * Self-declared L3 / unparseable (already fail-closed L3) untouched.
+ */
+function quarantineImportedClassification(page: PageMeta): PageMeta {
+  const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+  let highest: string | null = null;
+  let failClosed = false;
+  const consider = (raw: unknown) => {
+    const value = String(raw ?? '').trim().toUpperCase();
+    if (!value) return;
+    if (!(value in rank)) failClosed = true;
+    else if (highest === null || rank[value]! > rank[highest]!) highest = value;
+  };
+  for (const bag of [page.extra, page.properties]) {
+    for (const [key, value] of Object.entries(bag ?? {})) {
+      if (key.toLowerCase() !== 'classification') continue;
+      for (const v of Array.isArray(value) ? value : [value]) consider(v);
+    }
+  }
+  for (const tag of page.tags ?? []) {
+    const t = tag.trim().toLowerCase().replace(/^#/, '');
+    if (/^l[0-3]$/.test(t)) consider(t.toUpperCase());
+  }
+  if (failClosed || highest === null || highest === 'L3') return page;
+  const rewrite = <T extends Record<string, unknown>>(bag: T | undefined): T => {
+    const out: Record<string, unknown> = { ...(bag ?? {}) };
+    for (const key of Object.keys(out)) {
+      if (key.toLowerCase() === 'classification') out[key] = 'L3';
+    }
+    return out as T;
+  };
+  const extra = rewrite(page.extra);
+  extra.classification = 'L3';
+  extra.importedClassificationClaim = highest;
+  return {
+    ...page,
+    extra,
+    properties: rewrite(page.properties),
+    tags: (page.tags ?? []).filter((tag) => !/^#?l[0-2]$/i.test(tag.trim())),
+  };
+}
+
 function insertPages(
   state: WorkspaceState,
   pages: PageMeta[],
@@ -400,7 +448,7 @@ function insertPages(
   for (const page of pages) {
     if (!usableId(page.id)) return fail('Invalid page id in import.');
     if (state.pages[page.id] || incoming.has(page.id)) return fail(`Duplicate page id: ${page.id}`);
-    incoming.set(page.id, { ...page, title: normalizeTitle(page.title) });
+    incoming.set(page.id, quarantineImportedClassification({ ...page, title: normalizeTitle(page.title) }));
   }
   const combined = { ...state.pages, ...Object.fromEntries(incoming) };
   for (const page of incoming.values()) {

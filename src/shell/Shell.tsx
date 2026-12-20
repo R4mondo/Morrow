@@ -63,7 +63,8 @@ import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkd
 import { safeFileName } from '../core/vault/paths';
 import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
-import { askAi, effectiveLevel, vaultIsSynthetic } from './ai';
+import { askAi, effectiveLevel, providerLocalityLabel, readAiConfig, vaultIsSynthetic } from './ai';
+import { CROSS_TAB_CHANNEL, crossTabWarning, makeTabMessage } from './crossTab';
 import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
@@ -342,7 +343,7 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, onEvent, onResolveText, registerTyping }: {
+function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
@@ -354,6 +355,8 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping }: {
   /** demo-closure: editor commits (prev/next plain text) land here so
    *  typing becomes a tracked user revision while Track is on */
   registerTyping: (handler: ((prev: string, next: string) => void) | null) => void;
+  /** policy 1: explicit manual downgrade of a quarantined import claim */
+  onDowngrade: (claim: string) => void;
 }) {
   // Pending revisions are persisted per document in the vault meta
   // sidecar (revisionStore.ts): switching away, refreshing or closing
@@ -511,8 +514,19 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping }: {
       setResolvingUi(false);
     }
   };
+  const importClaim = typeof page.extra?.importedClassificationClaim === 'string'
+    ? page.extra.importedClassificationClaim
+    : null;
   return (
     <div style={{ marginTop: 16 }}>
+      {importClaim && (
+        <p className="whoop-error" role="status">
+          Imported file claimed {importClaim}; held at L3 until you downgrade it.{' '}
+          <button className="whoop-capsule" onClick={() => onDowngrade(importClaim)}>
+            Downgrade to {importClaim}
+          </button>
+        </p>
+      )}
       <button className="whoop-capsule" onClick={suggest} disabled={!state}
         title="AI checks attribution wording and proposes a tracked revision">
         AI · Check attribution
@@ -701,7 +715,26 @@ export function Shell({ webDemo }: ShellProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [entries, setEntries] = useState<DisclosureEntry[]>([]);
   const [chainOk, setChainOk] = useState<boolean | null>(null);
+  const [disclosureStatus, setDisclosureStatus] = useState<string | null>(null);
   const [logError, setLogError] = useState('');
+  // demo-closure policy 2: cross-tab last-write-wins, made explicit
+  const [crossTabNotice, setCrossTabNotice] = useState('');
+  const [tabId] = useState(() => `tab-${Math.random().toString(36).slice(2)}`);
+  const tabIdRef = useRef(tabId);
+  const tabChannelRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(CROSS_TAB_CHANNEL);
+    tabChannelRef.current = channel;
+    channel.onmessage = (event: MessageEvent) => {
+      const warning = crossTabWarning(tabIdRef.current, event.data);
+      if (warning) setCrossTabNotice(warning);
+    };
+    return () => {
+      channel.close();
+      tabChannelRef.current = null;
+    };
+  }, []);
   // demo clock: '' = real today; a pinned date only changes board maths,
   // never the seed data (see data.demoToday)
   const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
@@ -969,6 +1002,7 @@ export function Shell({ webDemo }: ShellProps) {
       const loaded = await log.entries();
       setEntries(loaded);
       setChainOk(await log.verify());
+      setDisclosureStatus(await log.status());
     } catch (error) {
       // an unreadable log is a broken chain, not a stale "verified"
       setChainOk(false);
@@ -997,7 +1031,11 @@ export function Shell({ webDemo }: ShellProps) {
         if (!saved) throw new Error('Save failed; disclosure line not written for an edit that did not land.');
         return log.append(actor, kind, summary);
       })
-      .then(refreshLog)
+      .then(() => {
+        // policy 2: tell other tabs this vault changed (last write wins)
+        tabChannelRef.current?.postMessage(makeTabMessage(tabIdRef.current, Date.now()));
+        return refreshLog();
+      })
       .catch((error: unknown) => {
         setChainOk(false);
         setLogError(error instanceof Error ? error.message : String(error));
@@ -1762,7 +1800,8 @@ export function Shell({ webDemo }: ShellProps) {
           {/* the one operable AI-mode switch in the app (Settings keeps
               its own); the right rail shows a read-only mode note */}
           <span className={`whoop-mode-pill${aiMode === 'local' ? ' is-local' : ''}`}>
-            <AiModeSwitch mode={aiMode} onToggle={toggleAiMode} />
+            <AiModeSwitch mode={aiMode} onToggle={toggleAiMode}
+              localityLabel={providerLocalityLabel(aiMode, readAiConfig())} />
           </span>
           <button
             className="whoop-icon-btn whoop-panel-toggle"
@@ -1776,6 +1815,12 @@ export function Shell({ webDemo }: ShellProps) {
         </header>
         {logError && screen !== 'disclosure' && (
           <p className="whoop-error" role="alert">{logError}</p>
+        )}
+        {crossTabNotice && (
+          <p className="whoop-error" role="alert">
+            {crossTabNotice}{' '}
+            <button className="whoop-link" onClick={() => setCrossTabNotice('')}>Dismiss</button>
+          </p>
         )}
         {/* called, not mounted: a nested component type remounts on every
             work-clock tick and would drop the filter/view state inside */}
@@ -1853,6 +1898,13 @@ export function Shell({ webDemo }: ShellProps) {
           />
           <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
             registerTyping={registerTyping}
+            onDowngrade={(claim) => guardedEdit(() => {
+              const extra = { ...(open.extra ?? {}) };
+              delete extra.importedClassificationClaim;
+              extra.classification = claim;
+              const r = run({ type: 'page.setFields', id: open.id, extra, now: Date.now() });
+              if (r.ok) record('classification.downgraded', logSummary(open, `Document: "${displayTitle(open)}" manually downgraded from L3 to ${claim} (imported claim)`, (level) => `Document manually downgraded from L3 to ${claim} (title withheld at level ${level})`));
+            })}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
             onResolveText={async (targetPlain, kind, ids) => {
               // wave9: flush the editor's 250ms-debounced commit first —
@@ -2124,6 +2176,24 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           </p>
           {logError && <p className="whoop-error">{logError}</p>}
+          {disclosureStatus === 'missing-anchor' && (
+            <p className="whoop-error" role="alert">
+              Legacy log without a tail anchor — edits stay blocked. Re-anchoring records the
+              current tail ({entries.length} entries) as trusted; this cannot be distinguished
+              from a truncated log whose anchor was deleted.{' '}
+              <button
+                className="whoop-capsule"
+                onClick={() => {
+                  if (!window.confirm(`Re-anchor this legacy disclosure log at its current tail (${entries.length} entries)? This is recorded in the log itself.`)) return;
+                  void log.reanchorLegacy()
+                    .then(() => { setLogError(''); return refreshLog(); })
+                    .catch((error: unknown) => setLogError(`Re-anchor refused: ${error instanceof Error ? error.message : String(error)}`));
+                }}
+              >
+                Re-anchor legacy log
+              </button>
+            </p>
+          )}
           {entries.length === 0 ? (
             <p className="whoop-muted">No disclosure entries yet — this log is read-only.</p>
           ) : (

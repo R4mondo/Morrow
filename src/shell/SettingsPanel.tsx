@@ -90,7 +90,7 @@ import type {
   ThemeChoice,
   TypographySettings,
 } from './appearance';
-import { readAiConfig } from './ai';
+import { providerLocalityLabel, readAiConfig } from './ai';
 import { AiModeSwitch } from './controls';
 import type { AiConfig, AiMode, DataLevel } from './ai';
 
@@ -859,10 +859,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <h2><Sparkles size={17} aria-hidden /> AI</h2>
             <Row
               label="Answer mode"
-              hint={props.aiMode === 'demo' ? 'Synthetic only · L3 blocked' : 'Nothing leaves this machine'}
+              hint={providerLocalityLabel(props.aiMode, aiConfig)}
             >
               <AiModeSwitch
                 mode={props.aiMode}
+                localityLabel={providerLocalityLabel(props.aiMode, aiConfig)}
                 onToggle={() => setAiMode(props.aiMode === 'demo' ? 'local' : 'demo')}
               />
             </Row>
@@ -887,7 +888,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 <tr>
                   <td><HardDrive size={14} aria-hidden /> Local (Ollama)</td>
                   <td className="ap-muted">{aiConfig.ollamaEndpoint} · {aiConfig.ollamaModel} (checked when you ask)</td>
-                  <td><span className="ap-badge">On this machine</span></td>
+                  <td><span className="ap-badge">{providerLocalityLabel('local', aiConfig)}</span></td>
                 </tr>
               </tbody>
             </table>

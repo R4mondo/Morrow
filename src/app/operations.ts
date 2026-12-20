@@ -67,6 +67,7 @@ import { storeFiles } from './platform/attachments';
 import { desktop } from './platform/desktop';
 import { newId, pickFiles, stamp } from './platform/files';
 import { recordedEgress, recordedSaveFile } from './platform/recordedSave';
+import type { RecordedSaveDeps } from './platform/recordedSave';
 import { getPreferences, setPreferences } from './platform/preferences';
 import { navigate, openPage, parseRoute } from './router';
 import type { Route } from './router';
@@ -1328,18 +1329,63 @@ export async function restoreVersion(snapshot: Snapshot): Promise<boolean> {
 
 let lastAutoBackup = 0;
 
-// desktop only, keeps rolling json copies next to the app data
-export async function writeAutoBackup(force = false): Promise<void> {
-  if (!desktop) return;
-  const state = getState();
-  const latest = Math.max(0, ...Object.values(state.pages).map((page) => page.updatedAt));
+export interface AutoBackupDeps {
+  /** desktop bridge write; defaults to the real bridge (absent off-desktop) */
+  write?: (json: string) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  log?: RecordedSaveDeps['log'];
+  notify?: (message: string) => void;
+  /** backup payload; defaults to backupJson(...) */
+  json?: () => Promise<string>;
+  /** latest page updatedAt; defaults to scanning the state */
+  latest?: number;
+}
+
+// desktop only, keeps rolling json copies next to the app data.
+// 口径5 (kimi26): this used to write a faithful vault copy with no
+// disclosure record, while the manual backup is two-phase recorded
+// (wave9). It now goes through the same recordedEgress: the intent
+// line is appended and awaited before the payload is even built, so
+// an unwritable log means no backup is written (fail-closed), and
+// the outcome records saved vs failed — there is no cancel path.
+// The summary names only the kind, never a filename/path/title.
+// No change since the last backup returns before any of that: zero
+// writes, zero log lines.
+export async function writeAutoBackup(force = false, deps: AutoBackupDeps = {}): Promise<void> {
+  const bridge = desktop;
+  const write = deps.write ?? (bridge ? (json: string) => bridge.writeAutoBackup(json) : null);
+  if (!write) return;
+  const latest = deps.latest ?? Math.max(0, ...Object.values(getState().pages).map((page) => page.updatedAt));
   if (!force && latest <= lastAutoBackup) return;
-  try {
-    // files in a vault are already on disk as they are, automatic backups only need the pages
-    const result = await desktop.writeAutoBackup(await backupJson(getSession().location === null));
-    if (result.ok) lastAutoBackup = latest;
-    else toast(t('toasts.autoBackupFailed', { error: result.error }), { tone: 'error' });
-  } catch (error) {
-    toast(t('toasts.autoBackupFailed', { error: message(error) }), { tone: 'error' });
-  }
+  const notify = deps.notify ?? ((text: string) => toast(text, { tone: 'error' }));
+  // set only when the backup itself failed; an intent failure is
+  // already reported by recordedEgress's blocked notice
+  let failure: string | null = null;
+  const saved = await recordedEgress(
+    'automatic backup (.json, faithful vault copy)',
+    async () => {
+      try {
+        // files in a vault are already on disk as they are, automatic backups only need the pages
+        const json = deps.json ? await deps.json() : await backupJson(getSession().location === null);
+        const result = await write(json);
+        if (!result.ok) failure = result.error;
+        return result.ok;
+      } catch (error) {
+        failure = message(error);
+        return false;
+      }
+    },
+    {
+      log: deps.log,
+      notify,
+      failureWord: 'failed',
+      notices: {
+        blocked: (error) =>
+          `Automatic backup blocked: the disclosure intent line could not be recorded (${message(error)}). No backup was written.`,
+        outcomeUnrecorded:
+          'The automatic backup finished, but its outcome could not be recorded — the intent line is in the disclosure log.',
+      },
+    },
+  );
+  if (saved) lastAutoBackup = latest;
+  else if (failure !== null) notify(t('toasts.autoBackupFailed', { error: failure }));
 }

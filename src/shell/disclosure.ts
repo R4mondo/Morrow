@@ -23,7 +23,10 @@
 // append re-legitimised the shortened tail). The cost is stated
 // plainly: a genuine pre-anchor legacy log now refuses appends until
 // it is re-anchored by an explicit, out-of-band migration — the app
-// never silently adopts an unanchored tail.
+// never silently adopts an unanchored tail. 口径3 (kimi26): that
+// migration is reanchorLegacy(), callable only as an explicit act;
+// status() reports the state read-only so a caller can offer it, and
+// verify/append never trigger it.
 //
 // The log and the anchor are two separate meta writes, so they cannot
 // be made atomic through this adapter (a vault folder has no
@@ -77,6 +80,16 @@ export interface DisclosureAnchor {
   seq: number;
   hash: string;
 }
+
+/**
+ * 口径3 (kimi26): the five chain/anchor states status() distinguishes.
+ * Every non-'broken' state implies the chain itself verifies; a broken
+ * or corrupt chain reports 'broken' even if the anchor is also missing
+ * or malformed, so 'missing-anchor' means exactly the re-anchorable
+ * legacy shape (valid chain, non-empty, anchor absent) and nothing else.
+ * 'heal' is the one-line anchor-lag crash window described above.
+ */
+export type DisclosureStatus = 'ok' | 'missing-anchor' | 'malformed-anchor' | 'broken' | 'heal';
 
 export function parseAnchor(text: string | null): DisclosureAnchor | null {
   if (!text) return null;
@@ -346,21 +359,80 @@ export class DisclosureLog {
   verify(): Promise<boolean> {
     return this.enqueue(async () => {
       const state = await this.load();
-      if (!state.entries || state.anchorMalformed) return false;
-      const verdict = await this.classify(state.entries, state.anchor);
-      if (verdict === 'broken') return false;
+      if (!state.entries) return false;
+      const verdict = await this.classify(state.entries, state.anchor, state.anchorMalformed);
       if (verdict === 'heal') {
         // crash window (see header): re-anchor the tail so the
         // fail-closed edit gate recovers instead of deadlocking; if
         // the re-anchor write itself fails, stay broken and retry on
-        // the next verify
+        // the next verify. This one-line heal is the only re-anchor
+        // verify ever performs — a missing anchor (legacy log) is
+        // never adopted here; that takes reanchorLegacy().
         try {
           await this.writeAnchorFor(state.entries);
         } catch {
           return false;
         }
+        return true;
       }
-      return true;
+      return verdict === 'ok';
+    });
+  }
+
+  /**
+   * 口径3 (kimi26): read-only state report for callers deciding what to
+   * offer (e.g. an explicit re-anchor action on 'missing-anchor').
+   * Unlike verify(), status() never heals and never writes: a 'heal'
+   * or 'missing-anchor' result leaves both files byte-identical.
+   */
+  status(): Promise<DisclosureStatus> {
+    return this.enqueue(async () => {
+      const state = await this.load();
+      if (!state.entries) return 'broken';
+      return this.classify(state.entries, state.anchor, state.anchorMalformed);
+    });
+  }
+
+  /**
+   * 口径3 (kimi26): the explicit legacy migration. Only the exact
+   * 'missing-anchor' shape is adopted — chain verifies, entries
+   * non-empty, anchored adapter, anchor absent (a malformed anchor is
+   * corruption, not legacy, and is refused). Every other state
+   * refuses with zero writes. Adoption appends one system 're-anchor'
+   * line naming the legacy tail seq/hash, then anchors the new tail:
+   * the line lands before the anchor write, so a crash can never
+   * leave an anchored log whose adoption went unrecorded (worst case
+   * the anchor is still missing and the migration is retried, leaving
+   * both attempts on the record). verify/append never call this.
+   */
+  reanchorLegacy(): Promise<DisclosureEntry> {
+    return this.serialized(async () => {
+      const { existing, entries, anchor, anchorMalformed } = await this.load();
+      const verdict = entries
+        ? await this.classify(entries, anchor, anchorMalformed)
+        : 'broken';
+      if (!entries || verdict !== 'missing-anchor') {
+        throw new Error(
+          `Disclosure log cannot be re-anchored from state '${verdict}'; ` +
+            're-anchor is only for a valid non-empty legacy log with a missing anchor. Nothing was written.',
+        );
+      }
+      const legacyTail = entries[entries.length - 1]!;
+      const base: Omit<DisclosureEntry, 'hash'> = {
+        seq: entries.length + 1,
+        ts: new Date().toISOString(),
+        actor: 'system',
+        kind: 're-anchor',
+        summary:
+          `Legacy disclosure log explicitly re-anchored: legacy tail seq ${legacyTail.seq}, ` +
+          `hash ${legacyTail.hash}; anchor was missing.`,
+        prev: legacyTail.hash,
+      };
+      const entry: DisclosureEntry = { ...base, hash: await sha256(hashInput(base)) };
+      const prefix = existing && !existing.endsWith('\n') ? `${existing}\n` : (existing ?? '');
+      await this.adapter.write(`${prefix}${JSON.stringify(entry)}\n`);
+      await this.writeAnchorFor([...entries, entry]);
+      return entry;
     });
   }
 
@@ -392,18 +464,25 @@ export class DisclosureLog {
    * 'ok' — chain valid and anchor (if any) matches the tail, or the
    * log is still empty (genesis, no anchor written yet), or the
    * adapter has no anchor pair at all (tests/legacy shape, chain
-   * only). A non-empty log with an anchored adapter but a missing
-   * anchor file is 'broken' (wave7). 'heal' — the
-   * exact crash-window shape: chain valid, anchor lags by exactly one
-   * line and matches the second-to-last hash. Anything else is
-   * 'broken' and fails closed.
+   * only). 'missing-anchor' — chain valid and non-empty, anchored
+   * adapter, but no anchor file (wave7: fails closed until the
+   * explicit reanchorLegacy()). 'malformed-anchor' — chain valid but
+   * the anchor file is present and unreadable. 'heal' — the exact
+   * crash-window shape: chain valid, anchor lags by exactly one line
+   * and matches the second-to-last hash. A chain that does not verify
+   * is 'broken' regardless of the anchor, as is any other anchor
+   * mismatch; both fail closed. (kimi26)
    */
   private async classify(
     entries: DisclosureEntry[],
     anchor: DisclosureAnchor | null,
-  ): Promise<'ok' | 'heal' | 'broken'> {
+    anchorMalformed = false,
+  ): Promise<DisclosureStatus> {
     if (!(await verifyDisclosure(entries))) return 'broken';
-    if (!anchor) return entries.length === 0 || !this.adapter.readAnchor ? 'ok' : 'broken';
+    if (anchorMalformed) return 'malformed-anchor';
+    if (!anchor) {
+      return entries.length === 0 || !this.adapter.readAnchor ? 'ok' : 'missing-anchor';
+    }
     const tail = entries.length ? entries[entries.length - 1]!.hash : GENESIS;
     if (anchor.seq === entries.length && anchor.hash === tail) return 'ok';
     if (anchor.seq === entries.length - 1) {
@@ -452,8 +531,14 @@ export class DisclosureLog {
 
   // appends are serialised so concurrent edits cannot fork the chain
   private appendNow(actor: DisclosureActor, kind: string, summary: string): Promise<DisclosureEntry> {
+    return this.serialized(() => this.appendAttempt(actor, kind, summary, 0));
+  }
+
+  // one serialisation discipline for every read-modify-write (append
+  // and reanchorLegacy alike): instance queue, then Web Locks across
+  // tabs, else the per-adapter shared queue
+  private serialized<T>(run: () => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      const run = () => this.appendAttempt(actor, kind, summary, 0);
       const locks = (globalThis.navigator as { locks?: { request<T>(n: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
       if (locks) return locks.request('whoop-disclosure-append', run);
       // R2 (annotated residual, P2, not fixed in this slice): without
@@ -477,13 +562,14 @@ export class DisclosureLog {
       if (!entries) {
         throw new Error('Disclosure log is unreadable; refusing to append.');
       }
-      const verdict = await this.classify(entries, anchor);
-      if (verdict === 'broken') {
-        throw new Error(
-          entries.length > 0 && !anchor && this.adapter.readAnchor
-            ? 'Disclosure log anchor is missing for a non-empty log; refusing to append.'
-            : 'Disclosure log chain is broken; refusing to append.',
-        );
+      const verdict = await this.classify(entries, anchor, anchorMalformed);
+      if (verdict === 'missing-anchor') {
+        // never adopt a legacy tail implicitly: reanchorLegacy() is
+        // the only way in, and it must be called explicitly (kimi26)
+        throw new Error('Disclosure log anchor is missing for a non-empty log; refusing to append.');
+      }
+      if (verdict !== 'ok' && verdict !== 'heal') {
+        throw new Error('Disclosure log chain is broken; refusing to append.');
       }
       // 'heal' needs no separate re-anchor write here: this append's
       // own anchor write covers the previously unanchored tail too,
