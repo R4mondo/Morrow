@@ -183,6 +183,9 @@ export function PageProperties({
             aria-label={t('page.newPropertyNameAria')}
             autoFocus
             onKeyDown={(event) => {
+              // a composing Escape cancels the composition, not the naming
+              // (isComposing / keyCode 229, as in shell/ime.ts)
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key !== 'Escape') return;
               setNaming(false);
               onAdded();
@@ -584,6 +587,9 @@ function ExtraOptionPicker({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          // a composing Enter confirms the composition, it must not
+          // create/choose an option (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== 'Enter') return;
           event.preventDefault();
           if (wanted && !exact) choose(wanted);
