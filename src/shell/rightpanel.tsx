@@ -154,17 +154,31 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
       return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    const prev = { background: el.style.background, outline: el.style.outline, transition: el.style.transition };
-    el.style.transition = 'background 0.3s ease';
-    el.style.background = 'rgba(255, 213, 79, 0.45)';
-    el.style.outline = '2px solid rgba(255, 213, 79, 0.9)';
-    el.dataset.citationJump = 'true';
-    window.setTimeout(() => {
-      el.style.background = prev.background;
-      el.style.outline = prev.outline;
-      el.style.transition = prev.transition;
-      delete el.dataset.citationJump;
-    }, 4000);
+    // ProseMirror re-renders can wipe inline style/dataset off the node
+    // (sweep-caught): re-find and re-apply for the highlight's lifetime
+    const paint = (node: HTMLElement) => {
+      node.style.transition = 'background 0.3s ease';
+      node.style.background = 'rgba(255, 213, 79, 0.45)';
+      node.style.outline = '2px solid rgba(255, 213, 79, 0.9)';
+      node.dataset.citationJump = 'true';
+    };
+    paint(el);
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      ticks += 1;
+      const node = findPassageElement(document, passage);
+      if (ticks >= 14) {
+        window.clearInterval(timer);
+        if (node) {
+          node.style.background = '';
+          node.style.outline = '';
+          node.style.transition = '';
+          delete node.dataset.citationJump;
+        }
+        return;
+      }
+      if (node && node.dataset.citationJump !== 'true') paint(node);
+    }, 300);
   };
   window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
 }
