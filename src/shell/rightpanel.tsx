@@ -154,28 +154,34 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
       return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    // ProseMirror re-renders can wipe inline style/dataset off the node
-    // (sweep-caught): re-find and re-apply for the highlight's lifetime
-    const paint = (node: HTMLElement) => {
-      node.style.setProperty('background', 'rgba(255, 213, 79, 0.45)', 'important');
-      node.style.setProperty('outline', '2px solid rgba(255, 213, 79, 0.9)', 'important');
-      node.dataset.citationJump = 'true';
+    // overlay, not inline style: ProseMirror re-renders wipe style/dataset
+    // off its nodes before a frame paints (sweep-caught, three times)
+    const overlay = document.createElement('div');
+    overlay.dataset.citationJump = 'true';
+    overlay.style.cssText =
+      'position:fixed;z-index:9999;pointer-events:none;border:2px solid rgba(255,193,7,0.95);' +
+      'background:rgba(255,213,79,0.35);border-radius:4px;transition:opacity 0.4s ease;';
+    document.body.appendChild(overlay);
+    const place = () => {
+      const node = findPassageElement(document, passage);
+      if (!node) return;
+      const r = node.getBoundingClientRect();
+      overlay.style.left = `${r.left - 4}px`;
+      overlay.style.top = `${r.top - 2}px`;
+      overlay.style.width = `${r.width + 8}px`;
+      overlay.style.height = `${r.height + 4}px`;
     };
-    paint(el);
+    place();
     let ticks = 0;
     const timer = window.setInterval(() => {
       ticks += 1;
-      const node = findPassageElement(document, passage);
       if (ticks >= 14) {
         window.clearInterval(timer);
-        if (node) {
-          node.style.removeProperty('background');
-          node.style.removeProperty('outline');
-          delete node.dataset.citationJump;
-        }
+        overlay.style.opacity = '0';
+        window.setTimeout(() => overlay.remove(), 450);
         return;
       }
-      if (node && node.dataset.citationJump !== 'true') paint(node);
+      place();
     }, 300);
   };
   window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
