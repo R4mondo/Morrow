@@ -94,6 +94,9 @@ export function JournalView() {
                   spellCheck={false}
                   onChange={(event) => setQuery(event.target.value)}
                   onKeyDown={(event) => {
+                    // an Escape cancelling an IME composition belongs to the
+                    // IME, not to clearing the query (shell/ime.ts signals)
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                     if (event.key === 'Escape') setQuery('');
                   }}
                 />
