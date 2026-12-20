@@ -9,7 +9,8 @@
 //           retrieval extract, labelled as such — never dressed up as a
 //           model answer.
 //   Local — Ollama on the user's machine (VITE_WHOOP_OLLAMA_ENDPOINT,
-//           default http://localhost:11434; _MODEL default llama3.1).
+//           default http://localhost:11434; _MODEL default
+//           openbmb/minicpm5-2b:2b, backup qwen2.5:3b via env).
 //           If Ollama is not running the failure is reported honestly.
 //
 // Guardrails, in order, for every question:
@@ -37,7 +38,9 @@ import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { daysUntil, docAttrText, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
-import { GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
+import { DEFAULT_LOCAL_MODEL, GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
+import { HybridRetriever, NOT_ESTABLISHED, answerGrounding, docsFromWorkspace } from './retrieval';
+import type { AnswerGrounding, Citation } from './retrieval';
 import type { ProviderConfig } from './gateway';
 
 export type AiMode = 'demo' | 'local';
@@ -55,7 +58,7 @@ export function readAiConfig(env: Record<string, string | undefined> = import.me
     cloudEndpoint: (env.VITE_WHOOP_CLOUD_ENDPOINT ?? '').replace(/\/$/, ''),
     cloudModel: env.VITE_WHOOP_CLOUD_MODEL ?? 'demo-model',
     ollamaEndpoint: (env.VITE_WHOOP_OLLAMA_ENDPOINT ?? 'http://localhost:11434').replace(/\/$/, ''),
-    ollamaModel: env.VITE_WHOOP_OLLAMA_MODEL ?? 'llama3.1',
+    ollamaModel: env.VITE_WHOOP_OLLAMA_MODEL ?? DEFAULT_LOCAL_MODEL,
   };
 }
 
@@ -70,6 +73,10 @@ export interface Passage {
    *  every surface (model block, quote, chip, log) must say so (wave10) */
   truncated?: boolean;
   score: number;
+  /** 1-based paragraph within the page body (hybrid retrieval locator) */
+  paragraph?: number;
+  /** human locator: ¶n / field name / title — citation jump + chip label */
+  locator?: string;
 }
 
 export type AskStatus = 'answered' | 'fallback' | 'blocked' | 'no-source' | 'unavailable';
@@ -329,6 +336,68 @@ export function retrieveDetailed(
   }
   const passages = picked.sort((a, b) => b.score - a.score);
   return { passages, omitted: found.length - passages.length, matched: found.length };
+}
+
+/**
+ * 2026-12-20 (kimi26): ask path retrieval is the HybridRetriever
+ * (BM25 + entity exact-match, M0 lock: lexical first, vectors later),
+ * not the keyword scan above (kept for its existing callers/tests).
+ * Citations map back to Passage with file + heading anchor + paragraph
+ * locator so the right rail can jump to the original passage. Level /
+ * synthetic come from docsFromWorkspace metadata (effectiveLevel root),
+ * never from the citation's own say-so beyond that.
+ */
+export interface HybridRetrievalResult extends RetrievalResult {
+  grounding: AnswerGrounding;
+}
+
+function passageFromCitation(c: Citation): Passage {
+  const level: DataLevel =
+    c.metadata?.level === 'L0' || c.metadata?.level === 'L1' || c.metadata?.level === 'L2' || c.metadata?.level === 'L3'
+      ? c.metadata.level
+      : 'L3'; // missing/unparseable level fails closed
+  const loc = c.locator;
+  const anchor =
+    loc.anchor ??
+    (loc.kind === 'field' ? 'properties' : loc.kind === 'title' ? 'title' : loc.paragraph ? `¶${loc.paragraph}` : 'title');
+  const locator =
+    loc.kind === 'field'
+      ? `field ${loc.field ?? ''}`.trim()
+      : loc.paragraph
+        ? `¶${loc.paragraph}`
+        : loc.kind;
+  const excerpt = c.snippet.startsWith('…') || c.snippet.endsWith('…');
+  return {
+    pageId: c.docId,
+    title: c.title,
+    anchor,
+    text: c.snippet.replace(/^…|…$/g, ''),
+    ...(excerpt ? { truncated: true } : {}),
+    level,
+    synthetic: c.metadata?.synthetic === true,
+    score: c.score,
+    ...(loc.paragraph ? { paragraph: loc.paragraph } : {}),
+    locator,
+  };
+}
+
+export function retrieveHybridDetailed(
+  state: WorkspaceState,
+  retrievalText: string,
+  groundingQuestion: string,
+  limit = 5,
+): HybridRetrievalResult {
+  const retriever = new HybridRetriever(docsFromWorkspace(state));
+  // minMatchedTerms 1: parity with the old keyword ask path — a short
+  // question matching one exact term (hearing/listed) must still reach
+  // the level gate; exact-entity grounding above guards fabrication
+  const { citations, omitted, matched } = retriever.searchDetailed(retrievalText, { limit, minMatchedTerms: 1 });
+  return {
+    passages: citations.map(passageFromCitation),
+    omitted,
+    matched,
+    grounding: answerGrounding(groundingQuestion, citations),
+  };
 }
 
 /** L3 passages that must not leave the machine in Demo (cloud) mode.
@@ -772,7 +841,14 @@ export async function askAi(opts: {
   const retrievalText = [opts.question, opts.quote?.sourceTitle ?? '', opts.quote?.anchor ?? '', opts.quote?.text ?? '']
     .join(' ')
     .trim();
-  const { passages: sources, omitted } = retrieveDetailed(state, retrievalText);
+  // retrieve first, answer second (2026-12-20 kimi26): hybrid BM25/entity
+  // over the vault; grounding judged on the typed question's exact
+  // entities, so a quote folded into retrieval cannot launder a miss
+  const { passages: sources, omitted, matched, grounding } = retrieveHybridDetailed(
+    state,
+    retrievalText,
+    opts.question,
+  );
   const qLevel = quoteLevel(state, opts.quote);
   const composed = composeQuestion(opts.question, opts.quote, qLevel ?? undefined);
   // the level of everything that would be sent: passages + quote + question
@@ -816,7 +892,7 @@ export async function askAi(opts: {
       : '';
   const truncatedCount = sources.filter((p) => p.truncated).length;
   const truncationNote = truncatedCount
-    ? ` · ${truncatedCount} source(s) truncated at 600 chars`
+    ? ` · ${truncatedCount} source(s) excerpted/truncated`
     : '';
   // wave11: retrieval past the limit is omission, labelled everywhere
   // truncation is (provenance, log, model prompt) — counts only, so the
@@ -828,6 +904,15 @@ export async function askAi(opts: {
   // The summary is level-aware: at L2/L3 the question and any quoted
   // passage stay out of the log (which is exported as Disclosure Log.md),
   // leaving page, anchor and length; only L0/L1 questions are quoted.
+  const retrievalSourcesNamed = level === 'L0' || level === 'L1' || allSynthetic;
+  const retrievalNote =
+    ` · retrieval hybrid-lexical · query level ${level} · matched ${matched} · hits ${sources.length}` +
+    (omitted > 0 ? ` · omitted ${omitted}` : '') +
+    (sources.length
+      ? retrievalSourcesNamed
+        ? ` · sources [${sources.map((p) => `${p.title} (${p.anchor}${p.paragraph ? ` ¶${p.paragraph}` : ''})`).join('; ')}]`
+        : ' · source names withheld at this level'
+      : '');
   const askSummary =
     level === 'L2' || level === 'L3'
       ? `${modeLabel}: question withheld from log (level ${level}, ${composed.length} chars) · ${sources.length} source(s) retrieved` +
@@ -836,12 +921,14 @@ export async function askAi(opts: {
         '' +
         syntheticNote +
         truncationNote +
-        omissionNote
+        omissionNote +
+        retrievalNote
       : `${modeLabel}: "${clip(composed)}" · level ${level} · ${sources.length} source(s) retrieved` +
         (sources.length ? ` [${sources.map((p) => p.title).join('; ')}]` : '') +
         syntheticNote +
         truncationNote +
-        omissionNote;
+        omissionNote +
+        retrievalNote;
   await log.append('ai', 'ai.ask', askSummary);
 
   const finish = async (result: AskResult, logSummary: string): Promise<AskResult> => {
@@ -855,10 +942,10 @@ export async function askAi(opts: {
         status: 'no-source',
         mode,
         provenance: 'No matching passage in the vault — nothing invented.',
-        answer: 'No passage in this vault matches that question, so there is nothing to answer from.',
+        answer: `${NOT_ESTABLISHED} No passage in this vault matches that question, so there is nothing to answer from.`,
         sources: [],
       },
-      `${modeLabel}: no source in vault, no answer given`,
+      `${modeLabel}: no source in vault, no answer given${retrievalNote}`,
     );
   }
 
@@ -866,6 +953,22 @@ export async function askAi(opts: {
     level === 'L3' || (level === 'L2' && !allSynthetic)
       ? `${sources.length} source(s), names withheld at level ${level}`
       : sources.map((p) => `${p.title} (${p.anchor})`).join('; ');
+
+  // exact entity asked about (invoice/account/date/amount) matched by no
+  // citation: generic keyword hits must not dress up as an answer, and
+  // no model is called to generate around the gap (kimi26)
+  if (grounding.notEstablished && grounding.reason === 'unmatched-entity') {
+    return finish(
+      {
+        status: 'no-source',
+        mode,
+        provenance: 'Retrieval found related passages but not the exact item asked about — nothing invented.',
+        answer: `${NOT_ESTABLISHED} No passage in this vault matches the exact item in that question.`,
+        sources,
+      },
+      `${modeLabel}: not established (unmatched entity), no answer given${retrievalNote}`,
+    );
+  }
 
   // no cloud endpoint configured: the extract is computed locally, so
   // nothing leaves the machine whatever the level — labelled as such

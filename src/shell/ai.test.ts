@@ -162,7 +162,7 @@ describe('ai layer guardrails', () => {
     expect(url).toBe('http://localhost:11434/api/chat');
     expect(result.status).toBe('answered');
     expect(result.sources[0]!.title).toBe('Settlement Note');
-    expect((await log.entries())[1]!.summary).toContain('model llama3.1 at localhost:11434 (local)'); // wave7 host+locality
+    expect((await log.entries())[1]!.summary).toContain('model openbmb/minicpm5-2b:2b at localhost:11434 (local)'); // wave7 host+locality; MiniCPM default 2026-12-20
   });
 
   it('demo with a configured endpoint calls it and cites sources', async () => {

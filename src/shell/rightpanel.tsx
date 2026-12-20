@@ -72,10 +72,80 @@ import {
   Unplug,
   X,
 } from 'lucide-react';
-import type { AiMode, AskResult, Reminder } from './ai';
+import type { AiMode, AskResult, Passage, Reminder } from './ai';
 import { isSubmitEnter } from './ime';
 import './polish-rail.css';
 import type { DisclosureEntry } from './disclosure';
+
+// ------------------------------------------------------- citation jump
+// 2026-12-20 (kimi26): a source chip opens the document AND scrolls to
+// the cited passage, highlighted briefly. Matching is by passage text
+// first (normalised prefix), then by heading anchor; field/title
+// citations land on the heading or simply open the document. No Shell
+// layout change: the editor DOM is searched after open, with retries
+// while the document renders.
+const normPassageText = (t: string): string =>
+  t.toLowerCase().replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export function findPassageElement(
+  root: ParentNode,
+  passage: Pick<Passage, 'text' | 'anchor'>,
+): HTMLElement | null {
+  const blocks = [...root.querySelectorAll<HTMLElement>(
+    '.ProseMirror p, .ProseMirror li, .ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror td, .ProseMirror blockquote',
+  )];
+  const pool = blocks.length
+    ? blocks
+    : [...root.querySelectorAll<HTMLElement>('p, li, h1, h2, h3, td, blockquote')];
+  const needle = normPassageText(passage.text).slice(0, 80);
+  if (needle.length >= 12) {
+    // longest shared prefix wins, so a near-duplicate paragraph later in
+    // the document does not steal the jump from the cited one
+    let best: HTMLElement | null = null;
+    let bestLen = 0;
+    for (const el of pool) {
+      const hay = normPassageText(el.textContent ?? '');
+      let n = 0;
+      while (n < needle.length && n < hay.length && needle[n] === hay[n]) n++;
+      const contained = hay.includes(needle.slice(0, 48)) ? 48 : 0;
+      const score = Math.max(n, contained);
+      if (score > bestLen) { bestLen = score; best = el; }
+    }
+    if (best && bestLen >= 24) return best;
+  }
+  const anchor = normPassageText(passage.anchor);
+  if (anchor && anchor !== 'properties' && anchor !== 'title') {
+    const heading = pool.find(
+      (el) => /^H[1-6]$/.test(el.tagName) && normPassageText(el.textContent ?? '') === anchor,
+    );
+    if (heading) return heading;
+  }
+  return null;
+}
+
+export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor'>): void {
+  if (typeof document === 'undefined') return;
+  const attempt = (tries: number) => {
+    const el = findPassageElement(document, passage);
+    if (!el) {
+      if (tries > 0) window.setTimeout(() => attempt(tries - 1), 180);
+      return;
+    }
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const prev = { background: el.style.background, outline: el.style.outline, transition: el.style.transition };
+    el.style.transition = 'background 0.3s ease';
+    el.style.background = 'rgba(255, 213, 79, 0.45)';
+    el.style.outline = '2px solid rgba(255, 213, 79, 0.9)';
+    el.dataset.citationJump = 'true';
+    window.setTimeout(() => {
+      el.style.background = prev.background;
+      el.style.outline = prev.outline;
+      el.style.transition = prev.transition;
+      delete el.dataset.citationJump;
+    }, 2600);
+  };
+  window.setTimeout(() => attempt(6), 60);
+}
 
 // ---------------------------------------------------------------- types
 
@@ -1605,12 +1675,13 @@ function AiTabView({
                       <button
                         key={`${s.pageId}-${n}`}
                         className="rp-source"
-                        title={`${s.title} · ${s.anchor}${s.synthetic ? ' · synthetic demo data' : ''}${s.truncated ? ' · passage truncated at 600 chars' : ''} — open source`}
-                        onClick={() => onOpenDoc?.(s.pageId)}
+                        title={`${s.title} · ${s.anchor}${s.paragraph ? ` · ¶${s.paragraph}` : ''}${s.synthetic ? ' · synthetic demo data' : ''}${s.truncated ? ' · passage excerpted/truncated' : ''} — open source at passage`}
+                        onClick={() => { onOpenDoc?.(s.pageId); jumpToPassage(s); }}
                       >
                         <FileText size={11} aria-hidden />
                         [{n + 1}] {s.title}
                         {s.anchor !== 'properties' && ` · ${s.anchor}`}
+                        {s.paragraph ? ` · ¶${s.paragraph}` : ''}
                         {s.synthetic && ' · synthetic'}
                         {s.truncated && ' · truncated…'}
                       </button>

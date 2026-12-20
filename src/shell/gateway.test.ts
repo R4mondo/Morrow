@@ -269,7 +269,7 @@ describe('chatCompletion — Ollama', () => {
     expect(result).toMatchObject({ text: 'Local answer.', locality: 'local' });
     expect(result.usage).toEqual({ promptTokens: 7, completionTokens: 2 });
     expect(calls[0]?.url).toBe('http://localhost:11434/api/chat');
-    expect(bodyOf(calls[0] as Call)).toMatchObject({ model: 'llama3.1', stream: false, messages: msgs });
+    expect(bodyOf(calls[0] as Call)).toMatchObject({ model: 'openbmb/minicpm5-2b:2b', stream: false, messages: msgs });
   });
 
   it('never follows redirects: loopback cannot 307 the L3 body to a remote host', async () => {
@@ -295,7 +295,7 @@ describe('chatCompletion — Ollama', () => {
 describe('listModels / testConnection', () => {
   it('Ollama detection via /api/tags, with :latest model matching', async () => {
     const { calls, fetchImpl } = mockFetch(() => json({ models: [{ name: 'llama3.1:latest' }, { name: 'qwen3:8b' }] }));
-    const result = await testConnection(ollama(), { fetchImpl });
+    const result = await testConnection(ollama({ model: 'llama3.1' }), { fetchImpl });
     expect(calls[0]?.url).toBe('http://localhost:11434/api/tags');
     expect(result.models).toEqual(['llama3.1:latest', 'qwen3:8b']);
     expect(result.modelAvailable).toBe(true);

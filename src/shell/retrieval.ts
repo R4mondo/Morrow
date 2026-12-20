@@ -33,7 +33,7 @@ import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { effectiveLevel, pageIsSynthetic } from './ai';
 import type { DataLevel } from './ai';
-import { docText, livePages, propLabel } from './data';
+import { docAttrText, docText, livePages, propLabel } from './data';
 
 // ---------------------------------------------------------------- types
 
@@ -180,11 +180,11 @@ const STOP_BIGRAMS = new Set(['的是', '了的', '是在', '有什', '什么', 
 export function tokenize(text: string): string[] {
   const norm = text.normalize('NFKC').toLowerCase();
   const tokens: string[] = [];
-  for (const m of norm.matchAll(/[a-z]{1,3}-?\d{1,3}\b|[a-z]+(?:[-'][a-z]+)*|\d+(?:[.,]\d+)*/g)) {
+  for (const m of norm.matchAll(/[a-z]{1,4}-\d{1,5}(?:-[a-z])?\b|[a-z]{1,3}-?\d{1,3}\b|[a-z]+(?:[-'][a-z]+)*|\d+(?:[.,]\d+)*/g)) {
     const t = m[0];
-    const code = /^([a-z]{1,3})-?(\d+)$/.exec(t);
+    const code = /^([a-z]{1,4})-?(\d+)(?:-([a-z]))?$/.exec(t);
     if (code) {
-      tokens.push(t, `${code[1]}${Number(code[2])}`);
+      tokens.push(t, `${code[1]}${Number(code[2])}${code[3] ?? ''}`);
     } else if (!STOP.has(t)) {
       tokens.push(t.replace(/,/g, ''));
     }
@@ -362,9 +362,11 @@ export function extractEntities(original: string): Entity[] {
     if (cur && m[1]) push('amount', amountValue(cur, m[1]), m[0], m.index);
   }
 
-  // exhibit codes: C-03 / C3 / Exhibit C-3 all normalise to C3
-  for (const m of text.matchAll(/\b([A-Za-z]{1,2})-(\d{1,3})\b/g)) {
-    push('exhibit', `${(m[1] ?? '').toUpperCase()}${Number(m[2])}`, m[0], m.index);
+  // exhibit / document codes: C-03 / C3 / Exhibit C-3 all normalise to
+  // C3; invoice-style codes too (INV-1041, PO-2201, and INV-1041-R is a
+  // different document from INV-1041 — the suffix is part of the code)
+  for (const m of text.matchAll(/\b([A-Za-z]{1,4})-(\d{1,5})(?:-([A-Za-z]))?\b/g)) {
+    push('exhibit', `${(m[1] ?? '').toUpperCase()}${Number(m[2])}${(m[3] ?? '').toUpperCase()}`, m[0], m.index);
   }
   for (const m of text.matchAll(/\bexhibit\s+([A-Za-z]{1,2})-?(\d{1,3})\b/gi)) {
     push('exhibit', `${(m[1] ?? '').toUpperCase()}${Number(m[2])}`, m[0], m.index);
@@ -800,6 +802,13 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
     if (node.type === 'paragraph' || node.type === 'listItem') {
       const text = docText(node).replace(/\s+/g, ' ').trim();
       if (text) sections.push({ anchor: heading || undefined, text });
+      return;
+    }
+    // parity with ai.retrieve (wave5): attr-only nodes (bookmark/image/
+    // attachment/math) are retrievable sections too, at the page's level
+    const attrText = docAttrText(node).replace(/\s+/g, ' ').trim();
+    if (attrText && !node.content?.length) {
+      sections.push({ anchor: heading || node.type, text: attrText });
       return;
     }
     node.content?.forEach(walk);

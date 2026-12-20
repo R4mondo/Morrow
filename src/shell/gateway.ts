@@ -51,6 +51,11 @@ export interface ProviderConfig {
 
 export const AUX_BASE_URL = 'https://api.auxrouter.com/v1';
 export const OLLAMA_BASE_URL = 'http://localhost:11434';
+/** Local default model (2026-12-20, kimi26): MiniCPM5 2B via Ollama.
+ *  qwen2.5:3b stays the named backup — switch with
+ *  VITE_WHOOP_OLLAMA_MODEL=qwen2.5:3b, no code change. */
+export const DEFAULT_LOCAL_MODEL = 'openbmb/minicpm5-2b:2b';
+export const BACKUP_LOCAL_MODEL = 'qwen2.5:3b';
 export const DEFAULT_TIMEOUT_MS = 60_000;
 
 /** Demo default (M0): AUX Router. Synthetic data only, disclosed as L2. */
@@ -59,7 +64,7 @@ export function demoProvider(model: string, apiKeyRef?: string): ProviderConfig 
 }
 
 /** Formal default (M0): Ollama on this machine. */
-export function localProvider(model = 'llama3.1'): ProviderConfig {
+export function localProvider(model = DEFAULT_LOCAL_MODEL): ProviderConfig {
   return { id: 'ollama', kind: 'ollama', label: 'Ollama', baseUrl: OLLAMA_BASE_URL, model };
 }
 
