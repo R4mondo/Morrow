@@ -64,7 +64,8 @@ export function Dialog({
       if (openDialogs[openDialogs.length - 1] !== element) return;
       // a menu or dropdown open over the dialog closes first
       if ((event.target as HTMLElement | null)?.closest?.('.floating-layer')) return;
-      if (event.key === 'Escape') {
+      // escape while composing cancels the composition, it does not close the dialog
+      if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
