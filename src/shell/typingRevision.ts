@@ -63,3 +63,32 @@ export function applyTypingToState(
     event: coalescing ? null : r.event,
   };
 }
+
+export type RevisionDecisionOutcome =
+  | { action: 'resolve'; target: string }
+  | { action: 'persist'; state: DocRevisionState }
+  | { action: 'ignore' };
+
+/**
+ * R1 (2026-12-20 attack): the decision layer must not re-read the
+ * decided text as marked text. Once every pending revision is
+ * covered by the decision event, `next` IS the decided plain text —
+ * a document whose literal wording contains `{--draft--}` (or an
+ * unclosed `{--draft`) must resolve and write back byte-for-byte,
+ * not loop as a fresh revision or truncate through plainText.
+ * A partial decision (some pending ids undecided) persists the new
+ * marked text; a decision with nothing pending (e.g. clicking a
+ * hand-written marker in a clean document) changes nothing.
+ */
+export function applyRevisionDecision(
+  state: DocRevisionState,
+  next: string,
+  event: RevisionEvent,
+): RevisionDecisionOutcome {
+  const pendingIds = state.pending?.revisionIds ?? [];
+  if (pendingIds.length === 0) return { action: 'ignore' };
+  if (pendingIds.every((id) => event.revisionIds.includes(id))) {
+    return { action: 'resolve', target: next };
+  }
+  return { action: 'persist', state: { ...state, marked: next } };
+}

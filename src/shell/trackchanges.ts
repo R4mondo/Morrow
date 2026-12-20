@@ -771,7 +771,16 @@ function resolveOne(
   const rev = parseRevisions(text).find((r) => r.id === id);
   if (!rev) return { text, revision: null, event: null };
   const kept = decision === 'accept' ? (rev.inserted ?? '') : (rev.deleted ?? '');
-  let out = text.slice(0, rev.start) + escapeRevisionText(kept) + text.slice(rev.end);
+  // R2 (2026-12-20 attack): kept ending in a backslash needs the same
+  // rooting revisionFromTextChange gives its head — escapeRevisionText
+  // leaves a trailing run odd-length, so the last backslash would
+  // merge with an escapable first tail character into one escape
+  // sequence and the unescape below (or a later parse) eats it.
+  let out =
+    text.slice(0, rev.start) +
+    escapeRevisionText(kept) +
+    (kept.endsWith('\\') ? '\\' : '') +
+    text.slice(rev.end);
   // last revision resolved: hand back clean text, escapes resolved
   if (!hasRevisions(out)) out = unescapeRevisionText(out);
   const event = makeEvent(

@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acceptAllRevisions,
   acceptRevision,
   parseRevisions,
   plainText,
+  rejectAllRevisions,
   rejectRevision,
   revisionFromTextChange,
 } from './trackchanges';
 import { parseRevisionStore, serializeRevisionStore } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
-import { applyTypingToState } from './typingRevision';
+import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 
 const BASE = '18. Vostrel requested a change of bank details.';
 const TS = '2026-12-20T06:40:00.000Z';
@@ -178,5 +180,157 @@ describe('D1 regression: literal CriticMarkup in the base text (2026-12-20 attac
     expect(parseRevisions(out.state.marked!)).toHaveLength(1);
     expect(plainText(out.state.marked!, 'original')).toBe(base);
     expect(plainText(out.state.marked!, 'final')).toBe(next);
+  });
+});
+
+describe('R1 regression: decision layer never re-reads decided clean text (2026-12-20 attack)', () => {
+  const fresh: DocRevisionState = { marked: null, pending: null, tracking: true };
+  const opts = { author: 'You', ts: TS, baseVersion: 1 };
+  const cases: [string, string, string][] = [
+    ['literal del', 'Clause {--draft--} stays. Payment due.', 'Clause {--draft--} stays. Payment overdue.'],
+    ['literal ins', 'Clause {++draft++} stays. Payment due.', 'Clause {++draft++} stays. Payment overdue.'],
+    ['unclosed del', 'Clause {--draft stays. Payment due.', 'Clause {--draft stays. Payment overdue.'],
+    ['stray closer', 'Clause --} stays. Payment due.', 'Clause --} stays. Payment overdue.'],
+    ['stray ins closer', 'Clause ++} stays. Payment due.', 'Clause ++} stays. Payment overdue.'],
+  ];
+
+  for (const [label, base, next] of cases) {
+    it(`${label}: accept/reject/accept-all/reject-all resolve with the decided text verbatim`, () => {
+      const out = applyTypingToState(fresh, base, next, opts);
+      const marked = out.state.marked!;
+      const id = out.state.pending!.revisionIds[0]!;
+      for (const r of [acceptRevision(marked, id), acceptAllRevisions(marked)]) {
+        expect(applyRevisionDecision(out.state, r.text, r.event!)).toEqual({
+          action: 'resolve',
+          target: next,
+        });
+      }
+      for (const r of [rejectRevision(marked, id), rejectAllRevisions(marked)]) {
+        expect(applyRevisionDecision(out.state, r.text, r.event!)).toEqual({
+          action: 'resolve',
+          target: base,
+        });
+      }
+    });
+  }
+
+  it('partial decision persists the new marked text; no pending ignores', () => {
+    const base = 'Clause {--draft--} stays. Payment due.';
+    const next = 'Clause {--draft--} stays. Payment overdue.';
+    const out = applyTypingToState(fresh, base, next, opts);
+    const marked = out.state.marked!;
+    const id = out.state.pending!.revisionIds[0]!;
+    const acc = acceptRevision(marked, id);
+    const twoPending: DocRevisionState = {
+      ...out.state,
+      pending: { ...out.state.pending!, revisionIds: [id, 'other'] },
+    };
+    expect(applyRevisionDecision(twoPending, acc.text, acc.event!)).toEqual({
+      action: 'persist',
+      state: { ...twoPending, marked: acc.text },
+    });
+    expect(applyRevisionDecision(fresh, acc.text, acc.event!)).toEqual({ action: 'ignore' });
+  });
+});
+
+describe('R2 regression: kept trailing backslash does not merge with the tail (2026-12-20 attack)', () => {
+  const fresh: DocRevisionState = { marked: null, pending: null, tracking: true };
+  const opts = { author: 'You', ts: TS, baseVersion: 1 };
+
+  it('inserting a backslash before a literal } survives Accept; deleting it survives Reject', () => {
+    const base = 'Path } due.';
+    const next = 'Path \\} due.';
+    const out = applyTypingToState(fresh, base, next, opts);
+    const id = out.state.pending!.revisionIds[0]!;
+    expect(plainText(out.state.marked!, 'final')).toBe(next);
+    expect(acceptRevision(out.state.marked!, id).text).toBe(next);
+    const out2 = applyTypingToState(fresh, next, base, opts);
+    const id2 = out2.state.pending!.revisionIds[0]!;
+    expect(plainText(out2.state.marked!, 'original')).toBe(next);
+    expect(rejectRevision(out2.state.marked!, id2).text).toBe(next);
+  });
+
+  it('token-soup fuzz: 395 base/next pairs round-trip exact (original/final/accept/reject/coalesce/type-back)', () => {
+    const fails: string[] = [];
+    let cases = 0;
+    const checkTyping = (base: string, next: string, label: string) => {
+      if (base === next) return;
+      cases++;
+      const out = applyTypingToState(fresh, base, next, opts);
+      if (!out.state.marked || !out.state.pending) {
+        fails.push(`${label} NO-PENDING base=${JSON.stringify(base)} next=${JSON.stringify(next)}`);
+        return;
+      }
+      const marked = out.state.marked;
+      const id = out.state.pending.revisionIds[0]!;
+      if (parseRevisions(marked).length !== 1)
+        fails.push(`${label} REVCOUNT base=${JSON.stringify(base)} next=${JSON.stringify(next)} marked=${JSON.stringify(marked)}`);
+      if (plainText(marked, 'original') !== base)
+        fails.push(`${label} ORIGINAL base=${JSON.stringify(base)} got=${JSON.stringify(plainText(marked, 'original'))} marked=${JSON.stringify(marked)}`);
+      if (plainText(marked, 'final') !== next)
+        fails.push(`${label} FINAL next=${JSON.stringify(next)} got=${JSON.stringify(plainText(marked, 'final'))} marked=${JSON.stringify(marked)}`);
+      const acc = acceptRevision(marked, id);
+      if (acc.text !== next)
+        fails.push(`${label} ACCEPT next=${JSON.stringify(next)} got=${JSON.stringify(acc.text)} marked=${JSON.stringify(marked)}`);
+      const rej = rejectRevision(marked, id);
+      if (rej.text !== base)
+        fails.push(`${label} REJECT base=${JSON.stringify(base)} got=${JSON.stringify(rej.text)} marked=${JSON.stringify(marked)}`);
+      // R1: the decision layer resolves both with the decided text verbatim
+      const accOutcome = applyRevisionDecision(out.state, acc.text, acc.event!);
+      if (accOutcome.action !== 'resolve' || accOutcome.target !== next)
+        fails.push(`${label} DECIDE-ACCEPT next=${JSON.stringify(next)} got=${JSON.stringify(accOutcome)}`);
+      const rejOutcome = applyRevisionDecision(out.state, rej.text, rej.event!);
+      if (rejOutcome.action !== 'resolve' || rejOutcome.target !== base)
+        fails.push(`${label} DECIDE-REJECT base=${JSON.stringify(base)} got=${JSON.stringify(rejOutcome)}`);
+      // coalesce: second edit appends, then type back to base clears
+      const next2 = `${next} More {--lit--} \\ end`;
+      const out2 = applyTypingToState(out.state, next, next2, opts);
+      if (!out2.state.marked) fails.push(`${label} COALESCE-NONE base=${JSON.stringify(base)} next2=${JSON.stringify(next2)}`);
+      else {
+        if (plainText(out2.state.marked, 'original') !== base)
+          fails.push(`${label} COALESCE-ORIGINAL base=${JSON.stringify(base)} got=${JSON.stringify(plainText(out2.state.marked, 'original'))} marked=${JSON.stringify(out2.state.marked)}`);
+        if (plainText(out2.state.marked, 'final') !== next2)
+          fails.push(`${label} COALESCE-FINAL got=${JSON.stringify(plainText(out2.state.marked, 'final'))} marked=${JSON.stringify(out2.state.marked)}`);
+        const back = applyTypingToState(out2.state, next2, base, opts);
+        if (back.state.pending !== null || back.state.marked !== null)
+          fails.push(`${label} TYPEBACK-NOT-CLEARED base=${JSON.stringify(base)}`);
+      }
+    };
+
+    const tokens = ['a', ' ', '{--x--}', '{++y++}', '\\{--x--}', '{--', '--}', '{++', '++}', '\\', '\\\\', '{', '}', '--', '++', '[id=z]', '{~~s~~}', '\\}', 'due', '\\{', '-}', '{-'];
+    let seed = 42;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let n = 0; n < 400; n++) {
+      const len = 2 + Math.floor(rnd() * 5);
+      let base = '';
+      for (let i = 0; i < len; i++) base += tokens[Math.floor(rnd() * tokens.length)];
+      const pos = Math.floor(rnd() * (base.length + 1));
+      const mode = n % 3;
+      let next: string;
+      if (mode === 0) next = base.slice(0, pos) + 'NEW{--ins--}\\' + base.slice(pos);
+      else if (mode === 1) next = base.slice(0, pos) + base.slice(Math.min(base.length, pos + 1 + Math.floor(rnd() * 4)));
+      else next = base.slice(0, pos) + 'Z' + base.slice(Math.min(base.length, pos + 1));
+      checkTyping(base, next, `fuzz${n}`);
+    }
+    const hand: [string, string][] = [
+      ['{--x--}', '{--y--}'],
+      ['{--x--}', ''],
+      ['', '{--x--}'],
+      ['a\\', 'a\\b'],
+      ['a\\\\', 'a\\\\b'],
+      ['a\\{--x--}', 'a\\{--x--}b'],
+      ['pay [id=evil] now', 'pay [id=evil] later'],
+      ['pay now', 'pay [id=evil]now'],
+      ['pay now', 'pay {++[id=evil]z++}now'],
+      ['C:\\due', 'C:\\overdue'],
+      ['x--} due', 'x--} overdue'],
+      ['x due --}', 'x overdue --}'],
+      ['{--a--}{++b++} due', '{--a--}{++b++} overdue'],
+      ['emoji 😀 due', 'emoji 😃 due'],
+      ['é due', 'è due'],
+    ];
+    for (const [b, nx] of hand) checkTyping(b, nx, 'hand');
+    expect(cases).toBe(395);
+    expect(fails).toEqual([]);
   });
 });

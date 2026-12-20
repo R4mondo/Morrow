@@ -81,8 +81,8 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applyPlainTextChangeToDoc, applySuggestion, hasRevisions, plainText as revisionPlainText } from './trackchanges';
-import { applyTypingToState } from './typingRevision';
+import { applyPlainTextChangeToDoc, applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 import type { RevisionEvent } from './trackchanges';
 import { REVISIONS_FILE, RevisionStore, hashText } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
@@ -494,7 +494,10 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
       // vault holds original, accept writes. User typing pending:
       // vault holds typed final, reject writes back. onResolveText
       // compares against the vault and writes only when different.
-      const target = revisionPlainText(next);
+      // R1: target is the decided text verbatim — re-running plainText
+      // on it re-reads literal {--draft--} wording as markup and
+      // swallows/truncates it on write-back.
+      const target = next;
       const ids = pending.revisionIds.length ? ` [${pending.revisionIds.join(', ')}]` : '';
       const result = await onResolveText(target, kind, ids);
       if (result.status === 'applied') {
@@ -544,11 +547,14 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
           if (!state || resolving.current) return;
           // accept/reject are logged once by the resolve path, after
           // the vault write actually lands; a blocked decision logs
-          // revision.blocked instead of a false acceptance/rejection
-          if (!hasRevisions(next)) void resolve(next, state, event.kind);
-          else {
+          // revision.blocked instead of a false acceptance/rejection.
+          // R1: decided-ness is judged by pending coverage, never by
+          // re-parsing the decided clean text for markup.
+          const outcome = applyRevisionDecision(state, next, event);
+          if (outcome.action === 'resolve') void resolve(outcome.target, state, event.kind);
+          else if (outcome.action === 'persist') {
             logEvent(event);
-            persist({ ...state, marked: next });
+            persist(outcome.state);
           }
         }}
         onRevisionEvent={(event) => {
