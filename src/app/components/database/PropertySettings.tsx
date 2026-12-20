@@ -481,6 +481,9 @@ function FormulaField({ dbId, prop, database }: { dbId: PageId; prop: PropDef; d
         onChange={(event) => setDraft(event.target.value)}
         onBlur={save}
         onKeyDown={(event) => {
+          // composing keys belong to the IME, not save
+          // (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             save();
