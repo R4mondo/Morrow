@@ -162,7 +162,12 @@ function GeneralSettings() {
           maxLength={60}
           defaultValue={prefs.name}
           onBlur={(event) => setPreferences({ name: event.target.value.trim() })}
-          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+          onKeyDown={(event) => {
+            // composing keys belong to the IME, not blur-save
+            // (isComposing / keyCode 229, as in shell/ime.ts)
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
         />
       </SettingRow>
       <SettingRow
