@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { CUSTOM_CSS_KEY } from '../customCss';
 import { desktop } from '../platform/desktop';
 import { getPreferences, resolvedTheme } from '../platform/preferences';
+import { isSubmitEnter } from '../../shell/ime';
 import { Logo } from './primitives';
 
 // the box takes the look the app has: its theme, colours, accent, the writing font and your own styles. the
@@ -79,10 +80,10 @@ export function QuickCaptureWindow() {
         spellCheck
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          if (!event.shiftKey && isSubmitEnter(event)) {
             event.preventDefault();
             save();
-          } else if (event.key === 'Escape') {
+          } else if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
             event.preventDefault();
             void desktop?.hideCapture?.();
           }
