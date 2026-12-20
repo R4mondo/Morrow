@@ -378,7 +378,13 @@ function ApiAssistantPanel({
           aria-label={t('assistant.messageAria')}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            // keyCode 229 is an IME-confirming Enter shell/ime.ts also guards
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
+            ) {
               event.preventDefault();
               submit();
             }

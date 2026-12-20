@@ -77,6 +77,9 @@ export function SearchPicker({
           setActive(0);
         }}
         onKeyDown={(event) => {
+          // keys confirming an IME composition belong to the IME, not the
+          // list (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             const step = event.key === 'ArrowDown' ? 1 : -1;
