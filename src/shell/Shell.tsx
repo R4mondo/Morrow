@@ -81,10 +81,11 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applyPlainTextChangeToDoc, applySuggestion, plainText as revisionPlainText } from './trackchanges';
+import { applyPlainTextChangeToDoc } from './trackchanges';
 import { applyRevisionDecision, applyTypingToState } from './typingRevision';
+import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
-import { REVISIONS_FILE, RevisionStore, hashText } from './revisionStore';
+import { REVISIONS_FILE, RevisionStore } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, stripEvidenceRef } from './fileops';
@@ -400,7 +401,17 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
     // page.id is stable for this mount (key={open.id})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
+  // typing revisions: handler reads the latest state through a ref so
+  // the editor commit path never captures a stale pending/tracking
+  const stateRef = useRef<DocRevisionState | null>(null);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const persist = (next: DocRevisionState) => {
+    // keep the ref at the latest known state synchronously: setState
+    // only lands on the next render, and a flush/typing commit in the
+    // same tick must not judge against the pre-persist snapshot
+    stateRef.current = next;
     setState(next);
     void store.save(page.id, next).catch((error: unknown) => {
       setNotice(
@@ -414,12 +425,6 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
     const ids = event.revisionIds.length ? ` [${event.revisionIds.join(', ')}]` : '';
     onEvent(event.kind, ids, event.actor);
   };
-  // typing revisions: handler reads the latest state through a ref so
-  // the editor commit path never captures a stale pending/tracking
-  const stateRef = useRef<DocRevisionState | null>(null);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
   useEffect(() => {
     registerTyping((prev, next) => {
       const current = stateRef.current;
@@ -443,46 +448,39 @@ function DocRevisions({ page, text, onEvent, onResolveText, registerTyping, onDo
   const suggest = () => {
     if (!state || suggesting.current || resolving.current) return;
     suggesting.current = true;
-    if (!state.tracking) {
+    // wave9 + definite-1: flush uncommitted keystrokes first, then
+    // judge pending/cleanBase/baseHash on the state re-read after the
+    // flush (stateRef) — the flush itself can create or clear a
+    // typing pending, and the render-closure `state` is stale by then
+    let outcome: ReturnType<typeof planAiSuggestion>;
+    try {
+      outcome = planAiSuggestion({
+        state,
+        candidates: REVISION_CANDIDATES,
+        flush: commitEditors,
+        readState: () => stateRef.current,
+        readDocText: () => docText(getState().docs[page.id]),
+        baseVersion: page.updatedAt,
+        ts: new Date().toISOString(),
+      });
+    } catch (error) {
       suggesting.current = false;
-      setNotice('Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.');
+      setNotice(
+        `The editor could not be flushed, so no suggestion was made: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return;
     }
-    if (state.pending) {
+    if (outcome.kind === 'tracking-off') {
+      suggesting.current = false;
+      setNotice('Track changes is off for this document — turn it on to receive AI revisions. Nothing was edited.');
+    } else if (outcome.kind === 'pending') {
       suggesting.current = false;
       // never silently overwrite an undecided revision (P1-1)
       setNotice('A revision is already pending — accept or reject it before asking for another.');
-      return;
-    }
-    // wave9: same flush as Accept — a suggestion based on the
-    // pre-keystroke snapshot anchors to text the user already changed
-    commitEditors();
-    const fresh = state.marked ?? docText(getState().docs[page.id]);
-    const candidate = REVISION_CANDIDATES.find((c) => fresh.includes(c.from));
-    // no marked sidecar = fresh is clean document wording: literal
-    // {--…--} in it is prose, not a pending revision (cleanBase)
-    const r = candidate
-      ? applySuggestion(fresh, candidate.from, candidate.to, 'AI', { source: 'ai', cleanBase: state.marked === null, note: 'Attribution is disputed; do not pre-find the fact.' })
-      : null;
-    if (r?.ok && candidate) {
-      persist({
-        marked: r.text,
-        pending: {
-          revisionIds: r.revisions.map((rev) => rev.id),
-          baseVersion: page.updatedAt,
-          // base is the clean wording verbatim (literal markup kept);
-          // plainText('final') would swallow it and the sidecar
-          // coherence check would drop this pending on reload
-          baseHash: hashText(state.marked === null ? fresh : revisionPlainText(fresh, 'original')),
-          from: candidate.from,
-          to: candidate.to,
-          suggestedAt: new Date().toISOString(),
-          origin: 'ai',
-        },
-        tracking: state.tracking,
-      });
+    } else if (outcome.kind === 'suggested') {
+      persist(outcome.state);
       setNotice('');
-      logEvent(r.event);
+      logEvent(outcome.event);
     } else {
       suggesting.current = false;
       setNotice('Nothing to suggest here — the attribution wording was not found.');
