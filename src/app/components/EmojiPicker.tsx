@@ -173,7 +173,8 @@ export function EmojiPicker({ title, current, onPick }: Props) {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && shown[0]) pick(shown[0].unicode);
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && shown[0])
+                  pick(shown[0].unicode);
               }}
             />
             <button
@@ -298,7 +299,8 @@ function IconGrid({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && names[0]) onPick(value(names[0]));
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && names[0])
+              onPick(value(names[0]));
           }}
         />
         <div className="segmented" role="radiogroup" aria-label={t('emoji.iconStyle')}>
@@ -384,7 +386,8 @@ function MineGrid({ current, onPick }: { current: string | null; onPick: (icon: 
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && shown[0]) onPick(`${CUSTOM_PREFIX}${shown[0].name}`);
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && shown[0])
+              onPick(`${CUSTOM_PREFIX}${shown[0].name}`);
           }}
         />
         <button type="button" className="button" onClick={() => void add()}>
