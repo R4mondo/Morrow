@@ -27,6 +27,11 @@ export interface PendingRevision {
   from: string;
   to: string;
   suggestedAt: string; // ISO 8601
+  /** Who made the pending revision. 'ai': vault holds the original,
+   *  Accept writes `to` in. 'user' (typing, demo-closure 2026-12-20):
+   *  vault already holds the typed final text, Reject writes the
+   *  original back. Absent in legacy sidecars = 'ai'. */
+  origin?: 'ai' | 'user';
 }
 
 export interface DocRevisionState {
@@ -73,6 +78,7 @@ function sanePending(value: unknown): PendingRevision | null {
     from: p.from,
     to: p.to,
     suggestedAt: p.suggestedAt,
+    ...(p.origin === 'user' || p.origin === 'ai' ? { origin: p.origin } : {}),
   };
 }
 

@@ -689,6 +689,57 @@ export function applySuggestion(
   return { ok: true, text: out, revisions, event };
 }
 
+/**
+ * Demo-closure (2026-12-20): a typing edit as a tracked revision.
+ * Diff base -> next by common prefix/suffix and build the markup at
+ * that exact offset — applySuggestion's find-search cannot be reused
+ * (a repeated word would be ambiguous, and the typist knows which
+ * occurrence they touched). The vault keeps the clean final text;
+ * the marked text lives in the revision sidecar, same as AI
+ * suggestions. Accept = final text stands, Reject = original text
+ * is written back by the caller.
+ */
+export function revisionFromTextChange(
+  base: string,
+  next: string,
+  author: string,
+  opts: { id?: string; ts?: string } = {},
+): ApplySuggestionResult {
+  if (base === next) return { ok: false, error: 'no-op' };
+  let prefix = 0;
+  const maxPrefix = Math.min(base.length, next.length);
+  while (prefix < maxPrefix && base[prefix] === next[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < base.length - prefix &&
+    suffix < next.length - prefix &&
+    base[base.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const deleted = base.slice(prefix, base.length - suffix);
+  const inserted = next.slice(prefix, next.length - suffix);
+  const existingIds = new Set(parseRevisions(base).map((r) => r.id));
+  const id = opts.id ?? generateId(existingIds);
+  if (existingIds.has(id)) return { ok: false, error: 'duplicate-id' };
+  const ts = opts.ts ?? new Date().toISOString();
+  const meta: Meta = { id, author, ts, source: 'user' };
+  const marked =
+    base.slice(0, prefix) +
+    (deleted ? markup('del', deleted, meta) : '') +
+    (inserted ? markup('ins', inserted, meta) : '') +
+    base.slice(base.length - suffix);
+  const revisions = parseRevisions(marked).filter((r) => r.id === id);
+  const event = makeEvent(
+    'revision.created',
+    'user',
+    `Revision by ${authorLabel(author)}: "${snippet(deleted)}" -> "${snippet(inserted)}"`,
+    [id],
+    author,
+  );
+  return { ok: true, text: marked, revisions, event };
+}
+
 // ------------------------------------------------------- accept / reject
 
 export interface ResolveResult {

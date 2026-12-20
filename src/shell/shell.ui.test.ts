@@ -166,7 +166,12 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(host.querySelector('.whoop-editor [contenteditable="true"]')).toBeTruthy();
     expect(text()).toContain('Linked from');
 
-    // Canvas is the engine CanvasView: 14 draggable nodes, not static cards
+    // Canvas is the engine CanvasView: 14 draggable nodes, not static cards.
+    // demo-closure: opening zoom must be readable, not fit-all 26% —
+    // stub the frame size that reproduced 26% at a 1440 window
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      ({ width: 645, height: 600, left: 0, top: 0, right: 645, bottom: 600, x: 0, y: 0, toJSON() {} }) as DOMRect;
     await click(button('Canvas'));
     expect(text()).toContain('Issue-Evidence Map');
     for (let i = 0; i < 50 && host.querySelectorAll('.canvas-node').length < 14; i++) {
@@ -174,6 +179,8 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     }
     expect(host.querySelector('.canvas-view')).toBeTruthy();
     expect(host.querySelectorAll('.canvas-node')).toHaveLength(14);
+    expect(host.querySelector('.canvas-zoom')?.textContent).toBe('65%');
+    HTMLElement.prototype.getBoundingClientRect = origRect;
 
     // drag issue1 by (+120, +40): layout saves through the engine + logs
     const nodeEl = host.querySelector<HTMLElement>('[data-node="issue1"]')!;

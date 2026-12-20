@@ -1104,6 +1104,11 @@ pub fn manifest() -> Result<serde_json::Map<String, Value>> {
     let (root, _) = roots()?;
     let mut manifest = serde_json::Map::new();
     let mut count = 0usize;
+    // demo-closure: wave68 Mac copy deleted the `truncated = true`
+    // line to compile; in-repo we keep the signal and fail loudly —
+    // a silently truncated manifest reads as "peer deleted files"
+    // to sync planning and could delete local files
+    let mut truncated = false;
     let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_DEPTH || count > MAX_FILES {
@@ -1139,6 +1144,9 @@ pub fn manifest() -> Result<serde_json::Map<String, Value>> {
                 }
             }
         }
+    }
+    if truncated {
+        return Err("vault too large to sync safely".to_string());
     }
     Ok(manifest)
 }

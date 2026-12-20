@@ -77,8 +77,10 @@ interface Props {
   onExitTop: (text?: string) => void;
   onDirty: (dirty: boolean) => void;
   onReady?: (editor: Editor) => void;
-  // called after an edit has been committed to the page (Whoop shell disclosure log)
-  onCommit?: () => void;
+  // called after an edit has been committed to the page (Whoop shell
+  // disclosure log + typing revisions): prev is the doc before this
+  // commit, next the doc just written
+  onCommit?: (prev: DocNode, next: DocNode) => void;
 }
 
 const COMMIT_DELAY_MS = 250;
@@ -582,10 +584,11 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       dirty = false;
       callbacks.current.onDirty(false);
       if (sameContent(instance, committed.current)) return;
+      const prev = committed.current;
       const next = instance.getJSON() as DocNode;
       committed.current = next;
       run({ type: 'page.setDoc', id: pageId, doc: next, now: Date.now() });
-      callbacks.current.onCommit?.();
+      callbacks.current.onCommit?.(prev, next);
     };
 
     const shortcuts = Extension.create({

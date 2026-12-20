@@ -28,7 +28,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
@@ -80,7 +80,8 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { RevisionBar } from './RevisionBar';
-import { applySuggestion, hasRevisions, plainText as revisionPlainText } from './trackchanges';
+import { applyPlainTextChangeToDoc, applySuggestion, hasRevisions, plainText as revisionPlainText } from './trackchanges';
+import { applyTypingToState } from './typingRevision';
 import type { RevisionEvent } from './trackchanges';
 import { REVISIONS_FILE, RevisionStore, hashText } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
@@ -103,8 +104,6 @@ import {
   leftRailOverlay,
   rightRailOverlay,
 } from './shellLayout';
-import { applyRevision } from './revisionApply';
-import type { RevisionRequest } from './revisionApply';
 
 // engine components, reused as-is: canvas drag/layout save and the page
 // editor both write back through page.setDoc into the vault files
@@ -241,6 +240,7 @@ function CanvasScreen({
         <div className="whoop-canvas-frame" key={active.id} style={{ position: 'relative' }}>
           <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
             <CanvasView pageId={active.id} doc={state.docs[active.id]} editable
+              minInitialZoom={0.65}
               onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} />
           </Suspense>
           {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
@@ -261,7 +261,7 @@ function DocScreen({
   doc: DocNode | undefined;
   backlinks: { id: string; title: string; contexts: string[] }[];
   onOpen: (id: string) => void;
-  onCommit: () => void;
+  onCommit: (prev: DocNode, next: DocNode) => void;
 }) {
   const firstHeading = doc?.content?.find((n) => n.type === 'heading');
   return (
@@ -342,14 +342,18 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, onEvent, onApply }: {
+function DocRevisions({ page, text, onEvent, onResolveText, registerTyping }: {
   page: PageMeta; text: string;
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
   onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
-  /** E transaction (S52) behind A's disclosure gate (S11): resolves
-   *  refused when stale/unsafe or the log does not verify */
-  onApply: (request: RevisionRequest) => Promise<{ status: string; reason?: string }>;
+  /** Make the vault document read `targetPlain` (accept: final text,
+   *  reject: original text) behind the disclosure gate; no-op when it
+   *  already does. Logs revision.accepted/rejected only on success. */
+  onResolveText: (targetPlain: string, kind: string, idsSuffix: string) => Promise<{ status: string; reason?: string }>;
+  /** demo-closure: editor commits (prev/next plain text) land here so
+   *  typing becomes a tracked user revision while Track is on */
+  registerTyping: (handler: ((prev: string, next: string) => void) | null) => void;
 }) {
   // Pending revisions are persisted per document in the vault meta
   // sidecar (revisionStore.ts): switching away, refreshing or closing
@@ -407,6 +411,31 @@ function DocRevisions({ page, text, onEvent, onApply }: {
     const ids = event.revisionIds.length ? ` [${event.revisionIds.join(', ')}]` : '';
     onEvent(event.kind, ids, event.actor);
   };
+  // typing revisions: handler reads the latest state through a ref so
+  // the editor commit path never captures a stale pending/tracking
+  const stateRef = useRef<DocRevisionState | null>(null);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    registerTyping((prev, next) => {
+      const current = stateRef.current;
+      if (!current || resolving.current) return;
+      const out = applyTypingToState(current, prev, next, {
+        author: 'You',
+        ts: new Date().toISOString(),
+        baseVersion: page.updatedAt,
+      });
+      if (out.state !== current) {
+        stateRef.current = out.state;
+        persist(out.state);
+        if (out.event) logEvent(out.event);
+      }
+    });
+    return () => registerTyping(null);
+    // persist/logEvent are stable enough for this mount (key={open.id})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registerTyping]);
   const current = state?.marked ?? text;
   const suggest = () => {
     if (!state || suggesting.current || resolving.current) return;
@@ -440,6 +469,7 @@ function DocRevisions({ page, text, onEvent, onApply }: {
           from: candidate.from,
           to: candidate.to,
           suggestedAt: new Date().toISOString(),
+          origin: 'ai',
         },
         tracking: state.tracking,
       });
@@ -450,26 +480,20 @@ function DocRevisions({ page, text, onEvent, onApply }: {
       setNotice('Nothing to suggest here — the attribution wording was not found.');
     }
   };
-  const resolve = async (next: string, base: DocRevisionState) => {
+  const resolve = async (next: string, base: DocRevisionState, kind: string) => {
     const pending = base.pending;
     if (!pending || resolving.current) return;
     resolving.current = true;
     setResolvingUi(true);
     try {
-      const plain = revisionPlainText(next);
-      if (hashText(plain) === pending.baseHash) {
-        // rejected: the vault document already says this; write nothing
-        persist({ marked: null, pending: null, tracking: base.tracking });
-        return;
-      }
-      const result = await onApply({
-        requestId: `rev-${page.id}-${pending.revisionIds.join('-')}-${Date.now()}`,
-        documentId: page.id,
-        baseVersion: pending.baseVersion,
-        actor: 'ai',
-        from: pending.from,
-        to: pending.to,
-      });
+      // demo-closure: one path for both origins. `next` is the decided
+      // plain text (accept = final, reject = original). AI pending:
+      // vault holds original, accept writes. User typing pending:
+      // vault holds typed final, reject writes back. onResolveText
+      // compares against the vault and writes only when different.
+      const target = revisionPlainText(next);
+      const ids = pending.revisionIds.length ? ` [${pending.revisionIds.join(', ')}]` : '';
+      const result = await onResolveText(target, kind, ids);
       if (result.status === 'applied') {
         persist({ marked: null, pending: null, tracking: base.tracking });
         setNotice('');
@@ -504,12 +528,14 @@ function DocRevisions({ page, text, onEvent, onApply }: {
           // (Accept then Reject during the async write-back) must not
           // log a decision that never happens
           if (!state || resolving.current) return;
-          // 'accepted' is logged once by the write-back path, after the
-          // vault write actually lands; a blocked accept logs
-          // revision.blocked instead of a false acceptance
-          if (!event.kind.includes('accepted')) logEvent(event);
-          if (!hasRevisions(next)) void resolve(next, state);
-          else persist({ ...state, marked: next });
+          // accept/reject are logged once by the resolve path, after
+          // the vault write actually lands; a blocked decision logs
+          // revision.blocked instead of a false acceptance/rejection
+          if (!hasRevisions(next)) void resolve(next, state, event.kind);
+          else {
+            logEvent(event);
+            persist({ ...state, marked: next });
+          }
         }}
         onRevisionEvent={(event) => {
           // accept/reject already logged via onChange; only the
@@ -688,6 +714,15 @@ export function Shell({ webDemo }: ShellProps) {
   const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
   const [focus, setFocus] = useFocusMode();
   const restoredRef = useRef(false);
+  // demo-closure: DocRevisions registers its typing handler here;
+  // DocScreen editor commits feed it prev/next plain text
+  const typingRef = useRef<((prev: string, next: string) => void) | null>(null);
+  const registerTyping = useCallback(
+    (handler: ((prev: string, next: string) => void) | null) => {
+      typingRef.current = handler;
+    },
+    [],
+  );
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set());
   const [centerTarget, setCenterTarget] = useState<CenterTarget | null>(null);
   const [history, setHistory] = useState<
@@ -1811,17 +1846,21 @@ export function Shell({ webDemo }: ShellProps) {
               const target = state.pages[id];
               if (target) openDoc(target);
             }}
-            onCommit={() => record('edit', logSummary(open, `Document: "${displayTitle(open)}" edited`, (level) => `Document edited (title withheld at level ${level})`))}
+            onCommit={(prev, next) => {
+              record('edit', logSummary(open, `Document: "${displayTitle(open)}" edited`, (level) => `Document edited (title withheld at level ${level})`));
+              typingRef.current?.(docText(prev), docText(next));
+            }}
           />
           <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
+            registerTyping={registerTyping}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
-            onApply={async (request) => {
+            onResolveText={async (targetPlain, kind, ids) => {
               // wave9: flush the editor's 250ms-debounced commit first —
-              // accepting against the pre-keystroke vault doc and writing
+              // deciding against the pre-keystroke vault doc and writing
               // it back made the editor's external-doc sync wipe the
               // uncommitted typing (or the late commit overwrote the
-              // accepted revision). After the flush the phrase check in
-              // applyRevision runs against text including those keystrokes.
+              // decision). The flush itself feeds the typing handler,
+              // which coalesces into the pending revision being decided.
               commitEditors();
               // A gate first: a broken disclosure log blocks the write-back
               if (!(await logWritable()))
@@ -1831,15 +1870,24 @@ export function Shell({ webDemo }: ShellProps) {
               // there is no await for more to slip in
               commitEditors();
               const latest = getState();
-              const result = applyRevision(latest.docs[open.id], latest.pages[open.id]?.updatedAt ?? open.updatedAt, request, open.id);
-              if (result.status !== 'applied') {
-                recordAs('system', 'revision.blocked', logSummary(open, `Revision blocked in "${displayTitle(open)}": ${result.reason}`, (level) => `Revision blocked (title withheld at level ${level}): ${result.reason}`));
-                return result;
+              const doc = latest.docs[open.id];
+              const currentPlain = docText(doc);
+              if (currentPlain === targetPlain) {
+                // AI reject / user-typing accept: vault already reads
+                // as decided; log the decision, write nothing
+                record(kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`));
+                return { status: 'applied' };
               }
-              const r = run({ type: 'page.setDoc', id: open.id, doc: result.doc as never, now: Date.now() });
+              const nextDoc = doc ? applyPlainTextChangeToDoc(doc, currentPlain, targetPlain) : null;
+              if (!nextDoc) {
+                const reason = 'The changed span could not be located exactly once in the current document. Nothing was written.';
+                recordAs('system', 'revision.blocked', logSummary(open, `Revision blocked in "${displayTitle(open)}": ${reason}`, (level) => `Revision blocked (title withheld at level ${level}): ${reason}`));
+                return { status: 'conflict', reason };
+              }
+              const r = run({ type: 'page.setDoc', id: open.id, doc: nextDoc as never, now: Date.now() });
               if (!r.ok) return { status: 'conflict', reason: r.error };
-              record('revision.accepted', logSummary(open, `Document: "${displayTitle(open)}" revision accepted into text${result.versionMoved ? ' (applied to the latest version)' : ''}`, (level) => `Document revision accepted into text (title withheld at level ${level})${result.versionMoved ? ' (applied to the latest version)' : ''}`));
-              return result;
+              record(kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`));
+              return { status: 'applied' };
             }} />
           </>
         )}
