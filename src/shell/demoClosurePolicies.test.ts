@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../core/commands';
 import { emptyWorkspace } from '../core/model';
 import type { PageMeta } from '../core/model';
-import { effectiveLevel } from './ai';
+import { downgradedClassificationFields, effectiveLevel } from './ai';
 import { providerLocalityLabel } from './ai';
 import { crossTabWarning, makeTabMessage, parseTabMessage } from './crossTab';
 
@@ -66,5 +66,49 @@ describe('policy 4: provider locality by endpoint, not name', () => {
     expect(providerLocalityLabel('local', cfg)).not.toContain('nothing leaves');
     expect(providerLocalityLabel('demo', cfg)).toContain('local');
     expect(providerLocalityLabel('demo', cfg)).toContain('127.0.0.1');
+  });
+});
+
+describe('D2 regression: downgrade actually releases the quarantine (2026-12-20 attack)', () => {
+  it('properties-origin claim: downgrade rewrites properties, level becomes the claim', () => {
+    const p = insert(page({ properties: { classification: 'L1', owner: 'team' } }));
+    expect(effectiveLevel(p)).toBe('L3');
+    const fields = downgradedClassificationFields(p, 'L1');
+    const down = { ...p, ...fields };
+    expect(effectiveLevel(down)).toBe('L1');
+    expect(down.extra.importedClassificationClaim).toBeUndefined();
+    expect(down.properties?.owner).toBe('team');
+  });
+  it('mixed extra+properties with case-variant keys: every bag follows the claim', () => {
+    const p = insert(page({
+      extra: { Classification: 'L2' },
+      properties: { CLASSIFICATION: 'L1' },
+    }));
+    expect(effectiveLevel(p)).toBe('L3');
+    expect(p.extra?.importedClassificationClaim).toBe('L2');
+    const down = { ...p, ...downgradedClassificationFields(p, 'L2') };
+    expect(effectiveLevel(down)).toBe('L2');
+  });
+  it('tag-origin claim: properties untouched, level becomes the claim', () => {
+    const p = insert(page({ tags: ['l1', 'evidence'], properties: { owner: 'team' } }));
+    const fields = downgradedClassificationFields(p, 'L1');
+    expect(fields.properties).toBeUndefined();
+    expect(effectiveLevel({ ...p, ...fields })).toBe('L1');
+  });
+  it('full loop through page.setFields (the Shell command path)', () => {
+    const r = applyCommand(emptyWorkspace(), {
+      type: 'pages.insert',
+      pages: [page({ properties: { classification: 'L1' } })],
+      docs: { p1: { type: 'doc', content: [] } },
+    });
+    if (!r.ok) throw new Error(r.error);
+    const p = r.value.state.pages.p1!;
+    const fields = downgradedClassificationFields(p, 'L1');
+    const r2 = applyCommand(r.value.state, {
+      type: 'page.setFields', id: 'p1', extra: fields.extra,
+      properties: fields.properties, now: 2,
+    });
+    if (!r2.ok) throw new Error(r2.error);
+    expect(effectiveLevel(r2.value.state.pages.p1!)).toBe('L1');
   });
 });

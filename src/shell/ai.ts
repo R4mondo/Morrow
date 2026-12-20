@@ -123,6 +123,37 @@ export function pageLevel(page: PageMeta): DataLevel {
   return explicitLevel(page) ?? 'L3';
 }
 
+/**
+ * D2 (2026-12-20 attack): fields for the user's explicit downgrade of a
+ * quarantined import claim. Quarantine rewrote EVERY classification key
+ * (extra + properties, any case) to L3, and explicitLevel takes the
+ * highest signal — so the downgrade must rewrite every key back to the
+ * claim, or a properties-origin claim stays L3 with the banner gone.
+ * `properties` is returned only when it carries a classification key, so
+ * a tag/extra-origin downgrade does not touch the properties bag at all.
+ */
+export function downgradedClassificationFields(
+  page: PageMeta,
+  claim: string,
+): { extra: Record<string, unknown>; properties?: PageMeta['properties'] } {
+  const rewrite = <T extends Record<string, unknown>>(bag: T | undefined): T => {
+    const out: Record<string, unknown> = { ...(bag ?? {}) };
+    for (const key of Object.keys(out)) {
+      if (key.toLowerCase() === 'classification') out[key] = claim;
+    }
+    return out as T;
+  };
+  const extra = rewrite(page.extra);
+  delete extra.importedClassificationClaim;
+  extra.classification = claim;
+  const hasPropertiesClaim = Object.keys(page.properties ?? {}).some(
+    (key) => key.toLowerCase() === 'classification',
+  );
+  return hasPropertiesClaim
+    ? { extra, properties: rewrite(page.properties) }
+    : { extra };
+}
+
 /** a page is synthetic only when it says so itself in frontmatter */
 export function pageIsSynthetic(page: PageMeta): boolean {
   return page.extra?.synthetic === true || String(page.extra?.synthetic ?? '').trim().toLowerCase() === 'true';

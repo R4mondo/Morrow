@@ -128,3 +128,55 @@ describe('typing state reducer', () => {
     expect(parseRevisionStore(legacy).d?.pending).toBeNull();
   });
 });
+
+describe('D1 regression: literal CriticMarkup in the base text (2026-12-20 attack)', () => {
+  const fresh: DocRevisionState = { marked: null, pending: null, tracking: true };
+  const opts = { author: 'You', ts: TS, baseVersion: 1 };
+
+  it('A1: hand-written {--draft--} in base survives typing elsewhere; accept/reject exact', () => {
+    const base = 'Clause {--draft--} stays. Payment due.';
+    const next = 'Clause {--draft--} stays. Payment overdue.';
+    const out = applyTypingToState(fresh, base, next, opts);
+    expect(out.state.marked).not.toBeNull();
+    expect(parseRevisions(out.state.marked!)).toHaveLength(1);
+    expect(plainText(out.state.marked!, 'original')).toBe(base);
+    expect(plainText(out.state.marked!, 'final')).toBe(next);
+    const id = out.state.pending!.revisionIds[0]!;
+    expect(acceptRevision(out.state.marked!, id).text).toBe(next);
+    expect(rejectRevision(out.state.marked!, id).text).toBe(base);
+  });
+
+  it('A2: escaped literal \\{--x--} in base keeps its backslash', () => {
+    const base = 'See \\{--x--} example. Pay now.';
+    const next = 'See \\{--x--} example. Pay later.';
+    const out = applyTypingToState(fresh, base, next, opts);
+    expect(plainText(out.state.marked!, 'original')).toBe(base);
+    expect(plainText(out.state.marked!, 'final')).toBe(next);
+    const id = out.state.pending!.revisionIds[0]!;
+    expect(rejectRevision(out.state.marked!, id).text).toBe(base);
+    expect(acceptRevision(out.state.marked!, id).text).toBe(next);
+  });
+
+  it('A3: coalesced second edit keeps the literal-markup base intact', () => {
+    const base = 'Clause {--draft--} stays. Payment due.';
+    const s1 = 'Clause {--draft--} stays. Payment overdue.';
+    const s2 = `${s1} Tribunal notes.`;
+    const a = applyTypingToState(fresh, base, s1, opts);
+    const b = applyTypingToState(a.state, s1, s2, opts);
+    expect(plainText(b.state.marked!, 'original')).toBe(base);
+    expect(plainText(b.state.marked!, 'final')).toBe(s2);
+    // typing back to the literal-markup original clears the pending revision
+    const c = applyTypingToState(b.state, s2, base, opts);
+    expect(c.state.pending).toBeNull();
+    expect(c.state.marked).toBeNull();
+  });
+
+  it('base ending in a backslash before the typed span does not escape the markup opener', () => {
+    const base = 'Path C:\\due.';
+    const next = 'Path C:\\overdue.';
+    const out = applyTypingToState(fresh, base, next, opts);
+    expect(parseRevisions(out.state.marked!)).toHaveLength(1);
+    expect(plainText(out.state.marked!, 'original')).toBe(base);
+    expect(plainText(out.state.marked!, 'final')).toBe(next);
+  });
+});

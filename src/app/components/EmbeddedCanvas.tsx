@@ -78,6 +78,7 @@ export function EmbeddedCanvas({ pageId, editable }: { pageId: PageId; editable:
       <div ref={frame} className="inline-canvas-frame" style={{ height: size?.height ?? DEFAULT_HEIGHT }}>
         <CanvasView
           embedded
+          minInitialZoom={0.65}
           pageId={pageId}
           doc={state.docs[pageId]}
           editable={editable && !isEffectivelyTrashed(state.pages, pageId)}

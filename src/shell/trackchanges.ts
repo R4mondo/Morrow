@@ -724,12 +724,24 @@ export function revisionFromTextChange(
   if (existingIds.has(id)) return { ok: false, error: 'duplicate-id' };
   const ts = opts.ts ?? new Date().toISOString();
   const meta: Meta = { id, author, ts, source: 'user' };
+  // D1 (2026-12-20 attack): the unchanged base around the diff span is
+  // literal document text, not markup — escape it like revision content,
+  // or a hand-written {--draft--} elsewhere in the document is read back
+  // as a real deletion and Accept/Reject silently rewrite the wording.
+  // A prefix ending in a backslash needs one more: escapeRevisionText
+  // leaves a trailing run odd-length, and the last backslash would escape
+  // the markup opener that follows it.
+  const head = base.slice(0, prefix);
   const marked =
-    base.slice(0, prefix) +
+    escapeRevisionText(head) +
+    (head.endsWith('\\') ? '\\' : '') +
     (deleted ? markup('del', deleted, meta) : '') +
     (inserted ? markup('ins', inserted, meta) : '') +
-    base.slice(base.length - suffix);
+    escapeRevisionText(base.slice(base.length - suffix));
   const revisions = parseRevisions(marked).filter((r) => r.id === id);
+  // never hand back ok with no parseable revision: the caller indexes
+  // revisions[0] for the pending record
+  if (revisions.length !== 1) return { ok: false, error: 'overlap' };
   const event = makeEvent(
     'revision.created',
     'user',

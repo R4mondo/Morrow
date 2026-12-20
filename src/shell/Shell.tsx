@@ -63,7 +63,7 @@ import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkd
 import { safeFileName } from '../core/vault/paths';
 import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
-import { askAi, effectiveLevel, providerLocalityLabel, readAiConfig, vaultIsSynthetic } from './ai';
+import { askAi, downgradedClassificationFields, effectiveLevel, providerLocalityLabel, readAiConfig, vaultIsSynthetic } from './ai';
 import { CROSS_TAB_CHANNEL, crossTabWarning, makeTabMessage } from './crossTab';
 import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
@@ -735,6 +735,16 @@ export function Shell({ webDemo }: ShellProps) {
       tabChannelRef.current = null;
     };
   }, []);
+  // D4: lastSavedAt only moves on a real (non-quiet) queue write landing,
+  // so this covers direct writes that bypass recordAs; the ref guard keeps
+  // a remount from broadcasting a save that predates this tab
+  const lastBroadcastSaveRef = useRef(saveStatus.lastSavedAt);
+  useEffect(() => {
+    if (saveStatus.lastSavedAt === null) return;
+    if (saveStatus.lastSavedAt === lastBroadcastSaveRef.current) return;
+    lastBroadcastSaveRef.current = saveStatus.lastSavedAt;
+    tabChannelRef.current?.postMessage(makeTabMessage(tabIdRef.current, saveStatus.lastSavedAt));
+  }, [saveStatus.lastSavedAt]);
   // demo clock: '' = real today; a pinned date only changes board maths,
   // never the seed data (see data.demoToday)
   const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
@@ -1029,13 +1039,13 @@ export function Shell({ webDemo }: ShellProps) {
       .flush()
       .then((saved) => {
         if (!saved) throw new Error('Save failed; disclosure line not written for an edit that did not land.');
+        // policy 2 / D4: the vault write has landed — tell other tabs now,
+        // before the disclosure append; if the append then fails, the other
+        // tab still gets its last-write-wins warning
+        tabChannelRef.current?.postMessage(makeTabMessage(tabIdRef.current, Date.now()));
         return log.append(actor, kind, summary);
       })
-      .then(() => {
-        // policy 2: tell other tabs this vault changed (last write wins)
-        tabChannelRef.current?.postMessage(makeTabMessage(tabIdRef.current, Date.now()));
-        return refreshLog();
-      })
+      .then(() => refreshLog())
       .catch((error: unknown) => {
         setChainOk(false);
         setLogError(error instanceof Error ? error.message : String(error));
@@ -1899,10 +1909,10 @@ export function Shell({ webDemo }: ShellProps) {
           <DocRevisions key={open.id} page={open} text={docText(state.docs[open.id])}
             registerTyping={registerTyping}
             onDowngrade={(claim) => guardedEdit(() => {
-              const extra = { ...(open.extra ?? {}) };
-              delete extra.importedClassificationClaim;
-              extra.classification = claim;
-              const r = run({ type: 'page.setFields', id: open.id, extra, now: Date.now() });
+              // D2: rewrite every classification bag quarantine touched
+              // (extra + properties), not extra alone
+              const fields = downgradedClassificationFields(open, claim);
+              const r = run({ type: 'page.setFields', id: open.id, extra: fields.extra, properties: fields.properties, now: Date.now() });
               if (r.ok) record('classification.downgraded', logSummary(open, `Document: "${displayTitle(open)}" manually downgraded from L3 to ${claim} (imported claim)`, (level) => `Document manually downgraded from L3 to ${claim} (title withheld at level ${level})`));
             })}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}

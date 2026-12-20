@@ -234,7 +234,7 @@ export function PageView({ id, find, anchor }: { id: PageId; find: string | null
           </div>
         ) : (
           <Suspense fallback={<div className="canvas-view" aria-busy="true" />}>
-            <CanvasView pageId={id} doc={state.docs[id]} editable={!trashed} />
+            <CanvasView pageId={id} doc={state.docs[id]} editable={!trashed} minInitialZoom={0.65} />
           </Suspense>
         )}
       </div>
