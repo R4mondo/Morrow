@@ -162,6 +162,7 @@ export async function mountPdf(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> | null = null;
   let dirty = false;
+  let destroyed = false;
   const status = document.createElement('span');
   status.className = 'pdf-status';
   const save = async () => {
@@ -171,23 +172,31 @@ export async function mountPdf(
     dirty = false;
     status.textContent = t('editor.pdf.saving');
     saving = (async () => {
-      // cleared before saving, so a highlight made while this save runs is noticed and saved after it
-      pdf.annotationStorage.resetModified();
-      // the pdf as it was opened, plus every highlight there is now. with none left, as after the only one is
-      // deleted, that is the pdf as it was opened
-      const bytes = pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : await pdf.getData();
-      const result = await session.replaceFile(fileId, bytes.slice().buffer);
-      if (result.ok) {
-        status.textContent = t('editor.pdf.saved');
-      } else {
+      try {
+        // cleared before saving, so a highlight made while this save runs is noticed and saved after it
+        pdf.annotationStorage.resetModified();
+        // the pdf as it was opened, plus every highlight there is now. with none left, as after the only one is
+        // deleted, that is the pdf as it was opened
+        const bytes = pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : await pdf.getData();
+        const result = await session.replaceFile(fileId, bytes.slice().buffer);
+        if (result.ok) {
+          status.textContent = t('editor.pdf.saved');
+        } else {
+          dirty = true;
+          status.textContent = '';
+          toast(result.error, { tone: 'error' });
+        }
+      } catch (error) {
+        // a thrown save is a failed save: still owed, retried on destroy
         dirty = true;
         status.textContent = '';
-        toast(result.error, { tone: 'error' });
+        toast(String(error), { tone: 'error' });
       }
     })().finally(() => (saving = null));
     await saving;
   };
   const changed = () => {
+    if (destroyed) return;
     dirty = true;
     status.textContent = t('editor.pdf.edited');
     if (timer) clearTimeout(timer);
@@ -311,10 +320,17 @@ export async function mountPdf(
       notes?.destroy();
       resize.disconnect();
       labeller.disconnect();
-      if (timer) {
-        clearTimeout(timer);
+      // a failed save leaves dirty with no timer, so leaving retries it once;
+      // a change made while that runs is saved by the next turn of the loop
+      while (timer || dirty || saving) {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        const wasDirty = dirty;
         await save().catch(() => undefined);
-      } else if (saving) await saving;
+        if (wasDirty && dirty && !timer) break; // the retry failed too, nothing more to do here
+      }
+      destroyed = true;
+      if (timer) clearTimeout(timer);
       // a viewer let go of before its first page was read would report the pdf as broken
       await viewer.firstPagePromise?.catch(() => undefined);
       // the viewer listens to the whole window for text being selected, which has to stop with it
