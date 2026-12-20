@@ -164,7 +164,7 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
       el.style.outline = prev.outline;
       el.style.transition = prev.transition;
       delete el.dataset.citationJump;
-    }, 2600);
+    }, 4000);
   };
   window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
 }
