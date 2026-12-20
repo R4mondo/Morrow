@@ -473,6 +473,9 @@ function WrappedText({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        // composing keys belong to the IME, not commit/discard
+        // (isComposing / keyCode 229, as in shell/ime.ts)
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           commit();
@@ -577,6 +580,9 @@ export function DraftInput({
         settled.current = false;
       }}
       onKeyDown={(event) => {
+        // composing keys belong to the IME, not commit/discard
+        // (isComposing / keyCode 229, as in shell/ime.ts)
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           commit();
@@ -654,6 +660,9 @@ function OptionPicker({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          // a composing Enter confirms the IME candidate, it must not
+          // create/choose an option (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== 'Enter') return;
           event.preventDefault();
           if (query.trim() && !exact) create();
