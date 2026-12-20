@@ -91,12 +91,12 @@ export function findPassageElement(
   root: ParentNode,
   passage: Pick<Passage, 'text' | 'anchor'> & { title?: string },
 ): HTMLElement | null {
-  const blocks = [...root.querySelectorAll<HTMLElement>(
+  // editor only: falling back to the whole document matched the right
+  // rail's own answer text before the document mounted (sweep-caught).
+  // No editor yet -> null, jumpToPassage retries while it renders.
+  const pool = [...root.querySelectorAll<HTMLElement>(
     '.ProseMirror p, .ProseMirror li, .ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror td, .ProseMirror blockquote',
   )];
-  const pool = blocks.length
-    ? blocks
-    : [...root.querySelectorAll<HTMLElement>('p, li, h1, h2, h3, td, blockquote')];
   const needle = normPassageText(passage.text).slice(0, 80);
   if (needle.length >= 12) {
     // longest shared prefix wins, so a near-duplicate paragraph later in
