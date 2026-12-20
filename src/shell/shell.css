@@ -625,3 +625,31 @@ html[data-desktop="darwin"] .whoop.ap-root.ap-focus .whoop-main{padding-top:6px}
 @media (prefers-color-scheme:dark){
   .whoop.ap-theme-system .whoop-panel-toggle:hover{background:rgba(242,243,245,.08)}
 }
+
+/* =====================================================================
+   2026-12-20 traffic-light check (Raymond, collapsed-rail screenshot):
+   native lights sit at (16,21), 12px buttons + 8px gaps = x 16..68,
+   y 21..33, centre y 27 (Overlay + hidden title, src-tauri lib.rs).
+   Expanded: logo/title share the light row, content starts at x 80
+   (rail padding 14 + clearance 66), row centre 8+38/2 = 27.
+   Collapsed 56px rail is narrower than the light group, so the logo
+   drops below a 46px light row; the blank strip lives inside
+   .whoop-rail-top so it stays a window drag region instead of dead
+   rail padding (was padding-top:54px on the rail itself).
+   Web draws no fake lights; data-desktop only exists in Tauri.
+   ===================================================================== */
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed){padding-top:8px}
+html[data-desktop="darwin"] .whoop-rail:not(.collapsed) .whoop-rail-top{padding-left:66px;min-height:38px}
+html[data-desktop="darwin"] .whoop-rail.collapsed{padding-top:8px}
+html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{padding-top:38px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail{padding-top:8px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:8px}
+html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek .whoop-rail-top{padding-left:66px}
+html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{width:100%;align-items:center}
+/* collapsed: the light group (to x68) is wider than the 56px rail;
+   paint the 46px light row in rail colour out to x80 (rail + dot
+   gutter) so the row reads as one title strip, not lights stranded
+   on the centre background */
+html[data-desktop="darwin"] .whoop-rail.collapsed::before{content:'';position:absolute;top:0;left:0;width:80px;height:46px;background:var(--w-rail);z-index:0;pointer-events:none}
+html[data-desktop="darwin"] .whoop-rail.collapsed>*{position:relative;z-index:1}
+html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{padding-top:38px;width:100%;align-items:center}

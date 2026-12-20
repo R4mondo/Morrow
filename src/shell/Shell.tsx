@@ -1561,7 +1561,7 @@ export function Shell({ webDemo }: ShellProps) {
       {focus && <FocusHint onExit={() => setFocus(false)} />}
       <aside aria-hidden={focus || undefined} className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top" data-tauri-drag-region>
-          <span className="whoop-mark-wrap" title="Whoop Whoop"><WhoopMark size={effCollapsed ? 20 : 22} /></span>
+          <span className="whoop-mark-wrap" title="Whoop Whoop" data-tauri-drag-region><WhoopMark size={effCollapsed ? 20 : 22} /></span>
           {!effCollapsed && (
             <div className="whoop-vault-wrap">
               <button
