@@ -229,6 +229,9 @@ export function PageTags({ page, editable }: { page: PageMeta; editable: boolean
                 setAdding(false);
               }}
               onKeyDown={(event) => {
+                // keys confirming or cancelling an IME composition belong to
+                // the IME, not to saving or discarding the tag (shell/ime.ts)
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 const suggestion = suggestions[Math.min(active, suggestions.length - 1)];
                 if (event.key === 'ArrowDown' && suggestions.length) {
                   event.preventDefault();

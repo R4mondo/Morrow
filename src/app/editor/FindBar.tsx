@@ -96,6 +96,9 @@ export function FindBar({ editor, seed, onClose }: Props) {
   };
 
   const keys = (event: React.KeyboardEvent) => {
+    // keys confirming or cancelling an IME composition in the bar's own
+    // inputs belong to the IME, not to closing or stepping (shell/ime.ts)
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       close();
@@ -193,6 +196,8 @@ export function FindBar({ editor, seed, onClose }: Props) {
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
             onKeyDown={(event) => {
+              // an Enter picking an IME candidate must not replace the match
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === 'Enter') {
                 event.preventDefault();
                 replaceCurrent(editor.state, editor.view.dispatch, replacement);
