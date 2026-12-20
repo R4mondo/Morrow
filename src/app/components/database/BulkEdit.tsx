@@ -292,6 +292,9 @@ function BulkEditPopover({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
+            // a composing Enter confirms the IME candidate, it must not
+            // create/toggle an option (isComposing / keyCode 229, as in shell/ime.ts)
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key !== 'Enter') return;
             event.preventDefault();
             if (query.trim() && !exact && mode !== 'remove') create();
@@ -428,6 +431,9 @@ function BulkEditPopover({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
+              // a composing Enter confirms the IME candidate, it must not
+              // bulk-apply (isComposing / keyCode 229, as in shell/ime.ts)
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key !== 'Enter') return;
               event.preventDefault();
               applyCurrent();
