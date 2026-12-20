@@ -40,6 +40,9 @@ export class SaveQueue {
   // pages whose only change is a quiet one. they are written later, without showing as saving
   private readonly quiet = new Set<PageId>();
   private readonly quietDelayMs: number;
+  // set by dispose(): the repository is closing, so nothing may write or
+  // arm a timer again, and a flush still draining arrivals stops
+  private disposed = false;
 
   constructor(
     private readonly writer: { write(batch: WriteBatch): Promise<void> },
@@ -77,6 +80,7 @@ export class SaveQueue {
   // a quiet change, like a page being opened, is written with the next real save or after a while, and the
   // save status never shows it, opening pages is not editing them
   enqueue(changes: Changes, quiet = false): void {
+    if (this.disposed) return;
     if (quiet) {
       let added = false;
       for (const id of changes.pages)
@@ -110,7 +114,7 @@ export class SaveQueue {
     // write is running. a failed attempt of our own stops the loop: the ids are re-queued
     // and the retry timer owns the next attempt, so flush resolves false instead of spinning
     let attempted = false;
-    while (this.inFlight || this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0) {
+    while (!this.disposed && (this.inFlight || this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0)) {
       if (!this.inFlight) {
         this.inFlight = this.writeOnce();
         attempted = true;
@@ -123,6 +127,7 @@ export class SaveQueue {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.clearTimer();
     this.listeners.clear();
   }
@@ -196,6 +201,7 @@ export class SaveQueue {
   }
 
   private schedule(delay: number): void {
+    if (this.disposed) return;
     this.clearTimer();
     this.timer = setTimeout(() => {
       this.timer = null;
