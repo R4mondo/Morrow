@@ -150,7 +150,7 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
   const attempt = (tries: number) => {
     const el = findPassageElement(document, passage);
     if (!el) {
-      if (tries > 0) window.setTimeout(() => attempt(tries - 1), 180);
+      if (tries > 0) window.setTimeout(() => attempt(tries - 1), 250);
       return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -166,7 +166,7 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
       delete el.dataset.citationJump;
     }, 2600);
   };
-  window.setTimeout(() => attempt(6), 60);
+  window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
 }
 
 // ---------------------------------------------------------------- types
