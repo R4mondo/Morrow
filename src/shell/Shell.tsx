@@ -93,6 +93,7 @@ import { AiModeSwitch, SaveStatusIcon } from './controls';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
 import { ChronologyView, TimetableView, useCaseWorkTime } from './ChronoTimetable';
+import { WhoopMark } from './logo';
 import './shell.css';
 import './polish-tokens.css';
 import './polish-layout.css';
@@ -774,7 +775,9 @@ export function Shell({ webDemo }: ShellProps) {
   const [chat, setChat] = useState<ChatMessage[]>(readChat);
   // chat lives in memory only (see readChat): no localStorage copy of
   // questions or AI answers outside the vault/disclosure log
-  const [rightOpen, setRightOpen] = useState(true);
+  // 2026-12-20: AI panel is not resident — closed by default in every
+  // mode, the transparent toggle slides it in on demand
+  const [rightOpen, setRightOpen] = useState(false);
   const [quote, setQuote] = useState<RpQuote | null>(null);
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number; page: PageMeta; folder: boolean } | null>(null);
   const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
@@ -1558,6 +1561,7 @@ export function Shell({ webDemo }: ShellProps) {
       {focus && <FocusHint onExit={() => setFocus(false)} />}
       <aside aria-hidden={focus || undefined} className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top" data-tauri-drag-region>
+          <span className="whoop-mark-wrap" title="Whoop Whoop"><WhoopMark size={effCollapsed ? 20 : 22} /></span>
           {!effCollapsed && (
             <div className="whoop-vault-wrap">
               <button

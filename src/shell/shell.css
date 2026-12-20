@@ -168,10 +168,10 @@
      L3 right rail > L4 left rail > L5 left inset) */
   --w-bg:#fafaf9; --w-center:#fafaf9; --w-surface:#fff; --w-ink:#202124; --w-muted:#54585f;
   --w-faint:#707780; --w-line:#dededb; --w-line-strong:#c9cbcF;
-  --w-rail:#e9e9e7; --w-rail-inset:#e3e3e1; --w-right:#efefed;
+  --w-rail:#ececea; --w-rail-inset:#e3e3e0; --w-right:#f0f0ee;
   --w-insight-card:#f5f5f4; --w-dot:#f0f0ee; --w-center-hover:#f2f4f6;
-  --w-accent:#25466a; --w-accent-soft:#e2eaf2; --w-hover:#dfdfdd;
-  --w-selected:#d6e1ed; --w-amber:#705000; --w-amber-bg:#fff5d8;
+  --w-accent:#25466a; --w-accent-soft:#e2e2de; --w-hover:#e0e0dc;
+  --w-selected:#d9d9d4; --w-amber:#705000; --w-amber-bg:#fff5d8;
   --w-amber-line:#b88618; --w-red:#902f37; --w-red-bg:#fceeee;
   --w-green:#17643d; --w-green-bg:#e3f1e8; --w-switch-on:#34c759;
   --w-radius-sm:6px; --w-radius-md:10px; --w-radius-lg:14px; --w-radius-pill:999px;
@@ -476,7 +476,7 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
   --w-faint:#9ba5b2;--w-line:#3d4046;--w-line-strong:#4a4e55;--w-rail:#17191d;
   --w-rail-inset:#121418;--w-right:#1d1f23;--w-insight-card:#232529;--w-dot:#1d1f23;
   --w-center-hover:#34383e;--w-accent:#a9cfff;--w-accent-soft:#35465a;--w-hover:#26292e;
-  --w-selected:#35465a;--w-amber:#ffdc88;--w-amber-bg:#40351f;--w-red:#ffb3bb;
+  --w-selected:#3c3f45;--w-amber:#ffdc88;--w-amber-bg:#40351f;--w-red:#ffb3bb;
   --w-red-bg:#42272f;--w-green:#83dba7;--w-green-bg:#203c2d}
 @media (prefers-color-scheme:dark){
   .whoop.ap-theme-system{
@@ -484,7 +484,7 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
     --w-faint:#9ba5b2;--w-line:#3d4046;--w-line-strong:#4a4e55;--w-rail:#17191d;
     --w-rail-inset:#121418;--w-right:#1d1f23;--w-insight-card:#232529;--w-dot:#1d1f23;
     --w-center-hover:#34383e;--w-accent:#a9cfff;--w-accent-soft:#35465a;--w-hover:#26292e;
-    --w-selected:#35465a;--w-amber:#ffdc88;--w-amber-bg:#40351f;--w-red:#ffb3bb;
+    --w-selected:#3c3f45;--w-amber:#ffdc88;--w-amber-bg:#40351f;--w-red:#ffb3bb;
     --w-red-bg:#42272f;--w-green:#83dba7;--w-green-bg:#203c2d}
 }
 .whoop.ap-theme-dark .whoop-rail{border-right-color:#34373c}
@@ -597,3 +597,31 @@ html[data-desktop="darwin"] .whoop.ap-root.ap-focus .whoop-main{padding-top:6px}
 /* medium (900-1199) has room for the Demo/Local words; only the compact
    (<900) bar drops them. A bare switch at 1024 read as unlabelled. */
 .whoop.is-narrow:not(.is-compact) .w-ai-switch-label{display:inline}
+
+/* =====================================================================
+   2026-12-20 (Raymond, Mac voice): logo mark in the rail top;
+   sidebar form/colour after Antigravity IDE — light-grey rail a step
+   below the bright centre (keeps the 12-17 centre-light/sides-dark
+   gradient), hairline divider, neutral light capsule selection,
+   linear icons, traffic lights sharing the rail top row (A1 above);
+   AI-panel toggle carries no background at rest and the panel is
+   closed by default, sliding in only on demand.
+   ===================================================================== */
+.whoop-mark-wrap{display:flex;align-items:center;flex:none;color:var(--w-ink);padding-left:2px}
+.whoop-rail.collapsed .whoop-rail-top{flex-direction:column;gap:6px}
+.whoop-rail.collapsed .whoop-mark-wrap{padding-left:0}
+.whoop-rail{border-right:1px solid color-mix(in srgb,var(--w-ink) 8%,transparent)}
+.whoop-nav button,.whoop-nav-settings,.whoop-canvas-row,.whoop-tree-row{border-radius:8px}
+.whoop-nav button.on,.whoop-nav-settings.on{background:var(--w-selected)}
+.whoop-rail.collapsed .whoop-nav button.on,.whoop-rail.collapsed .whoop-nav-settings.on,
+.whoop-rail.collapsed .whoop-icon-btn.on{background:var(--w-selected);color:var(--w-ink)}
+.whoop-search-btn{border-radius:999px;background:color-mix(in srgb,var(--w-surface) 55%,transparent)}
+.whoop-files{background:color-mix(in srgb,var(--w-rail-inset) 72%,transparent)}
+/* panel toggle: transparent, no frame, no frosted fill — hover is a
+   whisper of ink, the icon alone carries the affordance */
+.whoop-panel-toggle{background:transparent;border:0;box-shadow:none;color:var(--w-muted)}
+.whoop-panel-toggle:hover{background:rgba(32,33,36,.06);color:var(--w-ink)}
+.whoop.ap-theme-dark .whoop-panel-toggle:hover{background:rgba(242,243,245,.08)}
+@media (prefers-color-scheme:dark){
+  .whoop.ap-theme-system .whoop-panel-toggle:hover{background:rgba(242,243,245,.08)}
+}

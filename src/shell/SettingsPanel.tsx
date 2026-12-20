@@ -97,9 +97,9 @@ import type { AiConfig, AiMode, DataLevel } from './ai';
 // --- scoped styles (ap- prefix, injected once) ------------------------------
 
 const AP_CSS = `
-.ap-root{--ap-bg:#fafaf9;--ap-surface:#fff;--ap-rail:#e9e9e7;--ap-inset:#e3e3e1;--ap-right:#efefed;--ap-card:#f5f5f4;--ap-ink:#202124;--ap-muted:#54585f;--ap-line:#dededb;--ap-hover:#d6e1ed;--ap-accent:#25466a;--ap-accent-soft:#e2eaf2}
-.ap-root.ap-theme-dark{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#35465a;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}
-@media (prefers-color-scheme:dark){.ap-root.ap-theme-system{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#35465a;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}}
+.ap-root{--ap-bg:#fafaf9;--ap-surface:#fff;--ap-rail:#ececea;--ap-inset:#e3e3e0;--ap-right:#f0f0ee;--ap-card:#f5f5f4;--ap-ink:#202124;--ap-muted:#54585f;--ap-line:#dededb;--ap-hover:#d9d9d4;--ap-accent:#25466a;--ap-accent-soft:#e2e2de}
+.ap-root.ap-theme-dark{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#3c3f45;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}
+@media (prefers-color-scheme:dark){.ap-root.ap-theme-system{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#3c3f45;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}}
 .whoop.ap-root{background:var(--ap-bg);color:var(--ap-ink);font-size:var(--whoop-ui-font-size,13px)}
 .whoop.ap-root .whoop-card,.whoop.ap-root .whoop-table,.whoop.ap-root .whoop-editor,.whoop.ap-root .whoop-msg-ai,.whoop.ap-root .whoop-ask{background:var(--ap-surface);border-color:var(--ap-line);color:var(--ap-ink)}
 .whoop.ap-root .whoop-rail{background:var(--ap-rail);color:var(--ap-ink)}

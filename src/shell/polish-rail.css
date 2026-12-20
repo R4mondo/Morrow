@@ -2,7 +2,7 @@
    Independent stylesheet for rightpanel.tsx; every selector is scoped
    under .rp-root / .rp-* so it cannot leak into the shell. Loaded by
    rightpanel.tsx; final load order is the integrator's call. */
-.rp-root{--rp-bg:#efefed;--rp-paper:#f5f5f4;--rp-float:#fff;--rp-ink:#202124;--rp-muted:#54585f;--rp-line:#dededb;
+.rp-root{--rp-bg:#f0f0ee;--rp-paper:#f5f5f4;--rp-float:#fff;--rp-ink:#202124;--rp-muted:#54585f;--rp-line:#dededb;
   --rp-hover:#e5e5e3;--rp-navy:#25466a;--rp-tint:#e2eaf2;--rp-amber:#705000;--rp-amber-bg:#fff5d8;--rp-red:#902f37;
   --rp-red-bg:#fceeee;--rp-green-bg:#e3f1e8;--rp-serif:Georgia,'Source Serif 4','Times New Roman',serif;
   display:flex;flex-direction:column;height:100%;min-height:0;background:var(--rp-bg);color:var(--rp-ink);
