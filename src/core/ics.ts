@@ -87,6 +87,47 @@ export function parseIcs(text: string): CalendarEvent[] {
   return parseIcsDetailed(text).events;
 }
 
+export interface IcsImportOutcome {
+  /** rows actually created */
+  created: number;
+  /** createRow returned null */
+  failed: number;
+  /** row created but its description write failed */
+  descriptionFailed: number;
+  /** events past the import limit, never attempted */
+  truncated: number;
+}
+
+/**
+ * Astra R3: import counts are actuals, never the theoretical
+ * min(events, limit). A null from createRow is a failure, a failed
+ * description write is reported separately from both, and events
+ * past the limit are truncation — three different facts.
+ */
+export function applyIcsImport(
+  parsed: IcsParseResult,
+  limit: number,
+  createRow: (event: CalendarEvent) => string | null,
+  setDescription: (id: string, event: CalendarEvent) => boolean,
+): IcsImportOutcome {
+  const outcome: IcsImportOutcome = {
+    created: 0,
+    failed: 0,
+    descriptionFailed: 0,
+    truncated: Math.max(0, parsed.total - limit),
+  };
+  for (const event of parsed.events.slice(0, limit)) {
+    const id = createRow(event);
+    if (!id) {
+      outcome.failed += 1;
+      continue;
+    }
+    outcome.created += 1;
+    if (event.description && !setDescription(id, event)) outcome.descriptionFailed += 1;
+  }
+  return outcome;
+}
+
 /** re-review 3b: truncation is reported, never posed as complete */
 export function parseIcsDetailed(text: string): IcsParseResult {
   const lines = text.slice(0, MAX_ICS_BYTES).replace(/\r?\n[ \t]/g, '').split(/\r?\n/);

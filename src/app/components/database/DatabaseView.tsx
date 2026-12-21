@@ -69,7 +69,7 @@ import type {
 import { fileUrl } from '../../platform/attachments';
 import { newId, pickFiles } from '../../platform/files';
 import { recordedImport, recordedSaveFile } from '../../platform/recordedSave';
-import { MAX_ICS_BYTES, eventsToIcs, parseIcsDetailed } from '../../../core/ics';
+import { MAX_ICS_BYTES, applyIcsImport, eventsToIcs, parseIcsDetailed } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
 import { createRowFromTemplate, trashRows } from '../../operations';
@@ -461,10 +461,14 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
     return;
   }
   await recordedImport('database calendar (.ics) import', async () => {
-  const { events, total } = parseIcsDetailed(await file.text());
-  for (const event of events.slice(0, 2000)) {
-    const id = createRow(dbId, { [propId]: event.date }, event.title || event.date);
-    if (id && event.description)
+  const parsed = parseIcsDetailed(await file.text());
+  // Astra R3: report actuals — createRow null is a failure, a failed
+  // description write is separate, truncation is not partial failure
+  const outcome = applyIcsImport(
+    parsed,
+    2000,
+    (event) => createRow(dbId, { [propId]: event.date }, event.title || event.date),
+    (id, event) =>
       run({
         type: 'page.setDoc',
         id,
@@ -475,15 +479,16 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
             .split('\n')
             .map((line) => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })),
         },
-      });
-  }
-  const imported = Math.min(events.length, 2000);
-  toast(
-    total > 2000
-      ? `${t('database.importedIcs', { count: imported })} Only the first 2000 of ${total} events were imported.`
-      : t('database.importedIcs', { count: imported }),
+      }).ok,
   );
-  return `${imported} rows`;
+  const parts = [t('database.importedIcs', { count: outcome.created })];
+  if (outcome.failed > 0) parts.push(`${outcome.failed} event(s) could not be created.`);
+  if (outcome.descriptionFailed > 0)
+    parts.push(`${outcome.descriptionFailed} description(s) could not be saved.`);
+  if (outcome.truncated > 0)
+    parts.push(`Only the first 2000 of ${parsed.total} events were imported.`);
+  toast(parts.join(' '), outcome.failed || outcome.descriptionFailed ? { tone: 'error' } : undefined);
+  return `${outcome.created} rows, ${outcome.failed} failed, ${outcome.descriptionFailed} descriptions failed, ${outcome.truncated} truncated`;
   });
   } catch (error) {
     // re-review 3c: a mid-import failure is declared, rows already

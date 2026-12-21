@@ -1,7 +1,7 @@
 // calendars from other apps shown beside the tasks: an .ics file brought in once, or a calendar followed by
 // its address and fetched again now and then. kept for the vault in .morrow/calendars.json, so they sync
 import { useSyncExternalStore } from 'react';
-import { MAX_ICS_BYTES, parseIcs, parseIcsDetailed } from '../core/ics';
+import { MAX_ICS_BYTES, parseIcsDetailed } from '../core/ics';
 import type { CalendarEvent } from '../core/ics';
 import { desktop } from './platform/desktop';
 import { newId } from './platform/files';
@@ -116,9 +116,10 @@ export async function followCalendar(url: string): Promise<number> {
   await recordedImport('calendar subscription import', async () => {
     await loadCalendars();
     if (!desktop?.fetchCalendar) throw new Error('Not available.');
-    const text = await desktop.fetchCalendar(url.trim());
-    // byte length, not UTF-16 code units (re-review 3a); the fetch
-    // itself is desktop-side, this gate bounds what is kept/parsed
+    // Astra R3: the bridge is handed the byte ceiling so a native
+    // fetcher stops while receiving; this side still re-checks the
+    // received bytes (byte length, not UTF-16 code units, 3a)
+    const text = await desktop.fetchCalendar(url.trim(), MAX_ICS_BYTES);
     if (new TextEncoder().encode(text).length > MAX_ICS_BYTES)
       throw new Error('That calendar is too large to import.');
     const { events, truncated, total } = parseIcsDetailed(text);
@@ -196,6 +197,7 @@ async function refreshCalendarsOnce(
       let refreshed = 0;
       let attempted = 0;
       let total = 0;
+      let keptTruncated = 0;
       // patrol 1512 C1: collect results by id and merge into the
       // CURRENT table at save time — mapping the entry snapshot
       // and saving it whole silently rolled back every follow /
@@ -211,9 +213,19 @@ async function refreshCalendarsOnce(
             return;
           attempted++;
           try {
-            const fetched = await desktop!.fetchCalendar!(calendar.url);
-            if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return;
-            const events = parseIcs(fetched);
+            const fetched = await desktop!.fetchCalendar!(calendar.url, MAX_ICS_BYTES);
+            // Astra R3: over-limit (bytes or events) keeps the
+            // previous snapshot and is reported — a truncated parse
+            // never silently overwrites complete events
+            if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) {
+              keptTruncated++;
+              return;
+            }
+            const { events, truncated } = parseIcsDetailed(fetched);
+            if (truncated) {
+              keptTruncated++;
+              return;
+            }
             refreshed++;
             total += events.length;
             updates.set(calendar.id, { url: calendar.url, events, updatedAt: Date.now() });
@@ -234,9 +246,13 @@ async function refreshCalendarsOnce(
         );
       // patrol 1152 P2: fetches happened even when every one failed;
       // null read as "nothing imported" and hid the network egress
+      const keptNote =
+        keptTruncated > 0
+          ? `; ${keptTruncated} over the import limit, previous snapshot kept (truncated fetch not applied)`
+          : '';
       return refreshed > 0
-        ? `${refreshed} calendars, ${total} events`
-        : `${attempted} calendars attempted, none refreshed, previous events kept`;
+        ? `${refreshed} calendars, ${total} events${keptNote}`
+        : `${attempted} calendars attempted, none refreshed, previous events kept${keptNote}`;
     });
   } catch {
     // intent line unwritable: nothing fetched, old events stay

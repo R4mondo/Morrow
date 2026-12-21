@@ -243,8 +243,15 @@ export interface DesktopBridge {
   // a link or words another app shared with morrow on a phone, once
   takeShared?(): Promise<{ text: string | null; files: File[] }>;
   setSpellcheck?(enabled: boolean): void;
-  // an .ics calendar by its address, https or webcal
-  fetchCalendar?(url: string): Promise<string>;
+  // an .ics calendar by its address, https or webcal. Astra R3:
+  // maxBytes is a receiving-stage hard ceiling — a native fetcher
+  // must stream and stop past it, not buffer the whole body first.
+  // In this (Whoop/Tauri) build no fetcher is registered at all
+  // (src-tauri/src/lib.rs: calendar fetcher deliberately omitted,
+  // tauri.ts provides no fetchCalendar), so remote ICS is
+  // unreachable here; the ceiling binds any bridge that adds one,
+  // and calendars.ts re-checks received bytes regardless.
+  fetchCalendar?(url: string, maxBytes: number): Promise<string>;
   // a picture file another app put among the words it copied, by its file:// address
   readPastedPicture?(src: string): Promise<Uint8Array | null>;
   // the languages spelling is checked in: the ones picked, and the system's own for when none are

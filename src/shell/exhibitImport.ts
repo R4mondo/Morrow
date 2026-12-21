@@ -16,7 +16,22 @@
 // Limits are the existing ones, not relaxed: 100 MB per stored file
 // (attachments MAX_FILE_BYTES), 500 MB decompressed total and 20,000
 // entries per import batch (core/importer caps, zip bombs included).
+//
+// Astra R2 charging rules — one shared budget object per job, every
+// path charges it in real time, charges survive failure:
+// - bytes produced by any unzip (leaf or nested-zip container) are
+//   charged once, at production, inside unzipCapped; expand() never
+//   re-charges them, and a failed archive keeps what it produced;
+// - a plain picked file is charged once when accepted as a leaf
+//   (a skipped oversize plain file did no decompression work, so a
+//   smaller neighbour may still fit);
+// - Office XML extraction decompresses again, so its produced bytes
+//   charge the same job budget too (plus the 64 MiB per-file XML
+//   sub-cap); its part count stays local to the document;
+// - every archive entry counts once toward the entry cap, every
+//   plain file once; a picked zip itself counts through its entries.
 import { MAX_IMPORT_ENTRIES, MAX_IMPORT_TOTAL_BYTES, mimeType, parseCsv, unzipCapped } from '../core/importer';
+import type { UnzipBudget } from '../core/importer';
 import { emptyDoc, newPageMeta } from '../core/model';
 import type { DocNode, FileMeta, PageId, PageMeta, WorkspaceState } from '../core/model';
 import { FOLDER_MARK } from './data';
@@ -166,14 +181,24 @@ function officeXmlParts(ext: string, name: string): boolean {
   return false;
 }
 
-function unzipOfficeText(ext: string, data: Uint8Array): string {
+function unzipOfficeText(
+  ext: string,
+  data: Uint8Array,
+  job?: { budget: UnzipBudget; maxTotalBytes: number },
+): string {
   // streaming actual-byte cap (patrol NO-GO 1): lying headers in a
-  // forged .docx cannot expand past the XML budget in memory
+  // forged .docx cannot expand past the XML budget in memory.
+  // Astra R2: produced XML bytes charge the shared job budget in
+  // real time (retained on failure), capped by both the per-file
+  // 64 MiB XML sub-cap and the job total; part count stays local.
+  const budget = job?.budget ?? { total: 0, entries: 0 };
+  const cap = Math.min(job?.maxTotalBytes ?? MAX_IMPORT_TOTAL_BYTES, budget.total + MAX_XML_BYTES);
   const parts = unzipCapped(
     data,
-    { maxTotalBytes: MAX_XML_BYTES, maxEntryBytes: MAX_XML_BYTES, maxEntries: 2000 },
-    { total: 0, entries: 0 },
+    { maxTotalBytes: cap, maxEntryBytes: MAX_XML_BYTES, maxEntries: 2000 },
+    budget,
     (name) => officeXmlParts(ext, name),
+    { countEntries: false },
   );
   const decoder = new TextDecoder();
   return parts
@@ -215,7 +240,12 @@ export interface ExhibitText {
   note: string | null;
 }
 
-export function extractExhibitText(name: string, data: Uint8Array, pdfText?: string): ExhibitText {
+export function extractExhibitText(
+  name: string,
+  data: Uint8Array,
+  pdfText?: string,
+  job?: { budget: UnzipBudget; maxTotalBytes: number },
+): ExhibitText {
   const { ext, kind } = classifyExhibit(name);
   let text = '';
   let note: string | null = null;
@@ -224,7 +254,7 @@ export function extractExhibitText(name: string, data: Uint8Array, pdfText?: str
       text = pdfText ?? '';
       if (!text) note = 'PDF stored; no extractable text was found (it still previews in the page).';
     } else if (['docx', 'xlsx', 'xlsm', 'pptx', 'odt', 'ods', 'odp'].includes(ext)) {
-      text = unzipOfficeText(ext, data);
+      text = unzipOfficeText(ext, data, job);
       if (!text) note = 'Original stored; no readable text could be extracted.';
     } else if (['doc', 'xls', 'ppt', 'msg', 'pages', 'numbers', 'key'].includes(ext)) {
       text = binaryStrings(data);
@@ -356,9 +386,11 @@ export function planExhibitImport(
   }
 
   // expand zips (nested to depth 2, one shared budget) into flat
-  // relative entries; a bad entry fails alone, a bomb fails its zip
+  // relative entries; a bad entry fails alone, a bomb fails its zip.
+  // `charged` = these bytes were already charged to the budget at
+  // production inside unzipCapped; never charge them again.
   const flat: ExhibitEntryInput[] = [];
-  const expand = (entry: ExhibitEntryInput, depth: number): void => {
+  const expand = (entry: ExhibitEntryInput, depth: number, charged: boolean): void => {
     const safe = sanitizeExhibitPath(entry.path);
     if (!safe) {
       failures.push({ path: entry.path, reason: 'unsafe path (traversal or reserved folder) — skipped' });
@@ -376,13 +408,15 @@ export function planExhibitImport(
       const stem = safe.replace(/\.zip$/i, '');
       let inner: Array<{ path: string; data: Uint8Array }>;
       try {
-        // actual-byte streaming cap against the batch budget left
-        // (patrol NO-GO 1/2): headers may lie, produced bytes cannot
-        inner = unzipCapped(entry.data, {
-          maxTotalBytes: Math.max(0, maxTotal - budget.total),
-          maxEntryBytes: maxFile,
-          maxEntries: Math.max(0, maxEntries - budget.entries),
-        });
+        // Astra R2: the shared budget object itself goes in with the
+        // absolute job caps — produced bytes charge it in real time
+        // and stay charged if this archive then fails, instead of a
+        // fresh remaining-allowance budget reconciled after success
+        inner = unzipCapped(
+          entry.data,
+          { maxTotalBytes: maxTotal, maxEntryBytes: maxFile, maxEntries },
+          budget,
+        );
       } catch (error) {
         failures.push({ path: entry.path, reason: `archive not imported (${error instanceof Error ? error.message : 'unreadable zip'})` });
         return;
@@ -395,32 +429,36 @@ export function planExhibitImport(
         // the entry name must be safe on its own — prefixing the zip
         // stem must not launder an absolute or traversing entry
         if (!sanitizeExhibitPath(name)) {
-          budget.total += bytes.byteLength; // decompression work is charged even when skipped (2c)
+          // already charged at production; skipping does not refund
           failures.push({ path: `${entry.path} → ${name}`, reason: 'unsafe path inside archive (traversal) — skipped' });
           continue;
         }
         if (bytes.byteLength > maxFile) {
-          budget.total += bytes.byteLength;
           failures.push({ path: `${stem}/${name}`, reason: 'entry larger than the per-file limit — skipped' });
           continue;
         }
-        expand({ path: preserve ? `${stem}/${name}` : name.split('/').pop()!, data: bytes }, depth + 1);
+        expand({ path: preserve ? `${stem}/${name}` : name.split('/').pop()!, data: bytes }, depth + 1, true);
       }
       return;
     }
-    budget.entries += 1;
-    budget.total += entry.data.byteLength;
-    if (budget.entries > maxEntries) {
-      failures.push({ path: entry.path, reason: 'import entry limit reached — skipped' });
-      return;
-    }
-    if (budget.total > maxTotal) {
-      failures.push({ path: entry.path, reason: 'import total size limit reached — skipped' });
-      return;
+    if (!charged) {
+      // plain picked file: count it, and charge its bytes once on
+      // acceptance. An over-total plain file did no decompression
+      // work, so it is not charged and a smaller neighbour may fit.
+      budget.entries += 1;
+      if (budget.entries > maxEntries) {
+        failures.push({ path: entry.path, reason: 'import entry limit reached — skipped' });
+        return;
+      }
+      if (budget.total + entry.data.byteLength > maxTotal) {
+        failures.push({ path: entry.path, reason: 'import total size limit reached — skipped' });
+        return;
+      }
+      budget.total += entry.data.byteLength;
     }
     flat.push({ ...entry, path: preserve ? safe : safe.split('/').pop()! });
   };
-  for (const entry of entries) expand(entry, 0);
+  for (const entry of entries) expand(entry, 0, false);
 
   // folders: reuse an existing folder page of the same name under the
   // same parent (re-import / second folder merges), else create marked
@@ -502,7 +540,10 @@ export function planExhibitImport(
     };
     files.push({ meta: fileMeta, data: entry.data });
 
-    const extracted = extractExhibitText(filename, entry.data, entry.pdfText);
+    const extracted = extractExhibitText(filename, entry.data, entry.pdfText, {
+      budget,
+      maxTotalBytes: maxTotal,
+    });
     const content: DocNode[] = [
       cls.preview === 'image'
         ? { type: 'image', attrs: { fileId: fileMeta.id, alt: filename.replace(/\.[^.]+$/, '') } }

@@ -47,8 +47,12 @@ describe('NO-GO 1: lying zip headers cannot bypass the decompressed budget', () 
       null, () => `id-${++seq}`, 1,
       { limits: { maxTotalBytes: 50_000 } },
     );
-    expect(plan.pages.map((p) => p.title)).toEqual(['ok.txt']);
+    // Astra R2: bytes the bomb produced before failing stay charged
+    // to the job, so the following file no longer fits this batch
+    // (it is listed, not silently dropped) — re-import it separately
+    expect(plan.pages.map((p) => p.title)).toEqual([]);
     expect(plan.failures.map((f) => f.path)).toContain('bundle.zip');
+    expect(plan.failures.map((f) => f.path)).toContain('ok.txt');
   });
   it('honest zips still import whole', () => {
     const zip = zipSync({ 'a.txt': new TextEncoder().encode('hello') });

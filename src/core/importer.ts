@@ -31,6 +31,16 @@ export interface ImportLimits {
 // chunk is charged against the shared budget as it is produced, so
 // expansion aborts at the cap instead of after it. Nested zips share
 // one budget (container bytes count too — conservative).
+//
+// Astra R1 wording: what is controlled is the *actual decompressed
+// byte budget* — every produced byte is charged as it appears and
+// the charge survives failure. That is NOT a strict bound on
+// transient memory: the inflater keeps its own buffers and copies,
+// output chunks are retained until the entry completes, the final
+// concatenation allocates the whole entry again, and the compressed
+// original plus already-expanded siblings may be resident at the
+// same time. Peak extra memory is a small multiple of the largest
+// entry/budget in flight, not ≤4 MB.
 export const MAX_IMPORT_TOTAL_BYTES = 500 * 1024 * 1024;
 export const MAX_IMPORT_ENTRIES = 20_000;
 
@@ -50,19 +60,27 @@ export function unzipCapped(
   limits: ImportLimits = {},
   budget: UnzipBudget = { total: 0, entries: 0 },
   include: (name: string) => boolean = () => true,
+  // Astra R2: byte charges always land in the shared budget in real
+  // time (and survive failure). Entry counting can stay local to
+  // this archive (Office XML parts) while bytes still draw on the
+  // one job budget.
+  options: { countEntries?: boolean } = {},
 ): ArchiveEntry[] {
   const maxTotal = limits.maxTotalBytes ?? MAX_IMPORT_TOTAL_BYTES;
   const maxEntry = limits.maxEntryBytes ?? MAX_IMPORT_TOTAL_BYTES;
   const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
+  const countEntries = options.countEntries !== false;
   const tooLarge = () => new Error('Archive is too large to import (decompressed size limit).');
   const entries: ArchiveEntry[] = [];
   let failure: Error | null = null;
+  let localEntries = 0;
   const unzip = new Unzip((file) => {
     if (failure) return;
     // re-review D: every entry counts — directories and include-excluded
     // entries cost parse time too, so they cannot bypass the cap
-    budget.entries += 1;
-    if (budget.entries > maxEntries) {
+    localEntries += 1;
+    if (countEntries) budget.entries += 1;
+    if ((countEntries ? budget.entries : localEntries) > maxEntries) {
       failure = new Error('Archive has too many entries to import (limit).');
       return;
     }
@@ -117,8 +135,11 @@ export function unzipCapped(
   });
   unzip.register(UnzipInflate);
   unzip.register(UnzipPassThrough);
-  // small compressed slices bound one inflater output chunk
-  // (deflate expands at most ~1032:1, so ~4 MB transient worst case)
+  // small compressed slices bound the input fed per step; by the
+  // deflate expansion ratio (~1032:1) one step's *new* output is
+  // ~4 MiB, but that is not a peak-memory bound — see the R1 note
+  // above (inflater buffers/copies, retained chunks, final concat,
+  // original + siblings resident)
   const SLICE = 4 * 1024;
   for (let offset = 0; offset < data.length && !failure; offset += SLICE) {
     const end = Math.min(data.length, offset + SLICE);
@@ -166,6 +187,38 @@ export function takeWithinBudget<T>(
     }
   }
   return { kept, skipped };
+}
+
+/**
+ * Astra R2 residency bound: split a batch into chunks that are read
+ * and written one at a time, so in-flight bytes stay ≤ maxChunkBytes
+ * (a single item larger than that travels alone, bounded by the
+ * per-file cap) and each chunk holds ≤ maxChunkCount items. Order
+ * is preserved; nothing is dropped — aggregate caps are the
+ * caller's separate check.
+ */
+export function chunkWithinBudget<T extends { size: number }>(
+  items: T[],
+  maxChunkBytes: number,
+  maxChunkCount: number,
+): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    if (
+      current.length > 0 &&
+      (bytes + item.size > maxChunkBytes || current.length >= maxChunkCount)
+    ) {
+      chunks.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(item);
+    bytes += item.size;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
 }
 
 export interface ArchivePlan {

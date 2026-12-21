@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isEncryptedFilePath } from '../../core/crypto';
+import { chunkWithinBudget } from '../../core/importer';
 import type { FileId, FileMeta, PageId } from '../../core/model';
 import type { StoredFile } from '../../storage/repository';
 import { t } from '../i18n';
@@ -12,8 +13,17 @@ import { getPreferences } from './preferences';
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 // patrol NO-GO 2: one batch (drop/paste/pick) also has an aggregate
-// cap, checked from sizes before any file is read into memory
+// cap, checked from sizes before any file is read into memory.
+// Product numbers (100 MB/file, 500 MB/batch) are Raymond's and stay;
+// Astra R2 suggested 256 MiB batch as a conservative start — noted
+// for his call, not changed here. What R2 fixes is residency:
+// chunks are read, written and released one at a time, so in-flight
+// bytes are ≤ MAX_STORE_IN_FLIGHT_BYTES (a single file up to the
+// 100 MB per-file cap travels alone), plus an independent count cap.
 export const MAX_STORE_TOTAL_BYTES = 500 * 1024 * 1024;
+export const MAX_STORE_FILES = 1000;
+export const MAX_STORE_IN_FLIGHT_BYTES = 64 * 1024 * 1024;
+export const MAX_STORE_CHUNK_FILES = 100;
 
 const urls = new Map<FileId, Promise<string | null>>();
 
@@ -117,6 +127,7 @@ export async function storeFiles(files: File[], pageId: PageId | null): Promise<
   const accepted: File[] = [];
   let total = 0;
   for (const file of withinFile) {
+    if (accepted.length >= MAX_STORE_FILES) break;
     if (total + file.size > MAX_STORE_TOTAL_BYTES) continue;
     total += file.size;
     accepted.push(file);
@@ -126,35 +137,46 @@ export async function storeFiles(files: File[], pageId: PageId | null): Promise<
   // patrol 0952-11: every attachment batch that enters the vault
   // (drop/paste/pick/cover/property/share-capture) is recorded,
   // intent first; counts and bytes only, never filenames
-  let metas: FileMeta[] = [];
+  const metas: FileMeta[] = [];
+  let storedBytes = 0;
   try {
     await recordedImport('attachment store', async () => {
-      // sequential reads: a batch never holds every file's bytes in flight
-      // beyond the aggregate cap above
-      const stored: StoredFile[] = [];
-      for (const file of accepted) {
-        stored.push({
-          meta: {
-            id: newId(),
-            name: file.name || 'file',
-            type: file.type || 'application/octet-stream',
-            size: file.size,
-            createdAt: Date.now(),
-          },
-          data: await file.arrayBuffer(),
+      // Astra R2: read → write → release per chunk; the whole batch
+      // is never resident at once. A chunk that fails stops the
+      // batch, but chunks already stored are returned (not hidden),
+      // so callers reference real files instead of orphaning them.
+      for (const chunk of chunkWithinBudget(
+        accepted,
+        MAX_STORE_IN_FLIGHT_BYTES,
+        MAX_STORE_CHUNK_FILES,
+      )) {
+        const stored: StoredFile[] = [];
+        for (const file of chunk) {
+          stored.push({
+            meta: {
+              id: newId(),
+              name: file.name || 'file',
+              type: file.type || 'application/octet-stream',
+              size: file.size,
+              createdAt: Date.now(),
+            },
+            data: await file.arrayBuffer(),
+          });
+        }
+        const result = await getSession().addFiles(stored, {
+          pageId,
+          layout: getPreferences().attachmentFolder,
         });
+        if (!result.ok) throw new Error(result.error);
+        metas.push(...result.value);
+        storedBytes += chunk.reduce((sum, file) => sum + file.size, 0);
+        // stored (and its ArrayBuffers) go out of scope here
       }
-      const result = await getSession().addFiles(stored, {
-        pageId,
-        layout: getPreferences().attachmentFolder,
-      });
-      if (!result.ok) throw new Error(result.error);
-      metas = result.value;
-      return `${metas.length} attachments, ${total} bytes`;
+      return `${metas.length} attachments, ${storedBytes} bytes`;
     });
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error), { tone: 'error' });
-    return [];
+    return metas;
   }
   return metas;
 }
