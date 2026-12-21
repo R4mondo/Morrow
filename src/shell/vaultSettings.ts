@@ -60,9 +60,9 @@ export const demoClockKey = (scope: string): string => `whoop-demo-today:${scope
 /**
  * Claim a legacy-scoped entry for the wide scope: the wide value
  * wins, a legacy-only value moves to the wide key, and the legacy
- * key is always deleted (patrol 1722). Returns the effective raw
- * value. Storage failures leave the value readable this once; the
- * next touch retries the claim.
+ * key is always deleted (patrol 1722), independently of the wide
+ * write succeeding (patrol 1752). Returns the effective raw value,
+ * honoured this once even when storage is full.
  */
 export function claimLegacyEntry(
   storage: SettingsStorage | null,
@@ -76,6 +76,13 @@ export function claimLegacyEntry(
   if (legacy === null) return current;
   try {
     if (current === null) storage.setItem(wideKey, legacy);
+  } catch {
+    // patrol 1752: a full storage (QuotaExceeded) must not keep the
+    // legacy entry alive for a colliding vault to inherit forever;
+    // the wide write may lose the migrated value, the legacy delete
+    // below is independent of it
+  }
+  try {
     storage.removeItem(legacyKey);
   } catch {
     // storage unavailable: value still honoured this once

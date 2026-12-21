@@ -1,6 +1,6 @@
 {
  "version": 1,
- "purpose": "Milestone 13 step 1: shared YAML stamp corpus diffing TS grading (splitFrontmatter+stampsOf) against Rust peer_may_receive_page. Expectations pin CURRENT behaviour on both ends; divergences are registered by verdict, grading is not changed by this fixture. rust-stricter = Rust withholds where TS would serve (safe, availability cost). rust-looser would be a P1. uncertain = calibre awaiting Raymond.",
+ "purpose": "Milestone 13 step 1: shared YAML stamp corpus diffing TS grading (splitFrontmatter+stampsOf) against Rust peer_may_receive_page. Expectations pin CURRENT behaviour on both ends; divergences are registered by verdict, grading is not changed by this fixture. rust-stricter = Rust withholds where TS would serve (safe, availability cost). rust-looser would be a P1. uncertain = calibre awaiting Raymond. Patrol 1752: rustPeer=true where TS would not serve is rust-looser whatever the verdict label says; sole whitelisted exception encrypted-cipher (ciphertext shape, no stamp).",
  "cases": [
   {
    "id": "plain-l1",
@@ -1078,6 +1078,35 @@
    },
    "rustPeer": true,
    "verdict": "agree"
+  }
+,
+  {
+   "id": "encrypted-l3-token",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "patrol 1752: explicit L3 overrides ciphertext shape at both ends; real encryptPage headers carry no classification, so the combination is hand-added"
+  },
+  {
+   "id": "encrypted-tags-l3-token",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\ntags: [l3]\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "patrol 1752: explicit l3 tag likewise overrides ciphertext shape"
   }
  ]
 }

@@ -104,6 +104,40 @@ const TRUST_KEY = 'morrow.customCssTrusted';
 export interface CssTrustStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+// Patrol 1752: writing the claimed/revoked scope list can throw
+// QuotaExceeded on a full storage, which used to leave the legacy
+// 32-bit scope in the trust list forever for a colliding vault to
+// inherit. The legacy entry must come out even when the preferred
+// write fails: fall back to the smaller list without it, and if
+// even that cannot be written, drop the whole trust list (every
+// vault re-trusts; no collision surface survives).
+function writeTrustScopes(
+  storage: CssTrustStorage,
+  scopes: string[],
+  fallback?: string[],
+): void {
+  try {
+    storage.setItem(TRUST_KEY, JSON.stringify(scopes));
+    return;
+  } catch {
+    // full storage: try the fallback list below
+  }
+  if (fallback) {
+    try {
+      storage.setItem(TRUST_KEY, JSON.stringify(fallback));
+      return;
+    } catch {
+      // still full: drop the list entirely below
+    }
+  }
+  try {
+    storage.removeItem?.(TRUST_KEY);
+  } catch {
+    // storage unavailable: nothing more can be persisted
+  }
 }
 
 function trustedScopes(storage: CssTrustStorage): string[] {
@@ -126,32 +160,26 @@ export function customCssTrusted(storage: CssTrustStorage, location: string | nu
   const legacy = legacyVaultScope(location);
   const scopes = trustedScopes(storage);
   if (!scopes.includes(legacy)) return scopes.includes(scope);
-  try {
-    storage.setItem(
-      TRUST_KEY,
-      JSON.stringify([...new Set(scopes.map((entry) => (entry === legacy ? scope : entry)))]),
-    );
-  } catch {
-    // storage unavailable: trust honoured this once, claim retried
-  }
+  // trust honoured this once; the legacy entry comes out regardless
+  // of whether the claimed list fits (patrol 1752)
+  writeTrustScopes(
+    storage,
+    [...new Set(scopes.map((entry) => (entry === legacy ? scope : entry)))],
+    scopes.filter((entry) => entry !== legacy),
+  );
   return true;
 }
 
 export function untrustCustomCss(storage: CssTrustStorage, location: string | null): void {
-  try {
-    // revocation removes both scopes, or the legacy entry would
-    // resurrect trust the user just withdrew (patrol 1712)
-    const scope = vaultScope(location);
-    const legacy = legacyVaultScope(location);
-    storage.setItem(
-      TRUST_KEY,
-      JSON.stringify(
-        trustedScopes(storage).filter((entry) => entry !== scope && entry !== legacy),
-      ),
-    );
-  } catch {
-    // storage unavailable: nothing persisted to revoke
-  }
+  // revocation removes both scopes, or the legacy entry would
+  // resurrect trust the user just withdrew (patrol 1712); a full
+  // storage must not keep it either (patrol 1752)
+  const scope = vaultScope(location);
+  const legacy = legacyVaultScope(location);
+  writeTrustScopes(
+    storage,
+    trustedScopes(storage).filter((entry) => entry !== scope && entry !== legacy),
+  );
   // stop applying it in this session too, QuickCapture copy included
   try {
     apply('');
@@ -162,15 +190,13 @@ export function untrustCustomCss(storage: CssTrustStorage, location: string | nu
 
 export function trustCustomCss(storage: CssTrustStorage, location: string | null): void {
   if (!location) return; // unlocated trust would leak across vaults
-  try {
-    const scope = vaultScope(location);
-    const legacy = legacyVaultScope(location);
-    const scopes = trustedScopes(storage).filter((entry) => entry !== legacy);
-    if (!scopes.includes(scope) || scopes.length !== trustedScopes(storage).length)
-      storage.setItem(TRUST_KEY, JSON.stringify([...new Set([...scopes, scope])].slice(-64)));
-  } catch {
-    // storage unavailable: trust lasts for this session's apply only
-  }
+  const scope = vaultScope(location);
+  const legacy = legacyVaultScope(location);
+  const scopes = trustedScopes(storage).filter((entry) => entry !== legacy);
+  if (!scopes.includes(scope) || scopes.length !== trustedScopes(storage).length)
+    // fallback keeps the legacy entry out even when adding the wide
+    // scope does not fit; trust then lasts for this session only
+    writeTrustScopes(storage, [...new Set([...scopes, scope])].slice(-64), scopes);
 }
 
 function apply(rawText: string): void {

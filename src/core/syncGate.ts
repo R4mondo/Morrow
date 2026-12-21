@@ -109,7 +109,15 @@ export function guardIncomingSyncFile(
   const incomingEncrypted = isCiphertext(incoming);
   if (local !== null && isCiphertext(local) && !incomingEncrypted)
     return { action: 'withhold', reason: 'plaintext would replace an encrypted page' };
-  if (incomingEncrypted) return { action: 'write', text: incoming };
+  if (incomingEncrypted) {
+    // patrol 1752: an explicit L3 stamp overrides the ciphertext
+    // shape — encryptPage headers carry no classification, so the
+    // combination is hand-added and the stamp is the author's word
+    const stamps = stampsOf(splitFrontmatter(incoming).data);
+    if (stamps.explicit !== null && stamps.explicit >= 3)
+      return { action: 'withhold', reason: 'explicit L3 stamp on an encrypted-shape page' };
+    return { action: 'write', text: incoming };
+  }
 
   const split = splitFrontmatter(incoming);
   if (split.error)

@@ -1815,7 +1815,11 @@ fn peer_may_receive_page(text: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
             })
         {
-            return true;
+            // patrol 1752: an explicit L3 stamp overrides the
+            // ciphertext shape — encryptPage headers carry no
+            // classification, so the combination is hand-added and
+            // the stamp is the author's word
+            return explicit.is_none_or(|rank| rank < 3);
         }
     }
     explicit.is_some_and(|rank| rank < 3)
@@ -2216,6 +2220,18 @@ mod tests {
                 mismatches.push(id.to_string());
             }
             assert_ne!(case["verdict"].as_str(), Some("rust-looser"), "case {id}");
+            // Patrol 1752: the verdict label must not hide a looser
+            // case — Rust serving where the pinned TS grading would
+            // not is rust-looser whatever the label says. Sole
+            // exception: encrypted-cipher (ciphertext shape, no
+            // stamp), whitelisted by id with its note in the fixture.
+            let ts = &case["ts"];
+            let ts_serves = ts["explicit"].as_u64().is_some_and(|rank| rank < 3)
+                && ts["error"].as_bool() == Some(false);
+            assert!(
+                !(expected && !ts_serves && id != "encrypted-cipher"),
+                "rust-looser hidden by verdict label: case {id}"
+            );
         }
         assert!(mismatches.is_empty(), "corpus mismatches: {mismatches:?}");
     }

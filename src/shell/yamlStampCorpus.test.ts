@@ -58,13 +58,35 @@ describe('yaml stamp corpus (TS end)', () => {
   });
 
   it('verdicts are consistent with the two pinned ends', () => {
+    // Patrol 1752: the label must not be able to hide a rust-looser
+    // case. Rust serving where TS grading would not is looser
+    // whatever the verdict says (agree-special / uncertain included);
+    // the sole exception is encrypted-cipher, ciphertext shape with
+    // no stamp, where serving is the design and the note says so.
+    const tsServes = (c: CorpusCase) =>
+      c.ts.explicit !== null && c.ts.explicit < 3 && !c.ts.error;
+    const rustLooser = (c: CorpusCase) =>
+      c.rustPeer && !tsServes(c) && c.id !== 'encrypted-cipher';
     for (const c of corpus.cases) {
-      const tsServes = c.ts.explicit !== null && c.ts.explicit < 3 && !c.ts.error;
-      if (c.verdict === 'agree') expect(c.rustPeer, c.id).toBe(tsServes);
+      expect(rustLooser(c), c.id).toBe(false);
+      if (c.verdict === 'agree') expect(c.rustPeer, c.id).toBe(tsServes(c));
       if (c.verdict === 'rust-stricter') {
-        expect(tsServes, c.id).toBe(true);
+        expect(tsServes(c), c.id).toBe(true);
         expect(c.rustPeer, c.id).toBe(false);
       }
+      if (c.verdict === 'agree-special' && c.id !== 'encrypted-cipher')
+        expect(c.rustPeer, c.id).toBe(tsServes(c));
     }
+    // the gate itself, mutation-checked: a mislabelled looser case
+    // must be caught, not waved through by its label
+    const mutant: CorpusCase = {
+      id: 'mutant',
+      family: 'mutant',
+      text: '---\nclassification: L3\n---\nbody\n',
+      ts: { explicit: 3, synthetic: false, claim: false, error: false },
+      rustPeer: true,
+      verdict: 'agree-special',
+    };
+    expect(rustLooser(mutant)).toBe(true);
   });
 });
