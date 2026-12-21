@@ -109,7 +109,7 @@ function inline(node: Node): string {
               .join('')
               .trim()
           : inner().trim()) || href;
-      return href && !href.startsWith('javascript:') ? `[${text}](${formatHref(href)})` : text;
+      return href && safeHref(href) ? `[${text}](${formatHref(href.trim())})` : text;
     }
     case 'IMG':
       return image(element);
@@ -123,21 +123,41 @@ function inline(node: Node): string {
   }
 }
 
+// patrol definite 8: scheme check is case/whitespace/control-proof and
+// allowlist-based — javascript:/data:/vbscript:/file: in any casing or
+// padding never reach the markdown. Relative links (notion subpages,
+// zip-local files) and http/https/mailto/tel stay.
+function safeHref(href: string): boolean {
+  // eslint-disable-next-line no-control-regex -- stripping control padding is the point
+  const cleaned = href.replace(/^[\s\u0000-\u0020]+/, '');
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1]?.toLowerCase();
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme);
+}
+
 function formatHref(href: string): string {
   return /[\s()<>]/.test(href) ? `<${href.replace(/[<>]/g, encodeURIComponent)}>` : href;
 }
 
 function image(element: Element): string {
   const src = element.getAttribute('src') ?? '';
-  // a picture held in the page itself would fill the markdown, it is left out
-  if (!src || src.startsWith('data:')) return '';
+  // a picture held in the page itself would fill the markdown, it is
+  // left out; a remote picture would beacon on open, so only
+  // zip-local relative pictures travel (definite 8)
+  if (!src || src.startsWith('data:') || /^[a-z][a-z0-9+.-]*:/i.test(src.trim()) || src.trim().startsWith('//'))
+    return '';
   const alt = (element.getAttribute('alt') ?? '').replace(/[[\]]/g, '');
   // a caption under the picture, notion's figcaption, is its title
   const caption = (element.closest('figure')?.querySelector('figcaption')?.textContent ?? '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/["\\]/g, '\\$&');
-  return `![${alt}](${formatHref(decodeURI(src))}${caption ? ` "${caption}"` : ''})`;
+  let decoded = src;
+  try {
+    decoded = decodeURI(src);
+  } catch {
+    // malformed % encoding: keep the raw src instead of sinking the batch
+  }
+  return `![${alt}](${formatHref(decoded)}${caption ? ` "${caption}"` : ''})`;
 }
 
 function list(element: Element, depth: number): string {

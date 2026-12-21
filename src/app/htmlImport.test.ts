@@ -88,3 +88,21 @@ describe('importing html', () => {
     });
   });
 });
+
+describe('patrol definite 8: dangerous schemes and remote beacons', () => {
+  it('8: html import strips dangerous schemes however cased/padded, remote images do not beacon', () => {
+    const md = htmlFileToMarkdown(
+      '<p><a href=" JaVaScRiPt:alert(1)">a</a> <a href="data:text/html;base64,x">b</a> ' +
+        '<a href="vbscript:x">c</a> <a href="file:///etc/passwd">d</a> ' +
+        '<a href="https://example.com">ok</a></p><img src="https://tracker.example/pixel.png" alt="px">' +
+        '<img src="local%zz.png" alt="bad">',
+      't',
+    );
+    expect(md.toLowerCase()).not.toContain('javascript:');
+    expect(md).not.toContain('data:text/html');
+    expect(md).not.toContain('vbscript:');
+    expect(md).not.toContain('file:///');
+    expect(md).toContain('https://example.com');
+    expect(md).not.toContain('tracker.example');
+  });
+});

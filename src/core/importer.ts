@@ -367,6 +367,18 @@ export function planArchiveImport(
   now: number,
 ): ArchivePlan {
   const decoder = new TextDecoder();
+  const strictDecoder = new TextDecoder('utf-8', { fatal: true });
+  const problems: string[] = [];
+  // patrol definite 13: invalid UTF-8 is declared, not silently
+  // replaced with U+FFFD in evidence text
+  const decodeText = (entry: ArchiveEntry): string => {
+    try {
+      return strictDecoder.decode(entry.data);
+    } catch {
+      problems.push(`${entry.path} is not valid UTF-8; invalid bytes were replaced on import.`);
+      return decoder.decode(entry.data);
+    }
+  };
   const usable = entries
     .map((entry) => ({ ...entry, path: normalizePath(entry.path) }))
     .filter(
@@ -374,9 +386,30 @@ export function planArchiveImport(
         entry.path && !entry.path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX'),
     );
   const root = commonWrapper(usable.map((entry) => entry.path));
-  const files = usable
-    .map((entry) => ({ ...entry, path: entry.path.slice(root.length) }))
-    .filter((entry) => entry.path);
+  const deduped: ArchiveEntry[] = [];
+  {
+    // patrol definite 6: exact duplicate paths used to overwrite
+    // each other silently in the asset map; later copies are renamed
+    // and declared, both import
+    const seen = new Set<string>();
+    for (const entry of usable) {
+      let path = entry.path.slice(root.length);
+      if (!path) continue;
+      if (seen.has(path.toLowerCase())) {
+        const dot = path.lastIndexOf('.');
+        const stem = dot > path.lastIndexOf('/') ? path.slice(0, dot) : path;
+        const ext = dot > path.lastIndexOf('/') ? path.slice(dot) : '';
+        let n = 2;
+        while (seen.has(`${stem} (${n})${ext}`.toLowerCase())) n++;
+        const renamed = `${stem} (${n})${ext}`;
+        problems.push(`${path} appears more than once in the archive; a copy was imported as ${renamed}.`);
+        path = renamed;
+      }
+      seen.add(path.toLowerCase());
+      deduped.push({ ...entry, path });
+    }
+  }
+  const files = deduped;
 
   const markdown = files.filter((entry) => /\.(md|markdown)$/i.test(entry.path));
   // wave16: .canvas files used to fall into assets and vanish unless a
@@ -389,7 +422,6 @@ export function planArchiveImport(
 
   // every page is keyed by its path without the extension, which is also the folder holding its subpages
   const keys = new Map<string, { id: PageId; title: string }>();
-  const problems: string[] = [];
   // wave14: A.md and A.markdown share a stem — keying both by it let
   // the second silently overwrite the first, one page imported and
   // the other lost with no problem reported. Later same-stem files
@@ -440,7 +472,7 @@ export function planArchiveImport(
     const key = entryKeys.get(entry)!;
     const page = keys.get(key)!;
     const base = dirname(entry.path);
-    const text = decoder.decode(entry.data);
+    const text = decodeText(entry);
     if (text.length > MAX_MARKDOWN_INPUT)
       problems.push(
         `Only the first ${MAX_MARKDOWN_INPUT} characters of ${entry.path} were imported; the rest was truncated.`,
@@ -486,7 +518,7 @@ export function planArchiveImport(
     const base = dirname(entry.path);
     let data: ReturnType<typeof readCanvas> = null;
     try {
-      data = readCanvas(JSON.parse(decoder.decode(entry.data)), (target) => {
+      data = readCanvas(JSON.parse(decodeText(entry)), (target) => {
         const resolved = resolveHref(base, target) ?? target;
         return keys.get(stripExtension(resolved))?.id ?? null;
       });
@@ -537,7 +569,7 @@ export function planArchiveImport(
   for (const entry of tables) {
     const key = stripExtension(entry.path).replace(/_all$/, '');
     const page = keys.get(key)!;
-    const rows = parseCsv(decoder.decode(entry.data));
+    const rows = parseCsv(decodeText(entry));
     if (rows.length === 0) continue;
     if (rows.length > MAX_TABLE_ROWS + 1)
       problems.push(`Only the first ${MAX_TABLE_ROWS} rows of ${page.title} were imported.`);

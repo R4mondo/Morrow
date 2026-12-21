@@ -1215,7 +1215,11 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
           name: file.name.replace(/\.html?$/i, '.md'),
           text: htmlFileToMarkdown(await file.text(), file.name.replace(/\.html?$/i, '')),
         });
-      else texts.push({ name: file.name, text: await file.text() });
+      else if (/\.(md|markdown|mdown|txt)$/i.test(file.name))
+        texts.push({ name: file.name, text: await file.text() });
+      // patrol definite 5: unknown types are not garbled into text
+      // pages; exhibits of other formats go through the file centre
+      else importNotes.push(`${file.name} not imported (unsupported file type here — add it as an exhibit in Files)`);
       } catch (error) {
         importNotes.push(`${file.name} not imported (${message(error)})`);
       }

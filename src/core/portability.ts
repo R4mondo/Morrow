@@ -2,7 +2,7 @@ import { canvasFromDoc } from './canvas';
 import { fileIdsInProperties, fileValuesOf, mapPropertyFileIds } from './database';
 import { cloneDoc, dropMissingFileRefs, fileIdsInDoc, isRecord } from './doc';
 import { findDailyNote, findJournal } from './daily';
-import { readImportedFile } from './importer';
+import { mimeType, readImportedFile } from './importer';
 import { refreshLinkLabels } from './links';
 import { MAX_MARKDOWN_INPUT } from './markdown/parse';
 import { pageToMarkdown } from './markdown/serialize';
@@ -320,11 +320,16 @@ function readBackupFile(raw: unknown): BackupFile | null {
   )
     return null;
   if (typeof raw.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw.data)) return null;
+  const name = typeof raw.name === 'string' && raw.name ? raw.name.slice(0, 255) : 'file';
+  // patrol definite 10: size/type are recomputed from the actual
+  // bytes and name — a backup cannot claim text/html for a .png or a
+  // size the bytes do not have
+  const padding = raw.data.endsWith('==') ? 2 : raw.data.endsWith('=') ? 1 : 0;
   return {
     id: raw.id,
-    name: typeof raw.name === 'string' && raw.name ? raw.name.slice(0, 255) : 'file',
-    type: typeof raw.type === 'string' ? raw.type.slice(0, 120) : 'application/octet-stream',
-    size: typeof raw.size === 'number' && Number.isFinite(raw.size) ? raw.size : 0,
+    name,
+    type: mimeType(name),
+    size: Math.max(0, Math.floor((raw.data.length * 3) / 4) - padding),
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : 0,
     data: raw.data,
   };

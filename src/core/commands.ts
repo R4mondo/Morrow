@@ -491,6 +491,16 @@ function insertPages(
     if (page.parentId !== null && isDescendantOf(combined, page.parentId, page.id)) {
       return fail('Imported pages contain a cycle.');
     }
+    // patrol definite 9: importing under a page that already sits in
+    // the trash or is encrypted would hide the import or leave
+    // plaintext under an encrypted parent. A parent arriving in the
+    // same batch (backup restore tree) keeps its own state.
+    if (page.parentId !== null && !incoming.has(page.parentId)) {
+      const parent = state.pages[page.parentId];
+      if (parent?.encrypted) return fail('Pages cannot be imported under an encrypted page.');
+      if (parent && isEffectivelyTrashed(state.pages, page.parentId))
+        return fail('Pages cannot be imported into the trash.');
+    }
   }
   const validDocs: Record<PageId, DocNode> = {};
   for (const id of incoming.keys()) {

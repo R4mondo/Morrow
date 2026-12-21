@@ -115,3 +115,50 @@ describe('NO-GO 4: failed imports roll back attachments and say so', () => {
     expect(repo).toMatch(/putFiles[\s\S]{0,2000}catch[\s\S]{0,600}(delete|remove)/i);
   });
 });
+
+describe('queue slice 2: patrol definite 5/6/8/9/10/13', () => {
+  it('9: pages.insert refuses an existing trashed or encrypted parent, allows restore trees', async () => {
+    const { applyCommand } = await import('../core/commands');
+    const { newPageMeta, emptyDoc } = await import('../core/model');
+    const parent = newPageMeta({ id: 'p', parentId: null, title: 'P', trashedAt: 5 });
+    const state = { pages: { p: parent }, docs: { p: emptyDoc() } };
+    const child = newPageMeta({ id: 'c', parentId: 'p', title: 'C' });
+    expect(applyCommand(state, { type: 'pages.insert', pages: [child], docs: { c: emptyDoc() } }).ok).toBe(false);
+    const enc = { pages: { p: { ...parent, trashedAt: null, encrypted: true } }, docs: { p: emptyDoc() } };
+    expect(applyCommand(enc, { type: 'pages.insert', pages: [child], docs: { c: emptyDoc() } }).ok).toBe(false);
+    // restore: parent arrives in the same batch, trashed state preserved
+    const restored = applyCommand({ pages: {}, docs: {} }, {
+      type: 'pages.insert', pages: [parent, child], docs: { p: emptyDoc(), c: emptyDoc() },
+    });
+    expect(restored.ok).toBe(true);
+  });
+  it('6+13: duplicate zip paths and invalid UTF-8 are declared, nothing silently lost', async () => {
+    const { planArchiveImport } = await import('../core/importer');
+    const { emptyWorkspace } = await import('../core/model');
+    let n = 0;
+    const plan = planArchiveImport(emptyWorkspace(), [
+      { path: 'a/pic.png', data: new Uint8Array([1]) },
+      { path: 'a/pic.png', data: new Uint8Array([2]) },
+      { path: 'note.md', data: new Uint8Array([0x68, 0x69, 0xff, 0xfe]) },
+    ], null, () => `id-${++n}`, 0);
+    expect(plan.problems.join(' ')).toMatch(/pic\.png/);
+    expect(plan.problems.join(' ')).toMatch(/UTF-8|encoding/i);
+  });
+  it('10: backup file meta cannot lie about size/type', async () => {
+    const { parseBackup, bytesToBase64 } = await import('../core/portability');
+    const backup = JSON.stringify({
+      format: 'morrow-backup', schemaVersion: 3, exportedAt: '2026-01-01', pages: [], docs: {},
+      files: [{ id: 'attachments/x.png', name: 'x.png', type: 'text/html', size: 999999, createdAt: 0, data: bytesToBase64(new Uint8Array([1, 2, 3])) }],
+    });
+    const parsed = parseBackup(backup);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.files[0]!.size).toBe(3);
+      expect(parsed.value.files[0]!.type).toBe('image/png');
+    }
+  });
+  it('5 wiring: importMarkdown skips unknown types with a note instead of garbling them as text', () => {
+    const operations = read('src/app/operations.ts');
+    expect(operations).toMatch(/not imported \(unsupported|unsupported file type/);
+  });
+});
