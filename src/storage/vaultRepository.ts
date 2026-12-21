@@ -131,7 +131,9 @@ export class VaultRepository implements WorkspaceRepository {
   // their ids, favorites and trash parents
   private oldRegistry = new Map<string, RegistryEntry>();
   private scanTruncated = false;
-  private readonly history = new Map<PageId, Snapshot[]>();
+  // keyed by history file path, so a gone.JSON beside gone.json is
+  // its own entry and neither shadows the other (patrol 1452 P2)
+  private readonly history = new Map<string, Snapshot[]>();
   private readonly listeners = new Set<(patch: ExternalPatch) => PageId[]>();
   private readonly fileListeners = new Set<() => void>();
   private stopWatching: (() => void) | null = null;
@@ -251,7 +253,7 @@ export class VaultRepository implements WorkspaceRepository {
       // files in the attachments folder for ever
       if (before) {
         ops.push({ op: 'delete', path: this.historyPath(id) });
-        this.history.delete(id);
+        this.history.delete(this.historyPath(id));
       }
     }
     ops.push(...planMoves(previous, next));
@@ -361,7 +363,7 @@ export class VaultRepository implements WorkspaceRepository {
       if (
         state.pages[id]?.encrypted &&
         this.layout.has(id) &&
-        !this.history.get(id)?.length &&
+        !this.history.get(this.historyPath(id))?.length &&
         !this.historyCleared.has(id)
       ) {
         ops.push({ op: 'delete', path: this.historyPath(id) });
@@ -685,18 +687,22 @@ export class VaultRepository implements WorkspaceRepository {
     return `${HISTORY_DIR}/${pageId}.json`;
   }
 
-  private async historyOf(pageId: PageId): Promise<Snapshot[]> {
-    const cached = this.history.get(pageId);
+  private async historyOf(pageId: PageId, path = this.historyPath(pageId)): Promise<Snapshot[]> {
+    const cached = this.history.get(path);
     if (cached) return cached;
     // patrol 1412 B2: a missing history file is an empty history;
     // a present-but-unreadable one (corrupt JSON, wrong shape,
     // malformed snapshot) throws, so carrier callers fail closed
     // instead of scanning an empty set. Not cached on failure.
-    const text = await this.bridge.readText(this.historyPath(pageId));
-    if (!text) {
-      this.history.set(pageId, []);
+    // patrol 1452 B2: null is missing, "" is present-but-empty (a
+    // sync placeholder / external truncation) — the empty string
+    // threw nowhere and cached as an empty history
+    const text = await this.bridge.readText(path);
+    if (text === null) {
+      this.history.set(path, []);
       return [];
     }
+    if (text === '') throw new Error(`Page history for ${pageId} is unreadable.`);
     const raw: unknown = JSON.parse(text);
     if (
       !raw ||
@@ -750,7 +756,7 @@ export class VaultRepository implements WorkspaceRepository {
               : {}),
         };
       });
-    this.history.set(pageId, list);
+    this.history.set(path, list);
     return list;
   }
 
@@ -776,7 +782,7 @@ export class VaultRepository implements WorkspaceRepository {
   ): Promise<Record<string, string>> {
     const key = await newPageKey(password);
     this.keys.set(id, key);
-    this.history.set(id, []);
+    this.history.set(this.historyPath(id), []);
     this.historyCleared.delete(id);
     const live = state ?? this.currentState() ?? this.lastState;
     if (!live?.pages[id]) return {};
@@ -1023,8 +1029,22 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   private writeHistory(pageId: PageId, kept: Snapshot[]): VaultOp {
-    this.history.set(pageId, kept);
-    const text = JSON.stringify({ version: 1, snapshots: kept.map(({ pageId: _pageId, ...rest }) => rest) });
+    // patrol 1452 P2: bound tags on the write side too — read-back
+    // already drops filler past 512 and any tag past 128 chars
+    // (losing the stamp with it), so writing unbounded only bloats
+    // the history file toward the MCP size cap. The stamp survives
+    // boundedSnapshotTags; truncating a long tag preserves more
+    // than the read side's drop-the-field rule would.
+    const bounded = kept.map((snapshot) =>
+      snapshot.tags
+        ? { ...snapshot, tags: boundedSnapshotTags(snapshot.tags).map((tag) => tag.slice(0, 128)) }
+        : snapshot,
+    );
+    this.history.set(this.historyPath(pageId), bounded);
+    const text = JSON.stringify({
+      version: 1,
+      snapshots: bounded.map(({ pageId: _pageId, ...rest }) => rest),
+    });
     return { op: 'write', path: this.historyPath(pageId), text };
   }
 
@@ -1084,7 +1104,9 @@ export class VaultRepository implements WorkspaceRepository {
     const all: Snapshot[] = [];
     for (const file of files) {
       const id = basename(stripExtension(file.path));
-      all.push(...(await this.historyOf(id)));
+      // read the file that is actually there: gone.JSON is history
+      // too, and historyOf(id) alone would look for gone.json
+      all.push(...(await this.historyOf(id, file.path)));
     }
     return all;
   }

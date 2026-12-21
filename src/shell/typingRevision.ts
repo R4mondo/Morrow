@@ -110,43 +110,57 @@ export function applyRevisionDecision(
   // marker wording that only appears in the decided text itself
   // (typed literally, escaped in the marked text) — remaining must
   // have been a revision of the pre-decision marked text
-  const markedIds = new Set(
-    parseRevisions(state.marked ?? '')
-      .filter((rev) => !rev.idSynthetic)
-      .map((rev) => rev.id),
-  );
-  // patrol 1412 P1: deduct decided revisions by count, not by id
-  // set — two revisions sharing an id, deciding one must keep the
-  // other pending or the sidecar desyncs and reopen drops both
-  // parseRevisions renames a duplicate id to `id#2`, so count by
-  // base id on both sides; the emitted remaining ids are the ones
-  // parseRevisions(next) yields, keeping sidecar/marked coherent
+  // patrol 1412 P1: deduct decided revisions one instance at a
+  // time, not by id set — two revisions sharing an id, deciding
+  // one must keep the other pending or the sidecar desyncs and
+  // reopen drops both. patrol 1452 P1: counting by base id let a
+  // NEW same-id revision inserted into `next` before the true
+  // remaining eat its keep slot (persisted ids/from/to described
+  // the new revision, marked parsed to different ids, reopen
+  // coherence dropped the pair). Match remaining against the
+  // undecided marked revisions by content instead; a revision in
+  // `next` that corresponds to no undecided marked revision makes
+  // the whole decision refuse (state untouched, still coherent)
+  // rather than persist a record that disowns part of its markup.
+  // parseRevisions renames a duplicate id to `id#2`, so compare
+  // base ids; emitted remaining ids are parseRevisions(next)'s.
   const baseId = (id: string) => id.replace(/#\d+$/, '');
-  const keepCounts = new Map<string, number>();
-  for (const rev of parseRevisions(state.marked ?? '')) {
-    if (!rev.idSynthetic) {
-      const base = baseId(rev.id);
-      keepCounts.set(base, (keepCounts.get(base) ?? 0) + 1);
+  const markedRevs = parseRevisions(state.marked ?? '').filter((rev) => !rev.idSynthetic);
+  const decided = new Set<number>();
+  for (const id of event.revisionIds) {
+    let at = markedRevs.findIndex((rev, i) => !decided.has(i) && rev.id === id);
+    if (at === -1)
+      at = markedRevs.findIndex((rev, i) => !decided.has(i) && baseId(rev.id) === baseId(id));
+    if (at !== -1) decided.add(at);
+  }
+  const pool = markedRevs.filter((_rev, i) => !decided.has(i));
+  const remaining: typeof markedRevs = [];
+  let unmatched = false;
+  for (const rev of parseRevisions(next)) {
+    if (rev.idSynthetic) continue;
+    const at = pool.findIndex(
+      (marked) =>
+        baseId(marked.id) === baseId(rev.id) &&
+        marked.kind === rev.kind &&
+        (marked.deleted ?? '') === (rev.deleted ?? '') &&
+        (marked.inserted ?? '') === (rev.inserted ?? '') &&
+        marked.author === rev.author &&
+        marked.ts === rev.ts &&
+        marked.source === rev.source &&
+        marked.note === rev.note,
+    );
+    if (at === -1) unmatched = true;
+    else {
+      pool.splice(at, 1);
+      remaining.push(rev);
     }
   }
-  for (const id of event.revisionIds) {
-    const base = baseId(id);
-    keepCounts.set(base, Math.max(0, (keepCounts.get(base) ?? 0) - 1));
-  }
-  const markedBaseIds = new Set([...markedIds].map(baseId));
-  const remaining = parseRevisions(next).filter((rev) => {
-    if (rev.idSynthetic || !markedBaseIds.has(baseId(rev.id))) return false;
-    const base = baseId(rev.id);
-    const keep = keepCounts.get(base) ?? 0;
-    if (keep <= 0) return false;
-    keepCounts.set(base, keep - 1);
-    return true;
-  });
   if (remaining.length === 0) {
     return pendingIds.every((id) => event.revisionIds.includes(id))
       ? { action: 'resolve', target: next }
       : { action: 'ignore' };
   }
+  if (unmatched) return { action: 'ignore' };
   return {
     action: 'persist',
     state: {

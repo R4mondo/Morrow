@@ -138,7 +138,21 @@ export class MemoryVault implements VaultBridge {
     }
   }
 
+  // patrol 1452 B2: mirror the desktop bridge contract — only a
+  // genuinely missing path is null/empty; a path through (or at) a
+  // plain file where a directory is expected, or a directory read
+  // as text, is an error the caller must not read as "no history"
+  private assertNotThroughFile(path: string): void {
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const ancestor = parts.slice(0, i).join('/');
+      if (this.files.has(ancestor)) throw new Error(`${ancestor} is not a directory`);
+    }
+  }
+
   async readText(path: string): Promise<string | null> {
+    this.assertNotThroughFile(path);
+    if (this.dirs.has(path) && !this.files.has(path)) throw new Error(`${path} is a directory`);
     return this.text(path) ?? null;
   }
 
@@ -163,6 +177,8 @@ export class MemoryVault implements VaultBridge {
   }
 
   async listFiles(dir: string): Promise<VaultFileInfo[]> {
+    this.assertNotThroughFile(dir);
+    if (this.files.has(dir)) throw new Error(`${dir} is not a directory`);
     return [...this.files]
       .filter(([path]) => path.startsWith(`${dir}/`))
       .map(([path, data]) => ({

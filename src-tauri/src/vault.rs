@@ -844,8 +844,14 @@ pub fn apply(ops: Value) -> Vec<Value> {
 
 pub fn read_text(relative: &str) -> Result<Option<String>> {
     let absolute = resolve(relative)?;
-    if fs::metadata(&absolute).is_err() {
-        return Ok(None);
+    // patrol 1452 B2: only a genuinely missing file is None — any
+    // other metadata failure (permissions, a plain file where a
+    // directory belongs) is an error, or the repository's
+    // fail-closed history handling never sees it on desktop
+    match fs::metadata(&absolute) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(err(error)),
     }
     check_real_self(&absolute)?;
     let (text, invalid_utf8) = read_text_or_none(&absolute)?;
@@ -893,8 +899,13 @@ pub fn path_exists(relative: &str) -> Result<bool> {
 pub fn list(relative: &str) -> Result<Vec<Value>> {
     let (root, _) = roots()?;
     let dir = resolve_in(&root, relative)?;
-    if fs::metadata(&dir).is_err() {
-        return Ok(Vec::new());
+    // patrol 1452 B2: only a genuinely missing directory lists as
+    // empty; other metadata/read_dir/entry failures are errors, or
+    // an unreadable .morrow/history scans as an empty history set
+    match fs::metadata(&dir) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(err(error)),
     }
     check_real_self(&dir)?;
     let mut result = Vec::new();
@@ -903,12 +914,22 @@ pub fn list(relative: &str) -> Result<Vec<Value>> {
         if depth > 16 {
             continue;
         }
-        let Ok(entries) = fs::read_dir(&current) else {
-            continue;
+        let entries = match fs::read_dir(&current) {
+            Ok(entries) => entries,
+            // vanished between metadata and read_dir: missing, not unreadable
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(err(error)),
         };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(err(error)),
+            };
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(err(error)),
             };
             if entry.file_name().to_string_lossy().contains(TEMP_MARK) || kind.is_symlink() {
                 continue;
@@ -916,12 +937,14 @@ pub fn list(relative: &str) -> Result<Vec<Value>> {
             if kind.is_dir() {
                 stack.push((entry.path(), depth + 1));
             } else if kind.is_file() {
-                if let Ok(info) = entry.metadata() {
-                    result.push(json!({
+                match entry.metadata() {
+                    Ok(info) => result.push(json!({
                         "path": to_relative(&root, &entry.path()),
                         "size": info.len(),
                         "mtime": millis(info.modified()),
-                    }));
+                    })),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(err(error)),
                 }
             }
         }
@@ -2465,6 +2488,13 @@ mod tests {
         ]));
         assert_eq!(ok[0]["ok"], json!(true));
         assert_eq!(fs::read_to_string(vault.join("note.md")).unwrap(), "inside2");
+        // patrol 1452 B2: missing is None/empty, a plain file where a
+        // directory belongs is an error on both bridge reads
+        assert_eq!(read_text("missing.md").unwrap(), None);
+        assert!(list("missing-dir").unwrap().is_empty());
+        fs::write(vault.join("plain"), "not a directory").unwrap();
+        assert!(read_text("plain/history.json").is_err());
+        assert!(list("plain").is_err());
         close();
         let _ = fs::remove_dir_all(&base);
     }

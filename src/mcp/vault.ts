@@ -751,12 +751,17 @@ export class McpVaultManager {
     // unreadable history and fails closed, never an empty set
     const missing = (error: unknown) =>
       (error as NodeJS.ErrnoException)?.code === 'ENOENT';
-    const linked = await lstat(path.join(this.vaultPath, MORROW_DIR))
-      .then((info) => info.isSymbolicLink())
-      .catch((error: unknown) => (missing(error) ? false : true));
-    if (linked) {
-      this.historyUnavailable = true;
-      return;
+    // patrol 1452 P1: the history subdir itself too — a symlink to
+    // an empty directory scanned as "no history" while .morrow as a
+    // symlink was refused; same口径 for both components
+    for (const component of [path.join(this.vaultPath, MORROW_DIR), dir]) {
+      const linked = await lstat(component)
+        .then((info) => info.isSymbolicLink())
+        .catch((error: unknown) => (missing(error) ? false : true));
+      if (linked) {
+        this.historyUnavailable = true;
+        return;
+      }
     }
     const entries = await readdir(dir).catch((error: unknown) => {
       if (missing(error)) return null;
@@ -764,7 +769,8 @@ export class McpVaultManager {
       return null;
     });
     if (entries === null) return; // no history yet, or unavailable above
-    const files = entries.filter((name) => name.endsWith('.json'));
+    // patrol 1452 P2: gone.JSON is a history file too
+    const files = entries.filter((name) => name.toLowerCase().endsWith('.json'));
     if (files.length > 5_000) {
       this.historyUnavailable = true;
       return;
