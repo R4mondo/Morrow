@@ -150,7 +150,8 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
           const ours =
             local[action.path] === undefined ? null : await vault.readSynced(action.path);
           const localText = ours === null ? null : decodeText(ours);
-          if (!guardSyncDelete(action.path, localText)) {
+          // C3: exists-but-unreadable must not read as "nothing here"
+          if (!guardSyncDelete(action.path, localText, local[action.path] !== undefined)) {
             refuse();
             continue;
           }
@@ -172,7 +173,14 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
           continue;
         }
         let data = file.data;
-        if (action.path.toLowerCase().endsWith('.md')) {
+        if (!action.path.toLowerCase().endsWith('.md')) {
+          // C3: non-page files are gated by kind before any write —
+          // canvas/attachment/bookkeeping overwrites never land
+          if (guardIncomingSyncFile(action.path, '', null).action === 'withhold') {
+            refuse();
+            continue;
+          }
+        } else {
           // S4: stamps are gated on the bytes before anything is
           // written — downgrades quarantine on disk, plaintext never
           // replaces ciphertext, synthetic/claim never copy

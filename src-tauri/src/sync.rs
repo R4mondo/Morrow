@@ -78,6 +78,32 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 static LISTENING_PORT: AtomicU16 = AtomicU16::new(PORT);
 type Listener = Box<dyn Fn(Value) + Send>;
 static NOTIFY: Mutex<Option<Listener>> = Mutex::new(None);
+// C2: when each peer's manifest exchange was disclosure-recorded on
+// this computer; file serving inside that window rides on the
+// manifest intent line, a get outside it records its own line first
+static MANIFEST_RECORDED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+const MANIFEST_RECORD_WINDOW_MS: u64 = 10 * 60 * 1000;
+
+fn manifest_recorded_recently(peer_id: &str) -> bool {
+    let now = paths::now_ms();
+    MANIFEST_RECORDED
+        .lock()
+        .map(|guard| {
+            guard
+                .as_ref()
+                .and_then(|map| map.get(peer_id))
+                .is_some_and(|at| now.saturating_sub(*at) < MANIFEST_RECORD_WINDOW_MS)
+        })
+        .unwrap_or(false)
+}
+
+fn note_manifest_recorded(peer_id: &str) {
+    if let Ok(mut guard) = MANIFEST_RECORDED.lock() {
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(peer_id.to_string(), paths::now_ms());
+    }
+}
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut guard = STATE.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -359,8 +385,16 @@ fn handle(mut request: tiny_http::Request) {
                 if payload["vaultId"] != vault["id"] {
                     json!({ "error": "different vault" })
                 } else {
-                    // what this computer leaves out, so the other one doesn't take it as deleted
-                    json!({ "manifest": vault::manifest()?, "ignore": vault::ignore_text() })
+                    // C2: the peer sees only what the gate would serve,
+                    // and the exchange is disclosure-recorded here
+                    // (counts only) before the list leaves
+                    let (manifest, withheld) = vault::peer_manifest()?;
+                    vault::record_sync_egress(&format!(
+                        "LAN sync manifest served to paired peer: {} files listed, {withheld} withheld by classification gate (paths withheld)",
+                        manifest.len()
+                    ))?;
+                    note_manifest_recorded(&peer.id);
+                    json!({ "manifest": manifest, "ignore": vault::ignore_text() })
                 }
             }
             "get" => {
@@ -369,9 +403,21 @@ fn handle(mut request: tiny_http::Request) {
                     Some(path)
                         if payload["vaultId"] == vault["id"] && vault::is_synced_path(path) =>
                     {
-                        // S4: classification-gated egress, see vault.rs
+                        // S4: classification-gated egress, see vault.rs.
+                        // C2: a served file outside a just-recorded
+                        // manifest exchange records its own line first;
+                        // if recording fails the file is withheld
                         let (data, withheld) = vault::peer_file_base64(path);
-                        json!({ "data": data, "withheld": withheld })
+                        if data.is_some() && !manifest_recorded_recently(&peer.id) {
+                            match vault::record_sync_egress(
+                                "LAN sync file served to paired peer: 1 file (path withheld)",
+                            ) {
+                                Ok(()) => json!({ "data": data, "withheld": withheld }),
+                                Err(_) => json!({ "data": Value::Null, "withheld": true }),
+                            }
+                        } else {
+                            json!({ "data": data, "withheld": withheld })
+                        }
                     }
                     _ => json!({ "error": "not allowed" }),
                 }

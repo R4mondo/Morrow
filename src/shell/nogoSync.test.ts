@@ -139,11 +139,33 @@ describe('S4 inbound LAN sync gate', () => {
     expect(guardIncomingSyncFile('Notes/A.md', forged, encrypted).action).toBe('withhold');
   });
 
-  it('non-page files pass through the stamp gate untouched', () => {
-    expect(guardIncomingSyncFile('attachments/x.pdf', 'bytes', null)).toEqual({
-      action: 'write',
-      text: 'bytes',
-    });
+  it('shared bookkeeping still crosses; unstamped content does not (C3)', () => {
+    // the outbound gate only ever serves L<3 pages, ciphertext and
+    // this shared bookkeeping — inbound mirrors it, so a peer (old or
+    // compromised) cannot overwrite a canvas, the registry, flashcard
+    // progress or an attachment whole-file
+    for (const path of [
+      '.morrowignore',
+      '.morrow/property-types.json',
+      '.morrow/tag-colors.json',
+      '.morrow/sidebar-sections.json',
+      '.morrow/emoji/cat.png',
+    ])
+      expect(guardIncomingSyncFile(path, 'bytes', null).action, path).toBe('write');
+    for (const path of [
+      'Board.canvas',
+      '.morrow/workspace.json',
+      '.morrow/review.json',
+      '.morrow/calendars.json',
+      '.morrow/whoop-disclosure.jsonl',
+      'attachments/x.pdf',
+      '.trash/Old.md',
+    ]) {
+      expect(guardIncomingSyncFile(path, 'peer bytes', null).action, path).toBe('withhold');
+      expect(guardIncomingSyncFile(path, 'peer bytes', 'local bytes').action, path).toBe(
+        'withhold',
+      );
+    }
   });
 });
 
@@ -155,8 +177,26 @@ describe('S4 sync delete gate', () => {
     expect(guardSyncDelete('Notes/A.canvas', '{"nodes":[]}')).toBe(false);
   });
 
-  it('low-level page and attachment deletions still propagate', () => {
-    expect(guardSyncDelete('Notes/A.md', page('classification: L1'))).toBe(true);
-    expect(guardSyncDelete('attachments/x.pdf', null)).toBe(true);
+  it('low-level page deletions still propagate', () => {
+    expect(guardSyncDelete('Notes/A.md', page('classification: L1'), true)).toBe(true);
+    expect(guardSyncDelete('.morrow/tag-colors.json', null, true)).toBe(true);
+  });
+
+  it('C3: a local file that exists but cannot be read is never deleted by a peer', () => {
+    // readSynced failure / non-UTF-8 used to arrive as local=null and
+    // read as "nothing here", so the peer deletion deleted an L3 page
+    expect(guardSyncDelete('Notes/A.md', null, true)).toBe(false);
+    expect(guardSyncDelete('Notes/A.md', null, false)).toBe(true);
+  });
+
+  it('C2/C3: withheld kinds never delete locally when the peer manifest omits them', () => {
+    // the peer manifest is gate-filtered now, so attachments, canvas,
+    // trash and bookkeeping look "deleted there" every sync — the
+    // delete gate must not act on that absence
+    expect(guardSyncDelete('attachments/x.pdf', null, true)).toBe(false);
+    expect(guardSyncDelete('Board.canvas', '{"nodes":[]}', true)).toBe(false);
+    expect(guardSyncDelete('.trash/Old.md', page('classification: L1'), true)).toBe(false);
+    expect(guardSyncDelete('.morrow/workspace.json', '{}', true)).toBe(false);
+    expect(guardSyncDelete('.morrow/review.json', '{}', true)).toBe(false);
   });
 });

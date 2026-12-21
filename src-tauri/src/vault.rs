@@ -249,13 +249,26 @@ pub fn chooser_start(start: Option<String>) -> PathBuf {
         .unwrap_or_else(paths::documents_dir)
 }
 
-// S4: a vault copied into a cloud folder must not carry the plain
-// text history package (or the pending-revision sidecar) with it —
-// the cloud app would upload every kept old version wholesale. They
-// stay on this computer; the copy starts a fresh history there.
+// S4+C4: a vault copied into a cloud folder must not carry the
+// plain text history package, the trash, the disclosure log or
+// other per-computer bookkeeping with it — the cloud app would
+// upload every kept old version, deleted page and disclosure line
+// wholesale. They stay on this computer; the copy starts fresh
+// there. What does copy (pages, attachments, registry) uploads as
+// plain files, which the copy confirmation says out loud.
 fn copy_excluded(relative: &Path) -> bool {
-    relative == Path::new(".morrow/history")
-        || relative == Path::new(".morrow/whoop-revisions.json")
+    [
+        ".trash",
+        ".morrow/history",
+        ".morrow/whoop-revisions.json",
+        ".morrow/whoop-disclosure.jsonl",
+        ".morrow/whoop-disclosure-anchor.json",
+        ".morrow/recent.json",
+        ".morrow/calendars.json",
+        ".morrow/favorites.json",
+    ]
+    .iter()
+    .any(|excluded| relative == Path::new(excluded))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -290,7 +303,7 @@ fn copy_tree_at(from: &Path, to: &Path, relative: &Path) -> std::io::Result<()> 
 }
 
 // copies the open vault into another folder such as a cloud app's, and returns the copy.
-// page history and the revision sidecar stay behind (copy_excluded)
+// history, trash and the disclosure log stay behind (copy_excluded)
 pub fn copy_into(parent: &str) -> Value {
     let Some(root) = current() else {
         return json!({ "ok": false, "error": "No vault is open." });
@@ -1177,6 +1190,191 @@ pub fn synced_file_base64(relative: &str) -> Option<String> {
     read_bytes(relative).map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+// the only non-page files a peer may receive, mirrored inbound by
+// isSharedBookkeeping in src/core/syncGate.ts
+fn shared_bookkeeping(relative: &str) -> bool {
+    relative == IGNORE_FILE
+        || matches!(
+            relative,
+            ".morrow/property-types.json"
+                | ".morrow/tag-colors.json"
+                | ".morrow/sidebar-sections.json"
+        )
+        || relative.starts_with(".morrow/emoji/")
+}
+
+// C2: the manifest a peer sees is gate-filtered like the files
+// themselves — withheld paths and hashes (L3 titles, trash,
+// bookkeeping) are never enumerated. The count of withheld entries
+// is reported so the exchange can be disclosure-recorded; the
+// puller's delete gate refuses withheld kinds, so their absence
+// from this manifest never deletes the local copy.
+pub fn peer_manifest() -> Result<(serde_json::Map<String, Value>, usize)> {
+    let full = manifest()?;
+    let total = full.len();
+    let mut filtered = serde_json::Map::new();
+    for (path, hash) in full {
+        if peer_may_receive_path(&path) {
+            filtered.insert(path, hash);
+        }
+    }
+    let withheld = total - filtered.len();
+    Ok((filtered, withheld))
+}
+
+fn peer_may_receive_path(relative: &str) -> bool {
+    if shared_bookkeeping(relative) {
+        return true;
+    }
+    if relative.to_lowercase().starts_with(".trash/")
+        || !relative.to_lowercase().ends_with(".md")
+    {
+        return false;
+    }
+    let Some(bytes) = read_bytes(relative) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    peer_may_receive_page(text)
+}
+
+// C2: serving a peer is egress and is disclosure-recorded on this
+// computer before anything is sent, in the same hash-chained log
+// the shell appends to (.morrow/whoop-disclosure.jsonl + anchor).
+// Counts only, never paths or titles. A broken, truncated or
+// unanchored log refuses the serving instead of going unrecorded.
+// The chain is fully re-verified here; the one-line anchor-lag
+// crash window the TS log heals is accepted the same way.
+static SYNC_EGRESS_LOCK: Mutex<()> = Mutex::new(());
+
+fn iso_now() -> String {
+    let ms = paths::now_ms();
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let day_secs = secs.rem_euclid(86_400);
+    // civil-from-days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        day_secs / 3600,
+        (day_secs % 3600) / 60,
+        day_secs % 60,
+        ms % 1000
+    )
+}
+
+pub fn record_sync_egress(summary: &str) -> Result<()> {
+    use std::io::Write;
+    let _guard = SYNC_EGRESS_LOCK
+        .lock()
+        .map_err(|_| "disclosure log lock poisoned".to_string())?;
+    let root = current().ok_or_else(|| "No vault is open.".to_string())?;
+    let dir = root.join(".morrow");
+    fs::create_dir_all(&dir).map_err(err)?;
+    let log_path = dir.join("whoop-disclosure.jsonl");
+    let anchor_path = dir.join("whoop-disclosure-anchor.json");
+    // a planted .morrow link must not redirect the log outside
+    check_real(&log_path)?;
+    check_write_target(&log_path)?;
+    let existing = fs::read_to_string(&log_path).unwrap_or_default();
+    let mut prev = "GENESIS".to_string();
+    let mut second_last = "GENESIS".to_string();
+    let mut count = 0usize;
+    for line in existing.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let entry: Value = serde_json::from_str(line)
+            .map_err(|_| "Disclosure log is unreadable; refusing to serve.".to_string())?;
+        count += 1;
+        let seq = entry["seq"].as_u64().unwrap_or(0);
+        let hash = entry["hash"].as_str().unwrap_or_default().to_string();
+        let input = serde_json::to_string(&json!([
+            seq,
+            entry["ts"].as_str().unwrap_or_default(),
+            entry["actor"].as_str().unwrap_or_default(),
+            entry["kind"].as_str().unwrap_or_default(),
+            entry["summary"].as_str().unwrap_or_default(),
+            entry["prev"].as_str().unwrap_or_default()
+        ]))
+        .map_err(err)?;
+        if seq != count as u64
+            || entry["prev"].as_str() != Some(prev.as_str())
+            || hash != hex(&Sha256::digest(input.as_bytes()))
+        {
+            return Err("Disclosure log chain is broken; refusing to serve.".to_string());
+        }
+        second_last = prev;
+        prev = hash;
+    }
+    let anchor_text = fs::read_to_string(&anchor_path).ok();
+    match anchor_text {
+        None => {
+            if count > 0 {
+                return Err(
+                    "Disclosure log anchor is missing; refusing to serve.".to_string()
+                );
+            }
+        }
+        Some(text) => {
+            let anchor: Value = serde_json::from_str(&text)
+                .map_err(|_| "Disclosure log anchor is unreadable; refusing to serve.".to_string())?;
+            let seq = anchor["seq"].as_u64().unwrap_or(u64::MAX);
+            let hash = anchor["hash"].as_str().unwrap_or_default();
+            let ok = (seq == count as u64 && hash == prev)
+                || (count > 0 && seq == (count - 1) as u64 && hash == second_last);
+            if !ok {
+                return Err("Disclosure log chain is broken; refusing to serve.".to_string());
+            }
+        }
+    }
+    let entry = json!({
+        "seq": count + 1,
+        "ts": iso_now(),
+        "actor": "system",
+        "kind": "sync-egress",
+        "summary": summary,
+        "prev": prev,
+    });
+    let input = serde_json::to_string(&json!([
+        count + 1,
+        entry["ts"].as_str().unwrap_or_default(),
+        "system",
+        "sync-egress",
+        summary,
+        entry["prev"].as_str().unwrap_or_default()
+    ]))
+    .map_err(err)?;
+    let hash = hex(&Sha256::digest(input.as_bytes()));
+    let mut line = entry;
+    line["hash"] = Value::String(hash.clone());
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(err)?;
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        file.write_all(b"\n").map_err(err)?;
+    }
+    file.write_all(format!("{line}\n").as_bytes()).map_err(err)?;
+    file.sync_all().map_err(err)?;
+    write_atomic(
+        &anchor_path,
+        format!("{{\"seq\":{},\"hash\":\"{hash}\"}}\n", count + 1).as_bytes(),
+    )
+}
+
 // S4 (0322+0522): serving a paired peer is egress, so it is
 // classification-gated like every other channel: a plaintext page at
 // L3 (every unmarked page) never leaves this computer, an encrypted
@@ -1190,21 +1388,17 @@ pub fn peer_file_base64(relative: &str) -> (Option<String>, bool) {
     if !is_synced_path(relative) {
         return (None, false);
     }
-    let shared_bookkeeping = relative == IGNORE_FILE
-        || matches!(
-            relative,
-            ".morrow/property-types.json"
-                | ".morrow/tag-colors.json"
-                | ".morrow/sidebar-sections.json"
-        )
-        || relative.starts_with(".morrow/emoji/");
-    if !shared_bookkeeping && !relative.to_lowercase().ends_with(".md") {
+    let shared = shared_bookkeeping(relative);
+    if relative.to_lowercase().starts_with(".trash/") {
+        return (None, true);
+    }
+    if !shared && !relative.to_lowercase().ends_with(".md") {
         return (None, true);
     }
     let Some(bytes) = read_bytes(relative) else {
         return (None, false);
     };
-    if !shared_bookkeeping {
+    if !shared {
         let Ok(text) = std::str::from_utf8(&bytes) else {
             return (None, true);
         };
@@ -1221,11 +1415,55 @@ pub fn peer_file_base64(relative: &str) -> (Option<String>, bool) {
 // encrypted ciphertext, or a plaintext page explicitly below L3.
 // Duplicate stamp keys resolve to the highest level, an unparseable
 // classification fails closed at L3, and no stamp means L3.
+//
+// C1: this scanner is not a YAML parser, so it fails closed on every
+// stamp construct it cannot judge exactly — quoted keys are judged
+// as the key they name, explicit keys / merge keys / aliases /
+// tab indentation / unclosed frontmatter withhold the page. A
+// hand-written scanner that guesses is how an L3 page leaves.
 fn is_level_tag(token: &str) -> bool {
     let tag = token.trim_matches(|c| c == '"' || c == '\'' || c == '[' || c == ']' || c == '#');
     tag.len() == 2
         && tag[..1].eq_ignore_ascii_case("l")
         && tag[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+fn stamp_key(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim()
+        .to_lowercase()
+}
+
+fn is_stamp_key(key: &str) -> bool {
+    matches!(
+        key,
+        "classification" | "tags" | "tag" | "morrow-encrypted" | "synthetic"
+            | "importedclassificationclaim"
+    )
+}
+
+fn strip_comment(value: &str) -> &str {
+    match value.find(" #") {
+        Some(at) => value[..at].trim_end(),
+        None => value,
+    }
+}
+
+// a block-list item with any anchor/tag prefix removed: `- &a l3`
+// and `- !!str l3` are the tag l3 to a YAML parser
+fn block_item(text: &str) -> &str {
+    let mut rest = strip_comment(text.trim());
+    loop {
+        let Some((first, tail)) = rest.split_once(char::is_whitespace) else {
+            return rest;
+        };
+        if first.starts_with('&') || first.starts_with('!') {
+            rest = tail.trim_start();
+        } else {
+            return rest;
+        }
+    }
 }
 
 fn peer_may_receive_page(text: &str) -> bool {
@@ -1235,7 +1473,14 @@ fn peer_may_receive_page(text: &str) -> bool {
     }
     let mut explicit: Option<u8> = None;
     let mut in_tags = false;
+    let mut in_classification = false;
+    // a stamp key with an empty value whose scalar sits indented on
+    // the next line: `classification:\n  L3`
+    let mut pending_scalar: Option<&str> = None;
+    let mut parent_key: Option<String> = None;
     let mut encrypted_marker = false;
+    let mut ambiguous = false;
+    let mut closed = false;
     let mut body_start = lines.len();
     let mut consider = |token: &str, explicit: &mut Option<u8>| {
         let value = token
@@ -1258,37 +1503,102 @@ fn peer_may_receive_page(text: &str) -> bool {
     for (index, line) in lines.iter().enumerate().skip(1) {
         let trimmed = line.trim();
         if trimmed == "---" || trimmed == "..." {
+            closed = true;
             body_start = index + 1;
             break;
         }
-        if in_tags && trimmed.starts_with("- ") {
-            let tag = trimmed[2..].trim();
-            if is_level_tag(tag) {
-                consider(tag, &mut explicit);
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('\t') {
+            ambiguous = true;
+            continue;
+        }
+        if trimmed == "-" || trimmed.starts_with("- ") {
+            let item = block_item(&trimmed[1..]);
+            if in_tags {
+                if is_level_tag(item) {
+                    consider(item, &mut explicit);
+                }
+            } else if in_classification {
+                consider(item, &mut explicit);
+            }
+            pending_scalar = None;
+            continue;
+        }
+        // an explicit key (`? classification`) is not judged here
+        if trimmed == "?" || trimmed.starts_with("? ") {
+            if is_stamp_key(&stamp_key(trimmed[1..].trim())) {
+                ambiguous = true;
+            }
+            in_tags = false;
+            in_classification = false;
+            pending_scalar = None;
+            parent_key = None;
+            continue;
+        }
+        if line.starts_with(char::is_whitespace) {
+            // indented: a pending stamp scalar, or a nested mapping.
+            // A nested stamp under an ordinary parent is not a page
+            // stamp; one with no parent, or under a stamp, is not
+            // judged exactly and withholds
+            if let Some(kind) = pending_scalar.take() {
+                let value = strip_comment(trimmed);
+                if kind == "classification" {
+                    consider(value, &mut explicit);
+                } else if is_level_tag(value) {
+                    consider(value, &mut explicit);
+                }
+            } else if let Some((key, _)) = trimmed.split_once(':') {
+                if is_stamp_key(&stamp_key(key))
+                    && parent_key
+                        .as_deref()
+                        .is_none_or(|parent| is_stamp_key(parent))
+                {
+                    ambiguous = true;
+                }
             }
             continue;
         }
         in_tags = false;
+        in_classification = false;
+        pending_scalar = None;
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
-        if key.starts_with(char::is_whitespace) {
-            continue;
+        let key = stamp_key(key);
+        if key == "<<" {
+            // a merge key can pull stamps in from an anchor
+            ambiguous = true;
         }
-        match key.trim().to_lowercase().as_str() {
+        parent_key = Some(key.clone());
+        let value = strip_comment(value.trim());
+        match key.as_str() {
             "morrow-encrypted" => {
-                if value.trim() == "aes-256-gcm" {
+                if value.trim_matches(|c| c == '"' || c == '\'') == "aes-256-gcm" {
                     encrypted_marker = true;
                 }
             }
             "classification" => {
-                for token in value.split(',') {
-                    consider(token, &mut explicit);
+                if value.is_empty() {
+                    in_classification = true;
+                    pending_scalar = Some("classification");
+                } else {
+                    for token in value.split(',') {
+                        consider(token, &mut explicit);
+                    }
                 }
             }
             "tags" | "tag" => {
-                if value.trim().is_empty() {
+                if value.is_empty() {
                     in_tags = true;
+                    pending_scalar = Some("tags");
+                } else if value
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .any(|token| token.starts_with('*'))
+                {
+                    // an alias resolves somewhere this scanner cannot see
+                    ambiguous = true;
                 } else {
                     for token in value.split(|c: char| c == ',' || c.is_whitespace()) {
                         let tag = token.trim();
@@ -1300,6 +1610,9 @@ fn peer_may_receive_page(text: &str) -> bool {
             }
             _ => {}
         }
+    }
+    if !closed || ambiguous {
+        return false;
     }
     if encrypted_marker {
         // the marker is file-authored; only the shape encryptPage
@@ -1782,14 +2095,47 @@ mod tests {
         assert!(!peer_may_receive_page(
             "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\n---\nsecret plaintext body!\n"
         ));
+        // C1: quoted/explicit keys, block-tag comments and the other
+        // YAML shapes a line scanner used to miss — each of these is
+        // L3 to a real parser and must not leave as the L1 beside it
+        for text in [
+            "---\n\"classification\": L3\nclassification: L1\n---\nsecret\n",
+            "---\n'classification': L3\nclassification: L1\n---\nsecret\n",
+            "---\n? classification\n: L3\nclassification: L1\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - l3 # matter note\n---\nsecret\n",
+            "---\nclassification: L1\n\"tags\": [l3]\n---\nsecret\n",
+            "---\nclassification:\n  - L3\nclassification: L1\n---\nsecret\n",
+            "---\nclassification:\n  L3\nclassification: L1\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - &a l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags: *shared\n---\nsecret\n",
+            "---\nclassification: L1\n<<: *base\n---\nsecret\n",
+            "---\nclassification: L1\n",
+        ] {
+            assert!(!peer_may_receive_page(text), "served: {text:?}");
+        }
+        // ordinary low pages still serve, comments and all
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1 # open matter\ntags:\n  - l1 # note\n  - matter\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page(
+            "---\ntitle: \"Quoted: title\"\nclassification: L2\nproperties:\n  classification: L3\n---\nbody\n"
+        ));
     }
 
     #[test]
     fn cloud_copy_leaves_history_behind() {
         assert!(copy_excluded(Path::new(".morrow/history")));
         assert!(copy_excluded(Path::new(".morrow/whoop-revisions.json")));
+        // C4: trash, the disclosure log and per-computer bookkeeping
+        // stay behind too
+        assert!(copy_excluded(Path::new(".trash")));
+        assert!(copy_excluded(Path::new(".morrow/whoop-disclosure.jsonl")));
+        assert!(copy_excluded(Path::new(".morrow/whoop-disclosure-anchor.json")));
+        assert!(copy_excluded(Path::new(".morrow/recent.json")));
+        assert!(copy_excluded(Path::new(".morrow/calendars.json")));
         assert!(!copy_excluded(Path::new(".morrow/workspace.json")));
         assert!(!copy_excluded(Path::new("Notes/history")));
+        assert!(!copy_excluded(Path::new("Notes/.trash")));
     }
 
     // one test for the dialog slot: it is process-global, so the cases run

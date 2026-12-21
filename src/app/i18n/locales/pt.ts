@@ -408,7 +408,7 @@ export const pt: TranslationSchema = {
       copyToPicked: 'Numa pasta que eu escolher…',
       cloudTitle: 'Pasta na nuvem',
       cloudHelp:
-        'O aplicativo deles cuida da sincronização; o Morrow nunca se conecta a ele. Tudo na pasta é enviado como arquivos simples, incluindo páginas L3 e sem classificação e o histórico em .morrow. Páginas criptografadas só sobem como texto cifrado.',
+        'O aplicativo deles cuida da sincronização; o Morrow nunca se conecta a ele. Tudo o que for copiado para lá é enviado como arquivos simples, incluindo páginas L3 e sem classificação. O histórico, a lixeira e o registro de divulgação ficam neste computador e não são copiados. Páginas criptografadas só sobem como texto cifrado.',
       syncingThrough: 'Sincronizando via {provider}',
       openSameFolder: 'Abra esta mesma pasta nos seus outros computadores.',
       moveVaultHere: 'Mover cofre para cá',
@@ -419,7 +419,7 @@ export const pt: TranslationSchema = {
       chooseFolder: 'Escolher…',
       moveConfirmTitle: 'Mover este cofre para {where}?',
       moveConfirmBody:
-        'O Morrow copia o cofre para {dir} e o abre de lá. O histórico fica neste computador e não é copiado, mas a partir daí o aplicativo de nuvem envia a pasta inteira como arquivos simples, incluindo páginas L3 e sem classificação; só as criptografadas sobem como texto cifrado. A pasta atual permanece intocada.',
+        'O Morrow copia o cofre para {dir} e o abre de lá. O histórico, a lixeira e o registro de divulgação ficam neste computador e não são copiados, mas a partir daí o aplicativo de nuvem envia a pasta copiada como arquivos simples, incluindo páginas L3 e sem classificação; só as criptografadas sobem como texto cifrado. A pasta atual permanece intocada.',
       copyAndOpenButton: 'Copiar e abrir',
       thatFolder: 'essa pasta',
     },
@@ -1403,7 +1403,7 @@ export const pt: TranslationSchema = {
     notUsed: 'Não usado em nenhuma página',
     locked: 'Anexo bloqueado',
     lockedBody:
-      'Oculto enquanto uma página criptografada está bloqueada ou uma página não pode ser lida. Os anexos não são criptografados — apenas o arquivo da página — então o Morrow os oculta aqui.',
+      'Oculto enquanto uma página criptografada está bloqueada ou uma página não pode ser lida. Anexos adicionados enquanto uma página está criptografada também são criptografados; anexos antigos não são criptografados.',
     usedByVersion: 'Usado por uma versão da página',
     inTrash: 'na lixeira',
     delete: 'Excluir arquivo',
@@ -1753,7 +1753,7 @@ export const pt: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. Anexos e capas não são criptografados: ficam como arquivos comuns no cofre, ocultos nas listagens enquanto a página está bloqueada, mas legíveis para quem acessa a pasta. {warning}',
+      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. Anexos adicionados enquanto a página está criptografada são criptografados com ela; anexos que já estavam no cofre não são criptografados e ficam como arquivos comuns legíveis para quem acessa a pasta. {warning}',
     tooShort: 'Use pelo menos {count} caracteres.',
     encrypt: 'Criptografar',
     encrypting: 'Criptografando…',

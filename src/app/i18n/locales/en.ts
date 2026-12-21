@@ -403,7 +403,7 @@ export const en = {
       copyToPicked: 'In a folder I pick…',
       cloudTitle: 'Cloud folder',
       cloudHelp:
-        'Their app does the syncing, Morrow never connects to it. Everything in the folder uploads to them as plain files — including L3 and unmarked pages and the page history kept in .morrow. Encrypted pages upload only as ciphertext.',
+        'Their app does the syncing, Morrow never connects to it. Everything copied there uploads to them as plain files — including L3 and unmarked pages. Page history, the trash and the disclosure log stay on this computer and are not copied. Encrypted pages upload only as ciphertext.',
       syncingThrough: 'Syncing through {provider}',
       openSameFolder: 'Open this same folder on your other computers.',
       moveVaultHere: 'Move vault here',
@@ -414,7 +414,7 @@ export const en = {
       chooseFolder: 'Choose…',
       moveConfirmTitle: 'Move this vault to {where}?',
       moveConfirmBody:
-        'Morrow copies the vault into {dir} and opens it from there. Page history stays on this computer and is not copied, but from then on the cloud app uploads the whole folder as plain files — L3 and unmarked pages included; only encrypted pages upload as ciphertext. The current folder stays as it is.',
+        'Morrow copies the vault into {dir} and opens it from there. Page history, the trash and the disclosure log stay on this computer and are not copied, but from then on the cloud app uploads the copied folder as plain files — L3 and unmarked pages included; only encrypted pages upload as ciphertext. The current folder stays as it is.',
       copyAndOpenButton: 'Copy and open',
       thatFolder: 'that folder',
     },
@@ -1395,7 +1395,7 @@ export const en = {
     notUsed: 'Not used in any page',
     locked: 'Locked attachment',
     lockedBody:
-      'Hidden while an encrypted page is locked or a page cannot be read. Attachments are not encrypted — only the page file is.',
+      'Hidden while an encrypted page is locked or a page cannot be read. Attachments added while a page is encrypted are encrypted too; older attachments are not encrypted.',
     usedByVersion: 'Used by a page version',
     inTrash: 'in the trash',
     delete: 'Delete file',
@@ -1740,7 +1740,7 @@ export const en = {
   },
   encrypt: {
     explain:
-      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. Attachments and cover pictures are not encrypted: they stay as plain files in the vault, hidden in file listings while the page is locked but readable by anyone with access to the vault folder. {warning}",
+      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. Attachments added while the page is encrypted are encrypted with it; attachments already in the vault are not encrypted and stay plain files readable by anyone with access to the vault folder. {warning}",
     tooShort: 'Use at least {count} characters.',
     encrypt: 'Encrypt',
     encrypting: 'Encrypting…',

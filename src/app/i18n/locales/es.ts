@@ -407,7 +407,7 @@ export const es: TranslationSchema = {
       copyToPicked: 'En una carpeta que elija…',
       cloudTitle: 'Carpeta en la nube',
       cloudHelp:
-        'Su propia aplicación se encarga de sincronizar; Morrow nunca se conecta a ella. Todo lo que hay en la carpeta se sube como archivos planos, incluidas las páginas L3 y sin clasificar y el historial en .morrow. Las páginas cifradas solo suben como texto cifrado.',
+        'Su propia aplicación se encarga de sincronizar; Morrow nunca se conecta a ella. Todo lo copiado allí se sube como archivos planos, incluidas las páginas L3 y sin clasificar. El historial, la papelera y el registro de divulgación se quedan en este ordenador y no se copian. Las páginas cifradas solo suben como texto cifrado.',
       syncingThrough: 'Sincronizando mediante {provider}',
       openSameFolder: 'Abre esta misma carpeta en tus otros ordenadores.',
       moveVaultHere: 'Mover bóveda aquí',
@@ -418,7 +418,7 @@ export const es: TranslationSchema = {
       chooseFolder: 'Elegir…',
       moveConfirmTitle: '¿Mover esta bóveda a {where}?',
       moveConfirmBody:
-        'Morrow copia la bóveda en {dir} y la abre desde allí. El historial se queda en este ordenador y no se copia, pero desde entonces la aplicación en la nube sube toda la carpeta como archivos planos, incluidas las páginas L3 y sin clasificar; solo las cifradas suben como texto cifrado. La carpeta actual permanece intacta.',
+        'Morrow copia la bóveda en {dir} y la abre desde allí. El historial, la papelera y el registro de divulgación se quedan en este ordenador y no se copian, pero desde entonces la aplicación en la nube sube la carpeta copiada como archivos planos, incluidas las páginas L3 y sin clasificar; solo las cifradas suben como texto cifrado. La carpeta actual permanece intacta.',
       copyAndOpenButton: 'Copiar y abrir',
       thatFolder: 'esa carpeta',
     },
@@ -1401,7 +1401,7 @@ export const es: TranslationSchema = {
     notUsed: 'No se usa en ninguna página',
     locked: 'Adjunto bloqueado',
     lockedBody:
-      'Oculto mientras una página cifrada está bloqueada o una página no se puede leer. Los adjuntos no están cifrados — solo el archivo de la página — así que Morrow los oculta aquí.',
+      'Oculto mientras una página cifrada está bloqueada o una página no se puede leer. Los adjuntos añadidos mientras una página está cifrada también se cifran; los adjuntos antiguos no están cifrados.',
     usedByVersion: 'Usado por una versión de página',
     inTrash: 'en la papelera',
     delete: 'Eliminar archivo',
@@ -1754,7 +1754,7 @@ export const es: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. Los adjuntos y las portadas no están cifrados: quedan como archivos normales en la bóveda, ocultos en los listados mientras la página está bloqueada pero legibles para quien acceda a la carpeta. {warning}',
+      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. Los adjuntos añadidos mientras la página está cifrada se cifran con ella; los adjuntos que ya estaban en la bóveda no están cifrados y quedan como archivos normales legibles para quien acceda a la carpeta. {warning}',
     tooShort: 'Usa al menos {count} caracteres.',
     encrypt: 'Cifrar',
     encrypting: 'Cifrando…',

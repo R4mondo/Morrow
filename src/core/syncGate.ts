@@ -53,7 +53,24 @@ function stampsOf(data: Record<string, unknown> | null): Stamps {
 const effective = (stamps: Stamps): number => stamps.explicit ?? 3;
 
 function isPage(path: string): boolean {
-  return path.toLowerCase().endsWith('.md');
+  return path.toLowerCase().endsWith('.md') && !path.toLowerCase().startsWith('.trash/');
+}
+
+// C3: the only non-page files that may cross LAN sync, mirroring the
+// outbound gate in vault.rs (peer_file_base64). Everything else —
+// canvas, attachments, workspace/review/calendars bookkeeping, the
+// disclosure log — is unstamped content the outbound gate withholds,
+// so inbound withholds it too instead of letting a peer overwrite it
+// whole-file.
+const SHARED_BOOKKEEPING = new Set([
+  '.morrowignore',
+  '.morrow/property-types.json',
+  '.morrow/tag-colors.json',
+  '.morrow/sidebar-sections.json',
+]);
+
+export function isSharedBookkeeping(path: string): boolean {
+  return SHARED_BOOKKEEPING.has(path) || path.startsWith('.morrow/emoji/');
 }
 
 /**
@@ -73,16 +90,19 @@ function isCiphertext(text: string): boolean {
 /**
  * Decide what may be written for one file pulled from a paired peer.
  * `local` is this computer's current text for the path, or null when
- * the file is new here. Non-page files carry no stamps and pass; the
- * outbound gate (vault.rs) is what keeps unstamped content from
- * leaving a peer in the first place.
+ * the file is new here. Non-page files carry no stamps: only shared
+ * bookkeeping passes, the rest is withheld (C3).
  */
 export function guardIncomingSyncFile(
   path: string,
   incoming: string,
   local: string | null,
 ): SyncGateResult {
-  if (!isPage(path)) return { action: 'write', text: incoming };
+  if (!isPage(path)) {
+    return isSharedBookkeeping(path)
+      ? { action: 'write', text: incoming }
+      : { action: 'withhold', reason: 'unstamped content does not cross LAN sync' };
+  }
   const incomingEncrypted = isCiphertext(incoming);
   if (local !== null && isCiphertext(local) && !incomingEncrypted)
     return { action: 'withhold', reason: 'plaintext would replace an encrypted page' };
@@ -140,10 +160,20 @@ export function guardIncomingSyncFile(
  * A peer's deletion propagates only for content that could have left
  * this computer anyway: an encrypted, L3/unmarked or canvas page is
  * never deleted here because another computer deleted its copy.
+ * `localExists` separates "not here" from "here but unreadable"
+ * (C3: the unreadable case used to fail open and delete an L3 page),
+ * and withheld kinds never delete on manifest absence (C2: the peer
+ * manifest is gate-filtered, so they always look deleted there).
  */
-export function guardSyncDelete(path: string, local: string | null): boolean {
-  if (path.toLowerCase().endsWith('.canvas')) return false;
-  if (!isPage(path) || local === null) return true;
+export function guardSyncDelete(
+  path: string,
+  local: string | null,
+  localExists = local !== null,
+): boolean {
+  if (!localExists) return true;
+  if (isSharedBookkeeping(path)) return true;
+  if (!isPage(path)) return false;
+  if (local === null) return false;
   if (isCiphertext(local)) return false;
   return effective(stampsOf(splitFrontmatter(local).data)) < 3;
 }
