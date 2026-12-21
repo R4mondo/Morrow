@@ -6,6 +6,13 @@
 // recordedExport口径). Blocked calls are recorded best-effort with
 // a withheld summary: nothing left, so a log failure there does not
 // mask the original refusal.
+//
+// Patrol 1152 P1/P2: prepare() used to run outside the recorded
+// try — a switch-off attempt left no line, and prepare's reload
+// wrote the registry before any disclosure line existed. Prepare
+// now runs inside, its registry write deferred until the call's
+// own line lands (vault.flushRegistry), and a disclosure failure
+// is a typed error callers must not swallow into a placeholder.
 import type { DataLevel } from '../shell/ai';
 import type { McpVaultManager } from './vault';
 
@@ -18,23 +25,52 @@ export interface Recorded<T> {
   withheld: string;
 }
 
+/** the disclosure line itself could not be written; fail closed */
+export class DisclosureRecordError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'DisclosureRecordError';
+  }
+}
+
+async function recordOrThrow(
+  vault: McpVaultManager,
+  kind: string,
+  level: DataLevel,
+  full: string,
+  withheld: string,
+): Promise<void> {
+  try {
+    await vault.record(kind, level, full, withheld);
+  } catch (error) {
+    throw new DisclosureRecordError(
+      `MCP ${kind} refused: the disclosure line could not be written ` +
+        `(${error instanceof Error ? error.message : String(error)}). Nothing was disclosed or changed.`,
+      { cause: error },
+    );
+  }
+}
+
+async function recordRefusal(vault: McpVaultManager, kind: string, what: string): Promise<void> {
+  await vault.record(kind, 'L3', '', `MCP ${kind}: ${what} (details withheld)`).catch(() => {});
+}
+
 /** a read: compute, record, only then hand the result to the caller */
 export async function recordedRead<T>(
   vault: McpVaultManager,
   kind: string,
   run: () => Recorded<T> | Promise<Recorded<T>>,
 ): Promise<T> {
-  await vault.prepare();
   let recorded: Recorded<T>;
   try {
+    await vault.prepare();
     recorded = await run();
   } catch (error) {
-    await vault
-      .record(kind, 'L3', '', `MCP ${kind}: refused (details withheld)`)
-      .catch(() => {});
+    await recordRefusal(vault, kind, 'refused');
     throw error;
   }
-  await vault.record(kind, recorded.level, recorded.full, recorded.withheld);
+  await recordOrThrow(vault, kind, recorded.level, recorded.full, recorded.withheld);
+  await vault.flushRegistry();
   return recorded.value;
 }
 
@@ -50,23 +86,28 @@ export async function recordedMutation<T>(
   run: () => Promise<T>,
   outcome: (value: T) => Omit<Recorded<never>, 'value'>,
 ): Promise<T> {
-  await vault.prepare();
-  const planned = intent();
-  await vault.record(kind, planned.level, planned.full, planned.withheld);
+  let planned: Omit<Recorded<never>, 'value'>;
+  try {
+    await vault.prepare();
+    planned = intent();
+  } catch (error) {
+    await recordRefusal(vault, kind, 'refused');
+    throw error;
+  }
+  await recordOrThrow(vault, kind, planned.level, planned.full, planned.withheld);
+  await vault.flushRegistry();
   let value: T;
   try {
     value = await run();
   } catch (error) {
-    await vault
-      .record(kind, 'L3', '', `MCP ${kind}: refused or failed (details withheld)`)
-      .catch(() => {});
+    await recordRefusal(vault, kind, 'refused or failed');
     throw error;
   }
   const done = outcome(value);
   try {
     await vault.record(kind, done.level, done.full, done.withheld);
   } catch {
-    throw new Error(
+    throw new DisclosureRecordError(
       `MCP ${kind} was applied and its intent was recorded, but the outcome ` +
         'disclosure line could not be written. Check the disclosure log in Morrow.',
     );

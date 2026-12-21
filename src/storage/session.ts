@@ -697,7 +697,13 @@ export class WorkspaceSession {
     // S3: versions kept before a page was encrypted (or turned
     // unreadable) are plain text; previewing them behind the lock
     // would make encryption cosmetic. Withheld whole, like restore.
-    if (this.state.pages[pageId]?.encrypted || this.unreadable.has(pageId))
+    if (
+      this.state.pages[pageId]?.encrypted ||
+      this.unreadable.has(pageId) ||
+      // patrol 1152 P2: a trashed page's versions previewed in plain
+      // text while restore already refused inside the trash
+      isEffectivelyTrashed(this.state.pages, pageId)
+    )
       return Promise.resolve([]);
     return this.repository.listSnapshots(pageId);
   }
@@ -861,6 +867,8 @@ export class WorkspaceSession {
       // keeps those files alive even if the database later retypes
       // or drops the property
       fileProperties: parent?.kind === 'database' && parent.database ? filesPropIds(parent.database) : [],
+      // patrol 1152 P1: tags stamp the version for the carrier scan
+      tags: page?.tags ?? [],
     });
   }
 
@@ -873,6 +881,7 @@ export class WorkspaceSession {
       page?.properties ?? {},
       page?.extra ?? {},
       page?.cover ?? null,
+      page?.tags ?? [],
     ]);
   }
 
@@ -886,6 +895,7 @@ export class WorkspaceSession {
         snapshot.properties ?? {},
         snapshot.extra ?? {},
         snapshot.cover ?? null,
+        snapshot.tags ?? [],
       ]),
     );
   }

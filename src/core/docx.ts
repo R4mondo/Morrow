@@ -220,7 +220,11 @@ export function docToDocx(doc: DocNode, options: DocxOptions): Record<string, Ui
         for (let c = 0; c < row.length;) {
           const cell = row[c];
           if (cell) {
-            const columns = intIn(cell.attrs?.colspan ?? 1, 1, 100, 1);
+            // patrol 1152 P2: floor like serialize's span() — intIn
+            // rounded 1.5 to 2 and the walk skipped the next cell whole
+            const rawSpan = Number(cell.attrs?.colspan ?? 1);
+            const columns =
+              Number.isFinite(rawSpan) && rawSpan > 1 ? Math.min(100, Math.floor(rawSpan)) : 1;
             const merged = Number(cell.attrs?.rowspan ?? 1) > 1 ? '<w:vMerge w:val="restart"/>' : '';
             const inner = (cell.content ?? []).map(block).join('') || '<w:p/>';
             const header = cell.type === 'tableHeader' ? '<w:shd w:val="clear" w:fill="F1F1EF"/>' : '';

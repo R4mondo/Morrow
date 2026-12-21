@@ -6,7 +6,7 @@ import { validateDoc } from '../../core/doc';
 import { markdownToDoc } from '../../core/markdown/parse';
 import { docToMarkdown } from '../../core/markdown/serialize';
 import { displayTitle, emptyDoc } from '../../core/model';
-import type { DocNode, PageId, PageMeta, WorkspaceState } from '../../core/model';
+import type { DocNode, PageId, PageMeta, Snapshot, WorkspaceState } from '../../core/model';
 import { pageIdByTitle, resolveLinkTarget, searchWorkspace } from '../../core/search';
 import { ancestorsOf, childrenOf, descendantsOf, isEffectivelyTrashed } from '../../core/tree';
 import { ensureToday, expandPage } from '../operations';
@@ -34,6 +34,10 @@ import type { DataLevel } from './egress';
  */
 export interface ToolEgressContext {
   remote: boolean;
+  // patrol 1152 P1: page history for the carrier scan; null when
+  // the load failed (fail closed), undefined for direct internal
+  // callers that assemble nothing for a model
+  history?: readonly Snapshot[] | null;
 }
 
 export interface ToolCall {
@@ -429,7 +433,7 @@ export function runTool(call: ToolCall, ctx: ToolEgressContext = { remote: true 
   // above-level material verbatim raises the result, and remotely
   // the whole result is withheld at that level
   const checked = (content: string, base: DataLevel): ToolOutcome => {
-    const level = contentLevel(state, base, content);
+    const level = contentLevel(state, base, content, ctx.history ?? [], unreadable);
     return ctx.remote && !remoteAllowed(level, state)
       ? withheld(level)
       : { kind: 'result', content, level };

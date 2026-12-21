@@ -168,7 +168,7 @@ function block(node: DocNode, options: SerializeOptions): string | null {
           : '*[embedded page omitted on export]*';
       const src = rawSrc.replace(/"/g, '%22');
       const height = Number(node.attrs?.height);
-      return `<iframe src="${src}"${Number.isFinite(height) && height > 0 ? ` height="${Math.round(height)}"` : ''}></iframe>`;
+      return `<iframe src="${src}"${Number.isFinite(height) && height > 0 ? ` height="${Math.min(10_000, Math.round(height))}"` : ''}></iframe>`;
     }
     case 'bookmark': {
       // a link on a line of its own, its description kept in the comment above so it shows without going
@@ -479,7 +479,7 @@ function table(node: DocNode, options: SerializeOptions): string {
     const own = Array.isArray(cell.attrs?.colwidth) ? (cell.attrs.colwidth as unknown[]) : [];
     for (let i = 0; i < span(cell, 'colspan'); i++) {
       const width = Number(own[i] ?? 0);
-      widths.push(Number.isFinite(width) && width > 0 ? Math.round(width) : 0);
+      widths.push(Number.isFinite(width) && width > 0 ? Math.min(10_000, Math.round(width)) : 0);
     }
   }
   const sized = widths.some((width) => width > 0) ? [COLUMN_WIDTHS(widths)] : [];

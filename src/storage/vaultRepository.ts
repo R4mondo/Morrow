@@ -729,6 +729,12 @@ export class VaultRepository implements WorkspaceRepository {
             snapshot.fileProperties.every((id) => typeof id === 'string' && id.length <= 128)
               ? { fileProperties: snapshot.fileProperties.slice(0, 512) }
               : {}),
+            // patrol 1152 P1: the version's tag stamp, bounded like
+            // fileProperties; absent stays absent (carrier fails closed)
+            ...(Array.isArray(snapshot.tags) &&
+            snapshot.tags.every((tag) => typeof tag === 'string' && tag.length <= 128)
+              ? { tags: snapshot.tags.slice(0, 512) }
+              : {}),
           },
         ];
       });
@@ -1041,6 +1047,14 @@ export class VaultRepository implements WorkspaceRepository {
       createdAt: Date.now(),
       // the cover as the file on disk had it, not as memory last saw it
       cover: read && !read.error ? read.cover : (page?.cover ?? null),
+      // patrol 1152 P1: stamp from the disk text, extra included —
+      // a kept disk version judged by memory's stamps could quote
+      // at the wrong level
+      ...(read && !read.error
+        ? { extra: read.extra, tags: read.tags }
+        : page
+          ? { extra: page.extra, tags: page.tags }
+          : {}),
     };
     const op = await this.historyOp(snapshot);
     if (op) await this.bridge.apply([op]);

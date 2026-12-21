@@ -222,12 +222,25 @@ export function outlineHeadings(
   const out: { level: number; text: string }[] = [];
   const inlineText = (node: OutlineNode): string => {
     if (node.text) return node.text;
+    // patrol 1152 P2: link/date mentions render as chips with text,
+    // and a pageLink with an empty label falls back to its target —
+    // all three were dropped, shifting every later outline item
+    const firstText = (...values: unknown[]) =>
+      values.find((value) => typeof value === 'string' && value.trim());
     const rendered =
       node.type === 'pageLink'
-        ? (node.attrs?.label ?? node.attrs?.target)
+        ? firstText(node.attrs?.label, node.attrs?.alias, node.attrs?.target)
         : node.type === 'inlineMath'
           ? node.attrs?.latex
-          : undefined;
+          : node.type === 'linkMention'
+            ? firstText(node.attrs?.title, node.attrs?.href)
+            : node.type === 'dateMention'
+              ? firstText(
+                  typeof node.attrs?.date === 'string' && node.attrs?.time
+                    ? `${node.attrs.date} ${String(node.attrs.time)}`
+                    : node.attrs?.date,
+                )
+              : undefined;
     const own = typeof rendered === 'string' ? rendered : '';
     return own + (node.content ?? []).map(inlineText).join('');
   };

@@ -9,6 +9,7 @@
 // intent-first: if the intent line cannot be written, no turn is sent.
 import { useSyncExternalStore } from 'react';
 import { displayTitle } from '../../core/model';
+import type { Snapshot } from '../../core/model';
 import { questionLevel, vaultIsSynthetic } from '../../shell/ai';
 import { disclosureLogForSession } from '../../shell/disclosure';
 import { commitEditors } from '../editor/commits';
@@ -345,9 +346,13 @@ async function picturesFrom(
 const toolsNow = (remote: boolean) =>
   selectionContext(remote) ? [...TOOL_SPECS, SELECTION_TOOL] : TOOL_SPECS;
 
-async function handleCall(call: ToolCall, remote: boolean): Promise<ToolResult> {
+async function handleCall(
+  call: ToolCall,
+  remote: boolean,
+  pageHistory: readonly Snapshot[] | null,
+): Promise<ToolResult> {
   const itemId = nextId();
-  const outcome = runTool(call, { remote });
+  const outcome = runTool(call, { remote, history: pageHistory });
   if (outcome.kind === 'result') {
     push({
       kind: 'tool',
@@ -411,11 +416,21 @@ const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 
  * reclassification between turns, apply errors and pre-fix owed
  * results (no level = L3).
  */
-function gateResults(results: ToolResult[], remote: boolean): ToolResult[] {
+function gateResults(
+  results: ToolResult[],
+  remote: boolean,
+  pageHistory: readonly Snapshot[] | null,
+): ToolResult[] {
   if (!remote) return results;
   const state = getState();
   return results.map((result) => {
-    const level = contentLevel(state, result.level ?? 'L3', result.content);
+    const level = contentLevel(
+      state,
+      result.level ?? 'L3',
+      result.content,
+      pageHistory,
+      getSession().unreadable,
+    );
     return remoteAllowed(level, state)
       ? { ...result, level }
       : { ...result, content: withheldText(level), level: 'L0' as DataLevel, withheldLevel: level };
@@ -435,6 +450,11 @@ export async function sendMessage(text: string): Promise<void> {
   const host = endpointHost(endpoint);
   const key = endpointKey(endpoint);
   const vaultState = getState();
+  // patrol 1152 P1: page history carrier-scans the question, tool
+  // results and owed results; a failed load fails closed (null)
+  const pageHistory = await getSession()
+    .allSnapshots()
+    .catch(() => null);
   const log = disclosureLogForSession(getSession());
   const where = `Assistant (${settings.provider} · ${host} · ${remote ? 'remote' : 'local'})`;
 
@@ -495,8 +515,11 @@ export async function sendMessage(text: string): Promise<void> {
     const words = context.text + (seen ? seen.note : '');
     // the typed question's own level: verbatim-quoting classified
     // material carries that level however it was typed (shell口径)
-    const qLevel = questionLevel(vaultState, message);
-    owed = gateResults(owed, remote);
+    const qLevel: DataLevel =
+      pageHistory === null
+        ? 'L3'
+        : questionLevel(vaultState, message, pageHistory, getSession().unreadable);
+    owed = gateResults(owed, remote, pageHistory);
     let add: TurnInput = owed.length
       ? { kind: 'tools', results: owed, text: words, ...(seen ? { images: seen.images } : {}) }
       : { kind: 'user', text: words, ...(seen ? { images: seen.images } : {}) };
@@ -658,7 +681,7 @@ export async function sendMessage(text: string): Promise<void> {
       for (const call of result.toolCalls) {
         const done: ToolResult = stopped
           ? { id: call.id, content: 'Stopped by the user.', isError: true, level: 'L0' }
-          : await handleCall(call, remote);
+          : await handleCall(call, remote, pageHistory);
         owed = owed.map((entry) => (entry.id === call.id ? done : entry));
         // owed material joins the binding immediately: a crash before
         // the next turn must not leave it unbound in the save
@@ -674,7 +697,7 @@ export async function sendMessage(text: string): Promise<void> {
         });
         return;
       }
-      owed = gateResults(owed, remote);
+      owed = gateResults(owed, remote, pageHistory);
       add = { kind: 'tools', results: owed };
       addLevel = resultsLevel(owed);
       // a page the assistant read shows it the pictures on it too

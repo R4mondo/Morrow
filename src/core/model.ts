@@ -410,6 +410,11 @@ export interface Snapshot {
   // kept before this was recorded; those fall back to the parent
   // database's current definition.
   fileProperties?: string[];
+  // the page's tags when the version was kept (patrol 1152 P1: the
+  // carrier judged a version by extra/properties alone, so an L1
+  // stamp beside a #l3 tag quoted deleted wording at L1). Missing
+  // from versions kept before this was recorded; those fail closed.
+  tags?: string[];
 }
 
 export const CALLOUT_TONES = ['note', 'tip', 'warning', 'danger'] as const;

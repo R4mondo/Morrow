@@ -580,14 +580,23 @@ function carriersOf(
   let historyBudget = 2_000_000;
   for (const snapshot of history) {
     const page = state.pages[snapshot.pageId];
-    const stampLevel = explicitLevel({
-      extra: snapshot.extra ?? {},
-      properties: snapshot.properties ?? {},
-      tags: [],
-    } as unknown as PageMeta);
+    // patrol 1152 P1: tags are a stamp too; a version kept before
+    // tags were recorded has an unknown stamp and fails closed
+    const stampLevel =
+      snapshot.tags === undefined
+        ? null
+        : explicitLevel({
+            extra: snapshot.extra ?? {},
+            properties: snapshot.properties ?? {},
+            tags: snapshot.tags,
+          } as unknown as PageMeta);
     const levels: DataLevel[] = [
       stampLevel ??
-        (snapshot.extra?.synthetic === true && vaultIsSynthetic(state) ? 'L2' : 'L3'),
+        (snapshot.tags !== undefined &&
+        snapshot.extra?.synthetic === true &&
+        vaultIsSynthetic(state)
+          ? 'L2'
+          : 'L3'),
       ...(page ? [effectiveLevel(page, state)] : []),
       ...(page?.encrypted || unreadable.has(snapshot.pageId) ? ['L3' as const] : []),
     ];

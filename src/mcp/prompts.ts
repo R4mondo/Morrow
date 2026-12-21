@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { recordedMutation, recordedRead } from './handler';
+import { DisclosureRecordError, recordedMutation, recordedRead } from './handler';
 import type { McpVaultManager } from './vault';
 import { highestMcpLevel } from './vault';
 import { displayTitle } from '../core/model';
@@ -37,7 +37,10 @@ export function registerMcpPrompts(server: McpServer, vault: McpVaultManager): v
           }),
         );
         todayNoteContent = today.markdown;
-      } catch {
+      } catch (error) {
+        // patrol 1152 P2: a broken disclosure log is not "no note" —
+        // swallowing it answered with the generic prompt unrecorded
+        if (error instanceof DisclosureRecordError) throw error;
         // withheld, locked or absent: the generic placeholder only
       }
       return {

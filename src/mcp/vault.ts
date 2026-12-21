@@ -15,7 +15,7 @@ import { lstat, mkdir, readdir, readFile, rename, rmdir, stat, writeFile } from 
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { displayTitle, emptyDoc } from '../core/model';
-import type { PageId, PageMeta, WorkspaceState } from '../core/model';
+import type { PageId, PageMeta, Snapshot, WorkspaceState } from '../core/model';
 import { applyCommand } from '../core/commands';
 import type { Command } from '../core/commands';
 import { searchWorkspace } from '../core/search';
@@ -201,6 +201,11 @@ export class McpVaultManager {
   // wave23: registry entries for pages a truncated scan could not see
   private oldRegistry = new Map<string, RegistryEntry>();
   private scanTruncated = false;
+  // patrol 1152 P1: prepare's registry write waits for the call's
+  // disclosure line; history feeds the carrier scan like askAi's
+  private pendingRegistry = false;
+  private history: Snapshot[] = [];
+  private historyUnavailable = false;
 
   private constructor(public readonly vaultPath: string) {}
 
@@ -229,7 +234,14 @@ export class McpVaultManager {
    */
   public async prepare(): Promise<void> {
     await this.assertEnabled();
-    await this.reload();
+    await this.reload({ deferRegistry: true });
+  }
+
+  /** write the registry prepare deferred, once the call is recorded */
+  public async flushRegistry(): Promise<void> {
+    if (!this.pendingRegistry) return;
+    this.pendingRegistry = false;
+    await this.saveRegistry();
   }
 
   // ---- classification gate (S1) ----
@@ -267,9 +279,16 @@ export class McpVaultManager {
     return livePages(this.state.pages).filter((page) => this.isVisible(page));
   }
 
-  /** carrier scan: assembled text quoting above-level material verbatim */
+  /**
+   * carrier scan: assembled text quoting above-level material
+   * verbatim, deleted wording in history included (patrol 1152 P1:
+   * MCP assembledLevel carried no history, so a quote of a deleted
+   * L3 version left inside an L1 page). Unreadable history fails
+   * closed at L3, the askAi口径.
+   */
   public carrierLevel(text: string): DataLevel {
-    return assembledLevel(this.state, [text]);
+    if (this.historyUnavailable) return 'L3';
+    return assembledLevel(this.state, [text], this.history, this.unreadable);
   }
 
   /**
@@ -588,7 +607,7 @@ export class McpVaultManager {
     return this.layout;
   }
 
-  public async reload(): Promise<void> {
+  public async reload(options: { deferRegistry?: boolean } = {}): Promise<void> {
     const scan = await this.scanDisk();
     const loaded = loadVault(scan, () => randomUUID().slice(0, 8));
     this.state = {
@@ -604,8 +623,88 @@ export class McpVaultManager {
     this.scanTruncated = scan.truncated === true;
     this.layout = placePages(this.state, loaded.layout, this.folderOnly, this.reserved);
 
+    await this.loadHistory();
     if (loaded.registryChanged) {
-      await this.saveRegistry();
+      if (options.deferRegistry) this.pendingRegistry = true;
+      else await this.saveRegistry();
+    }
+  }
+
+  // patrol 1152 P1: page history from .morrow/history, bounded and
+  // shape-checked; anything unreadable or over budget marks the
+  // carrier unavailable (fail closed) rather than scanning a subset
+  private async loadHistory(): Promise<void> {
+    this.history = [];
+    this.historyUnavailable = false;
+    const dir = path.join(this.vaultPath, MORROW_DIR, 'history');
+    const linked = await lstat(path.join(this.vaultPath, MORROW_DIR))
+      .then((info) => info.isSymbolicLink())
+      .catch(() => false);
+    if (linked) {
+      this.historyUnavailable = true;
+      return;
+    }
+    const entries = await readdir(dir).catch(() => null);
+    if (entries === null) return; // no history yet
+    const files = entries.filter((name) => name.endsWith('.json'));
+    if (files.length > 5_000) {
+      this.historyUnavailable = true;
+      return;
+    }
+    let bytes = 0;
+    for (const name of files) {
+      const pageId = name.slice(0, -'.json'.length);
+      const info = await stat(path.join(dir, name)).catch(() => null);
+      if (!info || !info.isFile() || info.size > 4 * 1024 * 1024) {
+        this.historyUnavailable = true;
+        return;
+      }
+      bytes += info.size;
+      if (bytes > 16 * 1024 * 1024) {
+        this.historyUnavailable = true;
+        return;
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(await readFile(path.join(dir, name), 'utf8'));
+      } catch {
+        this.historyUnavailable = true;
+        return;
+      }
+      const items =
+        raw && typeof raw === 'object' && Array.isArray((raw as { snapshots?: unknown }).snapshots)
+          ? (raw as { snapshots: unknown[] }).snapshots
+          : null;
+      if (items === null) {
+        this.historyUnavailable = true;
+        return;
+      }
+      for (const item of items) {
+        if (!item || typeof item !== 'object') {
+          this.historyUnavailable = true;
+          return;
+        }
+        const snap = item as Partial<Snapshot>;
+        if (!snap.doc || typeof snap.doc !== 'object') {
+          this.historyUnavailable = true;
+          return;
+        }
+        this.history.push({
+          id: typeof snap.id === 'string' ? snap.id : pageId,
+          pageId,
+          title: typeof snap.title === 'string' ? snap.title : '',
+          doc: snap.doc,
+          createdAt: typeof snap.createdAt === 'number' ? snap.createdAt : 0,
+          ...(snap.properties && typeof snap.properties === 'object'
+            ? { properties: snap.properties }
+            : {}),
+          ...(snap.extra && typeof snap.extra === 'object' ? { extra: snap.extra } : {}),
+          ...(Array.isArray(snap.tags) &&
+          snap.tags.every((tag) => typeof tag === 'string' && tag.length <= 128)
+            ? { tags: snap.tags.slice(0, 512) }
+            : {}),
+        });
+      }
     }
   }
 

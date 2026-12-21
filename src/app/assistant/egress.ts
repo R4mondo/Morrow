@@ -19,7 +19,7 @@
 //                 endpoint is fixed in Rust and always remote.
 //   unknown       anything unparseable — endpoint, level, saved
 //                 history binding — fails closed as remote / L3.
-import type { PageMeta, WorkspaceState } from '../../core/model';
+import type { PageMeta, Snapshot, WorkspaceState } from '../../core/model';
 import { assembledLevel, effectiveLevel, vaultIsSynthetic } from '../../shell/ai';
 import type { DataLevel } from '../../shell/ai';
 import { highestLevel, isLoopbackUrl, normalizeLevel } from '../../shell/gateway';
@@ -122,8 +122,17 @@ export function historyUsable(
  * shell's carrier scan, so an L1 page quoting L3 verbatim (or carrying
  * it base64/hex-encoded) does not launder it at L1.
  */
-export function contentLevel(state: WorkspaceState, base: DataLevel, text: string): DataLevel {
-  return highestLevel([base, assembledLevel(state, [text])]);
+export function contentLevel(
+  state: WorkspaceState,
+  base: DataLevel,
+  text: string,
+  history: readonly Snapshot[] | null = [],
+  unreadable: ReadonlySet<string> = new Set(),
+): DataLevel {
+  // patrol 1152 P1: deleted wording in history carrier-scans here
+  // too; null history (load failed) fails closed at L3
+  if (history === null) return 'L3';
+  return highestLevel([base, assembledLevel(state, [text], history, unreadable)]);
 }
 
 /** generic withheld text: carries no title, id or content of the page */

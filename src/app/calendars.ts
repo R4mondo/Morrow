@@ -139,8 +139,17 @@ export function removeCalendar(id: string): Promise<void> {
 }
 
 // followed calendars that are an hour old or more are fetched again, one that can't be reached keeps what
-// it had
-export async function refreshCalendars(force = false): Promise<void> {
+// it had. Patrol 1152 P2: concurrent refreshes join one flight —
+// two callers used to double-fetch and double-log the same refresh.
+let refreshInFlight: Promise<void> | null = null;
+export function refreshCalendars(force = false): Promise<void> {
+  refreshInFlight ??= refreshCalendarsOnce(force).finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+async function refreshCalendarsOnce(force: boolean): Promise<void> {
   await loadCalendars();
   if (!desktop?.fetchCalendar) return;
   const due = calendars.some(
@@ -153,11 +162,13 @@ export async function refreshCalendars(force = false): Promise<void> {
   try {
     await recordedImport('calendar subscription refresh', async () => {
       let refreshed = 0;
+      let attempted = 0;
       let total = 0;
       const next = await Promise.all(
         calendars.map(async (calendar) => {
           if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS))
             return calendar;
+          attempted++;
           try {
             const fetched = await desktop!.fetchCalendar!(calendar.url);
             if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return calendar;
@@ -171,7 +182,11 @@ export async function refreshCalendars(force = false): Promise<void> {
         }),
       );
       if (refreshed > 0) await save(next);
-      return refreshed > 0 ? `${refreshed} calendars, ${total} events` : null;
+      // patrol 1152 P2: fetches happened even when every one failed;
+      // null read as "nothing imported" and hid the network egress
+      return refreshed > 0
+        ? `${refreshed} calendars, ${total} events`
+        : `${attempted} calendars attempted, none refreshed, previous events kept`;
     });
   } catch {
     // intent line unwritable: nothing fetched, old events stay
