@@ -59,7 +59,7 @@ import {
   rowsOfTitle,
 } from './data';
 import type { FileNode, Screen } from './data';
-import { DISCLOSURE_ANCHOR_FILE, DISCLOSURE_FILE, DisclosureLog, disclosureMarkdown, editPropSummary, exportGate, recordedExport, summaryForLog } from './disclosure';
+import { disclosureLogForSession, disclosureMarkdown, editPropSummary, exportGate, recordedExport, summaryForLog } from './disclosure';
 import { safeFileName } from '../core/vault/paths';
 import { isSubmitEnter } from './ime';
 import type { DisclosureActor, DisclosureEntry } from './disclosure';
@@ -1262,16 +1262,9 @@ export function Shell({ webDemo }: ShellProps) {
   }, [tree.length > 0]);
   const open = openId ? state.pages[openId] : undefined;
 
-  const log = useMemo(
-    () =>
-      new DisclosureLog({
-        read: () => getSession().readMeta(DISCLOSURE_FILE),
-        write: (text) => getSession().writeMeta(DISCLOSURE_FILE, text),
-        readAnchor: () => getSession().readMeta(DISCLOSURE_ANCHOR_FILE),
-        writeAnchor: (text) => getSession().writeMeta(DISCLOSURE_ANCHOR_FILE, text),
-      }),
-    [],
-  );
+  // shared with the desktop assistant (P0-1): one log instance per
+  // session, so appends serialise on one queue
+  const log = useMemo(() => disclosureLogForSession(getSession()), []);
 
   const refreshLog = async () => {
     try {
@@ -1449,7 +1442,7 @@ export function Shell({ webDemo }: ShellProps) {
     }
     setChat((prev) => [...prev, { role: 'user', text: question || (quote ? `“${quote.text.trim()}”` : '') }]);
     setAsking(true);
-    void askAi({ state, question, mode: aiMode, log, quote })
+    void askAi({ state, question, mode: aiMode, log, quote, unreadable: getSession().unreadable })
       .then((result) => setChat((prev) => [...prev, { role: 'ai', text: result.answer, result }]))
       .catch((error: unknown) =>
         setChat((prev) => [
@@ -2262,7 +2255,7 @@ export function Shell({ webDemo }: ShellProps) {
           }}
           onAsk={async (question, ctx) => {
             if (ctx.isMainThread) { ask(question, false, ctx.quote); return; }
-            const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote });
+            const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote, unreadable: getSession().unreadable });
             void refreshLog();
             return { role: 'ai' as const, text: result.answer, result };
           }}

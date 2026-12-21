@@ -7,9 +7,11 @@ import { markdownToDoc } from '../../core/markdown/parse';
 import { docToMarkdown } from '../../core/markdown/serialize';
 import type { DocNode, PageId } from '../../core/model';
 import type { AssistantToolSpec } from '../platform/desktop';
-import { getSession } from '../workspace';
+import { getSession, getState } from '../workspace';
 import type { Proposal } from './tools';
 import { finalDoc, hasRevisions } from '../../shell/trackchanges';
+import { pageModelLevel, pageVisibleToModel } from './egress';
+import type { DataLevel } from './egress';
 
 export interface AttachedSelection {
   pageId: PageId;
@@ -99,10 +101,27 @@ export const SELECTION_TOOL: AssistantToolSpec = {
   },
 };
 
-// what the assistant reads with a message while text is highlighted
-export function selectionContext(): string | null {
+/**
+ * Classification of the highlighted text, or null when its page must
+ * not reach a model at all (encrypted/unreadable/gone). P0-1: the
+ * selection used to travel with no encrypted or level check.
+ */
+export function selectionLevel(): DataLevel | null {
   const selection = getAttachedSelection();
   if (!selection) return null;
+  const page = getState().pages[selection.pageId];
+  if (!page) return null;
+  return pageModelLevel(page, getState(), getSession().unreadable);
+}
+
+// what the assistant reads with a message while text is highlighted;
+// remotely, above-level highlighted text is withheld whole (the
+// default is remote: fail closed when locality is unnamed)
+export function selectionContext(remote = true): string | null {
+  const selection = getAttachedSelection();
+  if (!selection) return null;
+  const page = getState().pages[selection.pageId];
+  if (!page || !pageVisibleToModel(page, getState(), getSession().unreadable, remote)) return null;
   return [
     'The user highlighted this text in the page and is asking about it. To change it, call replace_selection, which replaces exactly this text and nothing else:',
     '<highlighted>',
@@ -132,10 +151,15 @@ export function proposeSelectionChange(markdown: string): Proposal {
     pageId: selection.pageId,
     before: selection.markdown,
     after: replacement,
+    level: selectionLevel() ?? 'L3',
     apply: async () => {
       const current = getAttachedSelection();
       if (!current || target.isDestroyed || target !== editor)
         throw new Error('The highlighted text is no longer there.');
+      // the page may have locked since the proposal was made
+      const page = getState().pages[current.pageId];
+      if (!page || page.encrypted || getSession().unreadable.has(current.pageId))
+        throw new Error('That page is locked now. Nothing was changed.');
       const { from, to } = current;
       if (target.state.doc.textBetween(from, to, '\n').trim() !== current.text)
         throw new Error('The highlighted text changed in the meantime. Ask the user to highlight it again.');

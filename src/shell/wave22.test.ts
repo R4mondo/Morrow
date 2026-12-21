@@ -271,7 +271,8 @@ describe('wave22 assistant search never surfaces unreadable or encrypted pages',
     return { vault, session: opened.value };
   }
   const idOf = (title: string) => Object.values(getState().pages).find((page) => page.title === title)!.id;
-  const search = (input: Record<string, unknown>) => runTool({ id: 't', name: 'search_pages', input });
+  const search = (input: Record<string, unknown>) =>
+    runTool({ id: 't', name: 'search_pages', input }, { remote: false });
 
   it('a page turned unreadable externally does not leak its retained doc as a snippet', async () => {
     const { session } = await openVault({ 'Garden.md': 'Slugs love tomatoes.\n' });

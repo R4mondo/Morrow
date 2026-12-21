@@ -27,7 +27,10 @@ beforeEach(async () => {
 });
 
 const idOf = (title: string) => Object.values(getState().pages).find((page) => page.title === title)!.id;
-const call = (name: string, input: Record<string, unknown>) => runTool({ id: 't', name, input });
+// tool mechanics are exercised at a local endpoint (full vault access);
+// the remote egress filtering is egress.test.ts (P0-1, kimi26)
+const call = (name: string, input: Record<string, unknown>) =>
+  runTool({ id: 't', name, input }, { remote: false });
 const proposal = (outcome: ReturnType<typeof runTool>): Proposal => {
   if (outcome.kind !== 'proposal') throw new Error(`expected a proposal, got ${JSON.stringify(outcome)}`);
   return outcome.proposal;

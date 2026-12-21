@@ -68,7 +68,7 @@ describe('wave7 gateway level binding', () => {
       docs: { pub: doc('Procedural order hearing listed London timetable.') },
     };
     let body = '';
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state, question: 'procedural order hearing listed London', mode: 'demo',
       log: memoryLog().log,
       config: { ...readAiConfig({}), cloudEndpoint: 'https://example.invalid/v1' },
@@ -149,7 +149,7 @@ describe('wave7 disclosure locality honesty', () => {
 
   it('local mode pointed at a remote host is logged as remote with its host', async () => {
     const { log, text } = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state, question: 'procedural order hearing listed London', mode: 'local', log,
       config: { ...readAiConfig({}), ollamaEndpoint: 'https://models.example.com' },
       fetchImpl: async () =>
@@ -166,7 +166,7 @@ describe('wave7 disclosure locality honesty', () => {
 
   it('demo mode pointed at loopback is logged as local with its host', async () => {
     const { log, text } = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state, question: 'procedural order hearing listed London', mode: 'demo', log,
       config: { ...readAiConfig({}), cloudEndpoint: 'http://localhost:9999/v1' },
       fetchImpl: async () =>

@@ -104,7 +104,8 @@ async function open(pages: PageMeta[], unreadable: string[] = []) {
   clearPropertyHistory();
   return opened.value;
 }
-const call = (name: string, input: Record<string, unknown>) => runTool({ id: 't', name, input });
+const call = (name: string, input: Record<string, unknown>) =>
+  runTool({ id: 't', name, input }, { remote: false });
 const content = (name: string, input: Record<string, unknown>) => {
   const outcome = call(name, input);
   return outcome.kind === 'result' ? outcome.content : JSON.stringify(outcome.proposal.after);
@@ -125,12 +126,13 @@ describe('wave58 assistant property-write attacks', () => {
     expect(TOOL_SPECS.map((tool) => tool.name)).not.toContain('set_properties');
     const readDb = content('read_page', { page: 'tasks' });
     expect(readDb).not.toContain('888058');
-    // unencoded presentation, pinned: locked rows are named (with a
-    // locked marker, as in the sidebar) but no values are shown, and
-    // list_pages into a locked parent names its children the same way
-    expect(readDb).toContain('locked (id: locked, locked');
-    expect(content('list_pages', { parent: 'tasks' })).toContain('locked (id: locked, locked');
-    expect(content('list_pages', { parent: 'locked' })).toBe('No pages here.');
+    // P0-1 (2026-12-21 kimi26) supersedes the old unencoded
+    // presentation: locked rows are not named to the model at all
+    // (title is withheld material), and listing into a locked parent
+    // is refused rather than naming its children
+    expect(readDb).not.toContain('locked (id:');
+    expect(content('list_pages', { parent: 'tasks' })).not.toContain('locked (id:');
+    expect(call('list_pages', { parent: 'locked' })).toMatchObject({ isError: true });
     // archived row: deliberate body edit, properties/automations untouched
     const edit = call('append_to_page', { page: 'arch', markdown: 'note' });
     expect(edit.kind).toBe('proposal');

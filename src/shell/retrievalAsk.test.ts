@@ -74,7 +74,7 @@ describe('askAi hybrid retrieval (kimi26)', () => {
       });
     });
     const log = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state: syntheticState(),
       question: 'What amount is invoice INV-1041 and what are the payment instructions?',
       mode: 'local',
@@ -101,7 +101,7 @@ describe('askAi hybrid retrieval (kimi26)', () => {
   it('unmatched entity: not established, no model call, nothing invented', async () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
     const log = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state: syntheticState(),
       question: 'What amount is invoice INV-9999?',
       mode: 'local',
@@ -120,7 +120,7 @@ describe('askAi hybrid retrieval (kimi26)', () => {
       docs: { secret: { type: 'doc', content: [para('The settlement reserve figure is GBP 750,000 and must stay confidential.')] } },
     };
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state,
       question: 'What is the settlement reserve figure?',
       mode: 'demo',
@@ -166,7 +166,7 @@ describe('Aldermere synthetic seed, hybrid ask (kimi26)', () => {
     const fetchImpl = vi.fn(async () =>
       new Response(JSON.stringify({ message: { content: 'GBP 500,000 [1].' } }), { status: 200 }));
     const log = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state,
       question: 'What amount is invoice INV-1041 and where was payment directed?',
       mode: 'local', log, config: readAiConfig({}), fetchImpl: fetchImpl as never,
@@ -177,7 +177,7 @@ describe('Aldermere synthetic seed, hybrid ask (kimi26)', () => {
     expect(result.sources.map((x) => x.text).join('\n')).toMatch(/500,?000/);
     expect((await log.entries()).map((e) => e.summary).join('\n')).toContain('retrieval hybrid-lexical');
 
-    const miss = await askAi({
+    const miss = await askAi({ unreadable: new Set(),
       state,
       question: 'What amount is invoice INV-9999?',
       mode: 'local', log: memoryLog(), config: readAiConfig({}), fetchImpl: fetchImpl as never,

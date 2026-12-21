@@ -16,8 +16,10 @@
 // Guardrails, in order, for every question:
 //   1. Retrieve passages from the vault first. No passage, no answer —
 //      the layer refuses rather than inventing.
-//   2. Every model call goes through gateway.chatCompletion, the one
-//      egress door: the level handed to it is the highest classification
+//   2. Every shell model call goes through gateway.chatCompletion, the
+//      shell's egress door (the desktop assistant is the second door,
+//      gated at the same口径 in app/assistant/egress.ts — P0-1): the
+//      level handed to it is the highest classification
 //      of the retrieved passages, the quoted passage (if any) and the
 //      question itself. L3 never goes to the cloud, with no synthetic
 //      exception: synthetic demo material is classified L2 only when
@@ -249,14 +251,20 @@ export interface RetrievalResult {
 }
 
 /** deterministic keyword retrieval over vault pages; no embeddings, no model */
-export function retrieve(state: WorkspaceState, question: string, limit = 5): Passage[] {
-  return retrieveDetailed(state, question, limit).passages;
+export function retrieve(
+  state: WorkspaceState,
+  question: string,
+  limit = 5,
+  unreadable: ReadonlySet<string> = new Set(),
+): Passage[] {
+  return retrieveDetailed(state, question, limit, unreadable).passages;
 }
 
 export function retrieveDetailed(
   state: WorkspaceState,
   question: string,
   limit = 5,
+  unreadable: ReadonlySet<string> = new Set(),
 ): RetrievalResult {
   const terms = queryTerms(question);
   if (!terms.length) return { passages: [], omitted: 0, matched: 0 };
@@ -266,8 +274,9 @@ export function retrieveDetailed(
     // wave27: encrypted pages are never retrieved, unlocked or not —
     // assistant search, backup, site and markdown export all withhold
     // them regardless of classification, and an explicit low label in
-    // decrypted frontmatter must not route their passages to a model
-    if (page.encrypted) continue;
+    // decrypted frontmatter must not route their passages to a model.
+    // P1-2: unreadable pages' retained docs are withheld the same way.
+    if (page.encrypted || unreadable.has(page.id)) continue;
     const title = displayTitle(page);
     const titleHits = terms.filter((t) => title.toLowerCase().includes(t)).length;
     // database rows carry their facts in properties, not only in the body
@@ -386,8 +395,9 @@ export function retrieveHybridDetailed(
   retrievalText: string,
   groundingQuestion: string,
   limit = 5,
+  unreadable: ReadonlySet<string> = new Set(),
 ): HybridRetrievalResult {
-  const retriever = new HybridRetriever(docsFromWorkspace(state));
+  const retriever = new HybridRetriever(docsFromWorkspace(state, undefined, unreadable));
   // minMatchedTerms 1: parity with the old keyword ask path — a short
   // question matching one exact term (hearing/listed) must still reach
   // the level gate; exact-entity grounding above guards fabrication
@@ -468,10 +478,19 @@ export interface AskQuote {
  * origin cannot be resolved (no pageId, page gone) is L3: unknown
  * provenance never leaves the machine.
  */
-export function quoteLevel(state: WorkspaceState, quote?: AskQuote): DataLevel | null {
+export function quoteLevel(
+  state: WorkspaceState,
+  quote?: AskQuote,
+  unreadable: ReadonlySet<string> = new Set(),
+): DataLevel | null {
   if (!quote?.text.trim()) return null;
   const page = quote.pageId ? state.pages[quote.pageId] : undefined;
   if (!page || !livePages(state).some((p) => p.id === page.id)) return 'L3';
+  // P1-1 (2026-12-21 kimi26): a locked or unreadable page's quote is
+  // L3 whatever its decrypted/retained frontmatter claims — retrieval,
+  // vision and assistant tools all withhold such pages whole, and the
+  // quote was the one entrance that did not
+  if (page.encrypted || unreadable.has(page.id)) return 'L3';
   return effectiveLevel(page, state);
 }
 
@@ -815,6 +834,10 @@ export async function askAi(opts: {
   /** Select & Ask passage; classified by its source page, never folded
    *  into the question unclassified */
   quote?: AskQuote;
+  /** P1-2 (2026-12-21 kimi26): pages the session could not read; their
+   *  retained docs must never be retrieved or quoted at face level.
+   *  Required, so a caller cannot forget it into fail-open. */
+  unreadable: ReadonlySet<string>;
 }): Promise<AskResult> {
   const { state, mode, log } = opts;
   const config = opts.config ?? readAiConfig();
@@ -851,8 +874,10 @@ export async function askAi(opts: {
     state,
     retrievalText,
     opts.question,
+    5,
+    opts.unreadable,
   );
-  const qLevel = quoteLevel(state, opts.quote);
+  const qLevel = quoteLevel(state, opts.quote, opts.unreadable);
   const composed = composeQuestion(opts.question, opts.quote, qLevel ?? undefined);
   // the level of everything that would be sent: passages + quote + question
   const level = highestLevel([
@@ -872,7 +897,11 @@ export async function askAi(opts: {
   const quotePage = opts.quote?.pageId ? state.pages[opts.quote.pageId] : undefined;
   const quoteSynthetic =
     !opts.quote?.text.trim() ||
-    (!!quotePage && pageIsSynthetic(quotePage) && effectiveLevel(quotePage, state) !== 'L3');
+    (!!quotePage &&
+      !quotePage.encrypted &&
+      !opts.unreadable.has(quotePage.id) &&
+      pageIsSynthetic(quotePage) &&
+      effectiveLevel(quotePage, state) !== 'L3');
   // labelling needs the same source root as the downgrade: flagged
   // sources inside a real vault are not synthetic demo data, however
   // their frontmatter reads (explicit-L2 forgery included)

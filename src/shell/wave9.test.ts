@@ -35,7 +35,8 @@ beforeEach(async () => {
   setSession(opened.value);
 });
 
-const call = (name: string, input: Record<string, unknown>) => runTool({ id: 't', name, input });
+const call = (name: string, input: Record<string, unknown>) =>
+  runTool({ id: 't', name, input }, { remote: false });
 const contentOf = (outcome: ReturnType<typeof runTool>) =>
   outcome.kind === 'result' ? outcome.content : JSON.stringify(outcome.proposal);
 

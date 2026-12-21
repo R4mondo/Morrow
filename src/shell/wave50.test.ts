@@ -77,8 +77,10 @@ describe('wave50 owner-UI search encodes no encrypted/unreadable exclusion (regi
   });
 
   it('the external/model callers do encode the exclusion (contrast)', () => {
+    // P0-1 (2026-12-21 kimi26): the assistant exclusion is now the
+    // egress verdict (encrypted/unreadable always, above-level remotely)
     expect(readFileSync('src/app/assistant/tools.ts', 'utf8')).toMatch(
-      /exclude: \(page\) => page\.encrypted \|\| getSession\(\)\.unreadable\.has\(page\.id\)/,
+      /exclude: \(page\) => !pageVisibleToModel\(page, state, unreadable, ctx\.remote\)/,
     );
     expect(readFileSync('src/mcp/vault.ts', 'utf8')).toMatch(
       /exclude: \(page\) => page\.encrypted \|\| this\.unreadable\.has\(page\.id\)/,

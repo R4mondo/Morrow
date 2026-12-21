@@ -830,6 +830,7 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
 export function docsFromWorkspace(
   state: WorkspaceState,
   classify?: (page: PageMeta) => Record<string, unknown>,
+  unreadable: ReadonlySet<string> = new Set(),
 ): RetrievalDoc[] {
   const pages = livePages(state);
   const byId = new Map(pages.map((p) => [p.id, p]));
@@ -837,8 +838,11 @@ export function docsFromWorkspace(
   for (const page of pages) {
     if (page.kind === 'canvas') continue;
     // wave27: same encrypted-page rule as retrieve() — the index must
-    // not hold what assistant search and every export withhold
-    if (page.encrypted) continue;
+    // not hold what assistant search and every export withhold.
+    // P1-2 (2026-12-21 kimi26): unreadable pages keep a retained doc
+    // in state after external corruption; the index must not hold
+    // that either, whatever level its frontmatter claims.
+    if (page.encrypted || unreadable.has(page.id)) continue;
     const parent = page.parentId ? byId.get(page.parentId) : undefined;
     const parentTitle = parent ? displayTitle(parent).toLowerCase() : '';
     const kind =

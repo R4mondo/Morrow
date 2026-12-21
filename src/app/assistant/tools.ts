@@ -14,8 +14,27 @@ import type { AssistantToolSpec } from '../platform/desktop';
 import { newId } from '../platform/files';
 import { activeRoute, openPage } from '../router';
 import { getSession, getState, run } from '../workspace';
-import { proposeSelectionChange } from './selection';
+import { proposeSelectionChange, selectionContext, selectionLevel } from './selection';
 import { finalDoc, hasRevisions } from '../../shell/trackchanges';
+import {
+  contentLevel,
+  highestLevel,
+  pageModelLevel,
+  pageVisibleToModel,
+  remoteAllowed,
+  withheldText,
+} from './egress';
+import type { DataLevel } from './egress';
+
+/**
+ * 2026-12-21 (kimi26) P0-1: every tool result is model-bound material,
+ * so it is assembled under an egress verdict. `remote` defaults to
+ * true — a caller that cannot name its endpoint locality gets the
+ * fail-closed filtering, never the whole vault.
+ */
+export interface ToolEgressContext {
+  remote: boolean;
+}
 
 export interface ToolCall {
   id: string;
@@ -29,6 +48,8 @@ export interface Proposal {
   pageId: PageId | null;
   before: string;
   after: string;
+  /** classification of the applied-change message sent back to the model */
+  level: DataLevel;
   apply: () => Promise<AppliedChange>;
 }
 
@@ -39,7 +60,16 @@ export interface AppliedChange {
 }
 
 export type ToolOutcome =
-  { kind: 'result'; content: string; isError?: boolean } | { kind: 'proposal'; proposal: Proposal };
+  | {
+      kind: 'result';
+      content: string;
+      isError?: boolean;
+      /** highest classification inside `content` (generic withheld/error text is L0/L1) */
+      level: DataLevel;
+      /** set when material was withheld from a remote model, for the disclosure line */
+      withheldLevel?: DataLevel;
+    }
+  | { kind: 'proposal'; proposal: Proposal };
 
 const page = (description: string) => ({ type: 'string', description });
 
@@ -209,21 +239,24 @@ function findPage(state: WorkspaceState, reference: string): PageMeta {
   return found;
 }
 
-// the page a read_page call read, for sending its pictures after it
-export function pageReadBy(call: ToolCall): PageId | null {
+// the page a read_page call read, for sending its pictures after it;
+// a page the model may not see at this locality yields no pictures either
+export function pageReadBy(call: ToolCall, ctx: ToolEgressContext = { remote: true }): PageId | null {
   if (call.name !== 'read_page') return null;
   try {
-    return guarded(findPage(getState(), text(call.input, 'page'))).id;
+    const state = getState();
+    const found = guarded(findPage(state, text(call.input, 'page')));
+    return pageVisibleToModel(found, state, getSession().unreadable, ctx.remote) ? found.id : null;
   } catch {
     return null;
   }
 }
 
+// error text goes to the model, so it never carries a page title: a
+// locked page's title is itself withheld material (P0-1/P2 metadata)
 function guarded(found: PageMeta): PageMeta {
   if (found.encrypted || getSession().unreadable.has(found.id))
-    throw new ToolError(
-      `"${displayTitle(found)}" is locked. Its content is private and can't be read or changed.`,
-    );
+    throw new ToolError('That page is locked. Its content is private and can\'t be read or changed.');
   return found;
 }
 
@@ -231,26 +264,43 @@ function writable(found: PageMeta): PageMeta {
   guarded(found);
   if (found.kind === 'canvas')
     throw new ToolError(
-      `"${displayTitle(found)}" is a canvas and cannot be changed; edit a text page it references by that page’s name.`,
+      'That page is a canvas and cannot be changed; edit a text page it references by that page’s name.',
     );
   if (found.kind === 'database')
-    throw new ToolError(`"${displayTitle(found)}" is a database, only its row pages can be changed.`);
+    throw new ToolError('That page is a database, only its row pages can be changed.');
   return found;
 }
 
-const pathOf = (state: WorkspaceState, id: PageId) =>
-  ancestorsOf(state.pages, id)
-    .reverse()
-    .map((ancestor) => displayTitle(ancestor))
-    .join(' / ');
+/** ancestor titles only when every ancestor is model-visible here */
+const pathOf = (state: WorkspaceState, id: PageId, ctx: ToolEgressContext) => {
+  const ancestors = ancestorsOf(state.pages, id).reverse();
+  const unreadable = getSession().unreadable;
+  if (!ancestors.every((ancestor) => pageVisibleToModel(ancestor, state, unreadable, ctx.remote)))
+    return '';
+  return ancestors.map((ancestor) => displayTitle(ancestor)).join(' / ');
+};
 
 // wave9: the assistant reads the No-Markup final view, same口径 as
 // exports (wave8 finalDoc) — `{--deleted--}` wording is never fed to
 // the model via read_page or a proposal diff. Pending revisions are
 // decided in the revision bar, not resolved as a side effect here.
-export function pageMarkdown(state: WorkspaceState, doc: DocNode | undefined): string {
+export function pageMarkdown(
+  state: WorkspaceState,
+  doc: DocNode | undefined,
+  ctx: ToolEgressContext = { remote: true },
+): string {
+  const unreadable = getSession().unreadable;
   return docToMarkdown(finalDoc(doc ?? emptyDoc()), {
-    titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
+    // a link's rendered title is the target page's material: targets
+    // the model may not see here render as a placeholder — linkTarget
+    // returning a string also suppresses the stored target/label
+    // fallback, which can itself be the withheld title (P0-1)
+    linkTarget: (id) => {
+      const target = state.pages[id];
+      return target && pageVisibleToModel(target, state, unreadable, ctx.remote)
+        ? displayTitle(target)
+        : 'withheld';
+    },
     filePath: (fileId) => fileId,
   });
 }
@@ -304,19 +354,23 @@ function markdownDoc(
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const describe = (state: WorkspaceState, item: PageMeta) =>
-  [
+const describe = (state: WorkspaceState, item: PageMeta, ctx: ToolEgressContext) => {
+  const unreadable = getSession().unreadable;
+  const visibleChildren = childrenOf(state.pages, item.id).filter((child) =>
+    pageVisibleToModel(child, state, unreadable, ctx.remote),
+  ).length;
+  return [
     `- ${displayTitle(item)} (id: ${item.id}`,
     item.kind !== 'page' ? `, ${item.kind}` : '',
     item.dailyDate ? `, daily note for ${item.dailyDate}` : '',
-    item.encrypted ? ', locked' : '',
-    `, ${childrenOf(state.pages, item.id).length} subpages)`,
+    `, ${visibleChildren} subpages)`,
   ].join('');
+};
 
-function readPage(state: WorkspaceState, found: PageMeta): string {
+function readPage(state: WorkspaceState, found: PageMeta, ctx: ToolEgressContext): string {
   guarded(found);
   const lines = [`Title: ${displayTitle(found)}`, `Id: ${found.id}`];
-  const path = pathOf(state, found.id);
+  const path = pathOf(state, found.id, ctx);
   if (path) lines.push(`Inside: ${path}`);
   if (found.kind !== 'page') lines.push(`Kind: ${found.kind}`);
   if (found.dailyDate) lines.push(`Daily note for: ${found.dailyDate}`);
@@ -339,10 +393,15 @@ function readPage(state: WorkspaceState, found: PageMeta): string {
     return lines.join('\n');
   }
   if (found.kind === 'database') {
-    const rows = childrenOf(state.pages, found.id);
-    lines.push('', `Rows (${rows.length}):`, ...rows.slice(0, 200).map((row) => describe(state, row)));
+    // row titles are the rows' material: locked/unreadable rows never
+    // list, and remotely neither do rows above the allowed level
+    const unreadable = getSession().unreadable;
+    const rows = childrenOf(state.pages, found.id).filter((row) =>
+      pageVisibleToModel(row, state, unreadable, ctx.remote),
+    );
+    lines.push('', `Rows (${rows.length}):`, ...rows.slice(0, 200).map((row) => describe(state, row, ctx)));
   }
-  lines.push('', '---', pageMarkdown(state, state.docs[found.id]) || '(empty page)');
+  lines.push('', '---', pageMarkdown(state, state.docs[found.id], ctx) || '(empty page)');
   return lines.join('\n');
 }
 
@@ -350,10 +409,31 @@ const MAX_RESULT = 60_000;
 const clip = (value: string) =>
   value.length > MAX_RESULT ? `${value.slice(0, MAX_RESULT)}\n\n[cut short, the page is longer]` : value;
 
-// runs a tool; reading happens straight away, a change comes back as a proposal to approve
-export function runTool(call: ToolCall): ToolOutcome {
+// runs a tool; reading happens straight away, a change comes back as a proposal to approve.
+// P0-1 (kimi26): results are assembled under the egress verdict —
+// remotely, pages above the allowed level are excluded/withheld
+// before any content, title or snippet is formed, and every result
+// carries the level of what is actually inside it for chat's gate.
+export function runTool(call: ToolCall, ctx: ToolEgressContext = { remote: true }): ToolOutcome {
   const state = getState();
+  const unreadable = getSession().unreadable;
   const input = call.input;
+  const levelOf = (found: PageMeta): DataLevel => pageModelLevel(found, state, unreadable) ?? 'L3';
+  const withheld = (level: DataLevel): ToolOutcome => ({
+    kind: 'result',
+    content: withheldText(level),
+    level: 'L0',
+    withheldLevel: level,
+  });
+  // assembled content is carrier-scanned: an allowed page quoting
+  // above-level material verbatim raises the result, and remotely
+  // the whole result is withheld at that level
+  const checked = (content: string, base: DataLevel): ToolOutcome => {
+    const level = contentLevel(state, base, content);
+    return ctx.remote && !remoteAllowed(level, state)
+      ? withheld(level)
+      : { kind: 'result', content, level };
+  };
   try {
     if ('__invalid' in input) throw new ToolError('The tool input was not valid JSON.');
     switch (call.name) {
@@ -364,68 +444,103 @@ export function runTool(call: ToolCall): ToolOutcome {
             : 10;
         // wave22: unreadable pages keep their last doc in memory after an
         // external corruption; guarded() withholds them from read_page, so
-        // search must withhold their snippets too, before the limit
+        // search must withhold their snippets too, before the limit.
+        // P0-1: the same exclusion, before the limit, for every page the
+        // model may not see at this locality (encrypted/unreadable
+        // always; above-level remotely).
         const results = searchWorkspace(state, text(input, 'query'), limit, 3, {
-          exclude: (page) => page.encrypted || getSession().unreadable.has(page.id),
+          exclude: (page) => !pageVisibleToModel(page, state, unreadable, ctx.remote),
         });
-        if (results.length === 0) return { kind: 'result', content: 'No pages match.' };
-        return {
-          kind: 'result',
-          content: results
+        if (results.length === 0) return { kind: 'result', content: 'No pages match.', level: 'L0' };
+        return checked(
+          results
             .map((result) =>
               [
-                describe(state, result.page),
-                result.path.length ? `  inside: ${result.path.join(' / ')}` : '',
+                describe(state, result.page, ctx),
+                pathOf(state, result.page.id, ctx)
+                  ? `  inside: ${pathOf(state, result.page.id, ctx)}`
+                  : '',
                 ...result.snippets.map((snippet) => `  …${snippet.before}${snippet.match}${snippet.after}…`),
               ]
                 .filter(Boolean)
                 .join('\n'),
             )
             .join('\n'),
-        };
+          highestLevel(results.map((result) => levelOf(result.page))),
+        );
       }
       case 'list_pages': {
         const parent = text(input, 'parent', false);
-        const parentId = parent ? findPage(state, parent).id : null;
-        const children = childrenOf(state.pages, parentId);
-        return {
-          kind: 'result',
-          content: children.length
-            ? children.map((child) => describe(state, child)).join('\n')
+        const parentPage = parent ? guarded(findPage(state, parent)) : null;
+        if (parentPage && ctx.remote && !remoteAllowed(levelOf(parentPage), state))
+          return withheld(levelOf(parentPage));
+        const children = childrenOf(state.pages, parentPage?.id ?? null).filter((child) =>
+          pageVisibleToModel(child, state, unreadable, ctx.remote),
+        );
+        return checked(
+          children.length
+            ? children.map((child) => describe(state, child, ctx)).join('\n')
             : 'No pages here.',
-        };
+          children.length ? highestLevel(children.map(levelOf)) : 'L0',
+        );
       }
-      case 'read_page':
-        return { kind: 'result', content: clip(readPage(state, findPage(state, text(input, 'page')))) };
+      case 'read_page': {
+        const found = guarded(findPage(state, text(input, 'page')));
+        const level = levelOf(found);
+        if (ctx.remote && !remoteAllowed(level, state)) return withheld(level);
+        return checked(clip(readPage(state, found, ctx)), level);
+      }
       case 'current_page': {
         const route = activeRoute();
         const open = route.name === 'page' ? state.pages[route.id] : undefined;
+        if (!open)
+          return {
+            kind: 'result',
+            content: `No page is open, the user is on the ${route.name} view.`,
+            level: 'L0',
+          };
+        if (!pageVisibleToModel(open, state, unreadable, ctx.remote))
+          return {
+            kind: 'result',
+            content: 'The user has a page open that is withheld from this model.',
+            level: 'L0',
+            withheldLevel: levelOf(open),
+          };
         return {
           kind: 'result',
-          content: open
-            ? `The user has "${displayTitle(open)}" open (id: ${open.id}).`
-            : `No page is open, the user is on the ${route.name} view.`,
+          content: `The user has "${displayTitle(open)}" open (id: ${open.id}).`,
+          level: levelOf(open),
         };
       }
       case 'todays_note': {
         const id = ensureToday();
         const today = id ? getState().pages[id] : undefined;
         if (!today) throw new ToolError("Today's note could not be made.");
+        if (!pageVisibleToModel(today, state, unreadable, ctx.remote))
+          return withheld(levelOf(today));
         return {
           kind: 'result',
           content: `Today's note is "${displayTitle(today)}" (id: ${today.id}, ${dateKey(new Date())}).`,
+          level: levelOf(today),
         };
       }
       case 'open_page': {
         const found = findPage(state, text(input, 'page'));
         openPage(found.id);
-        return { kind: 'result', content: `Opened "${displayTitle(found)}".` };
+        // opening is a local UI act; the title only goes back to a
+        // model allowed to see the page
+        return pageVisibleToModel(found, state, unreadable, ctx.remote)
+          ? { kind: 'result', content: `Opened "${displayTitle(found)}".`, level: levelOf(found) }
+          : { kind: 'result', content: 'Opened the page.', level: 'L0', withheldLevel: levelOf(found) };
       }
       case 'create_page':
         return { kind: 'proposal', proposal: proposeCreate(state, input) };
       case 'trash_page':
         return { kind: 'proposal', proposal: proposeTrash(state, input) };
       case 'replace_selection':
+        // the tool is only offered while the selection is model-visible;
+        // a model naming it anyway gets the withheld verdict, not a proposal
+        if (!selectionContext(ctx.remote)) return withheld(selectionLevel() ?? 'L3');
         try {
           return { kind: 'proposal', proposal: proposeSelectionChange(text(input, 'markdown')) };
         } catch (error) {
@@ -440,11 +555,17 @@ export function runTool(call: ToolCall): ToolOutcome {
         throw new ToolError(`There is no tool called ${call.name}.`);
     }
   } catch (error) {
-    return {
-      kind: 'result',
-      content: error instanceof ToolError ? error.message : `Something went wrong: ${String(error)}`,
-      isError: true,
-    };
+    // ToolError messages are written title-free above; an unexpected
+    // error's text is unprovenanced, so it is levelled L3 and chat's
+    // gate replaces it before any remote send
+    return error instanceof ToolError
+      ? { kind: 'result', content: error.message, isError: true, level: 'L1' }
+      : {
+          kind: 'result',
+          content: `Something went wrong: ${String(error)}`,
+          isError: true,
+          level: 'L3',
+        };
   }
 }
 
@@ -459,7 +580,9 @@ function proposeCreate(state: WorkspaceState, input: Record<string, unknown>): P
     title: `New page “${title}”${parent ? ` inside “${displayTitle(parent)}”` : ''}`,
     pageId: null,
     before: '',
-    after: pageMarkdown(state, doc),
+    after: pageMarkdown(state, doc, { remote: false }),
+    // title/content are model-authored; the applied message names only those
+    level: 'L1',
     apply: async () => {
       // wave58: the parent may have locked since this was proposed;
       // the session guard does not check a create's parent
@@ -495,8 +618,9 @@ function proposeTrash(state: WorkspaceState, input: Record<string, unknown>): Pr
   return {
     title: `Move “${displayTitle(found)}”${inside ? ` and the ${inside} page${inside === 1 ? '' : 's'} inside it` : ''} to the trash`,
     pageId: found.id,
-    before: found.kind === 'page' ? pageMarkdown(state, state.docs[found.id]) : '',
+    before: found.kind === 'page' ? pageMarkdown(state, state.docs[found.id], { remote: false }) : '',
     after: '',
+    level: pageModelLevel(found, state, getSession().unreadable) ?? 'L3',
     apply: async () => {
       // wave58: re-guard at apply, as in proposeChange
       const current = getState().pages[found.id];
@@ -523,9 +647,9 @@ function proposeChange(state: WorkspaceState, tool: string, input: Record<string
   // same gate as export (exportGate).
   if (original && docHasRevisions(original))
     throw new ToolError(
-      `"${displayTitle(found)}" has pending tracked revisions. Accept or reject them first; the assistant will not resolve them as a side effect of an edit. Nothing was changed.`,
+      'That page has pending tracked revisions. Accept or reject them first; the assistant will not resolve them as a side effect of an edit. Nothing was changed.',
     );
-  const before = pageMarkdown(state, original);
+  const before = pageMarkdown(state, original, { remote: false });
   let after: string;
   if (tool === 'edit_page' || tool === 'continue_text') {
     const continuing = tool === 'continue_text';
@@ -550,7 +674,8 @@ function proposeChange(state: WorkspaceState, tool: string, input: Record<string
     title: `${verb} “${displayTitle(found)}”`,
     pageId: found.id,
     before,
-    after: pageMarkdown(state, doc),
+    after: pageMarkdown(state, doc, { remote: false }),
+    level: pageModelLevel(found, state, getSession().unreadable) ?? 'L3',
     apply: async () => {
       // wave58: the page may have locked since this was proposed,
       // with its doc untouched; re-guard before writing

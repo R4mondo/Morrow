@@ -166,6 +166,11 @@ export interface DesktopAssistantApi {
     system: string;
     tools: AssistantToolSpec[];
     options?: { webSearch?: boolean; reasoning?: boolean };
+    /** P0-1 (kimi26): classification verdict for everything in this
+     *  turn (history included); the native side re-checks it against
+     *  the endpoint it will actually call and refuses above-level
+     *  remote sends even if this layer is bypassed */
+    egress: { level: 'L0' | 'L1' | 'L2' | 'L3'; synthetic: boolean };
   }): Promise<AssistantTurnResult>;
   cancel(id: string): Promise<void>;
 }

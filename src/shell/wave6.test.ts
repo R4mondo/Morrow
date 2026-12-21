@@ -48,7 +48,7 @@ describe('wave6 retrieval+disclosure', () => {
         pub: doc(`Procedural note hearing listed London encoded payload ${encoded}`),
       },
     };
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state, question: 'procedural note hearing listed London', mode: 'demo',
       log: memoryLog().log, config: cloud, fetchImpl: noFetch,
     });
@@ -61,7 +61,7 @@ describe('wave6 retrieval+disclosure', () => {
       docs: { secret: doc('Reserve hearing listed London settlement discussion.') },
     };
     const { log, text } = memoryLog();
-    await askAi({
+    await askAi({ unreadable: new Set(),
       state, question: 'reserve hearing listed London', mode: 'demo',
       log, config: cloud, fetchImpl: noFetch,
     });

@@ -226,7 +226,7 @@ describe('wave10 synthetic provenance and truncation are labelled', () => {
     };
     const log = memoryLog();
     let body = '';
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state,
       question: 'What did the tribunal consider about settlement payment?',
       mode: 'demo',
@@ -252,7 +252,7 @@ describe('wave10 synthetic provenance and truncation are labelled', () => {
       docs: { home: doc('Synthetic data only.'), a: doc('The settlement payment was late.') },
     };
     const log = memoryLog();
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state,
       question: 'Was the settlement payment late?',
       mode: 'local',
@@ -333,7 +333,7 @@ describe('wave10 re-attack: fresh angles on the same three surfaces', () => {
       docs: { a: doc('The settlement payment was late.') },
     };
     let body = '';
-    const result = await askAi({
+    const result = await askAi({ unreadable: new Set(),
       state,
       question: 'Was the settlement payment late?',
       mode: 'local',

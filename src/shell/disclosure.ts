@@ -305,6 +305,31 @@ export async function recordedExport(
   }
 }
 
+/**
+ * One DisclosureLog per session (vault), shared by every surface that
+ * records into it — shell right rail and desktop assistant alike
+ * (2026-12-21 kimi26 P0-1). Two instances over the same files would
+ * serialise only through Web Locks; sharing the instance keeps the
+ * append queue single even where locks are unavailable.
+ */
+const logsBySession = new WeakMap<object, DisclosureLog>();
+export function disclosureLogForSession(session: {
+  readMeta(name: string): Promise<string | null>;
+  writeMeta(name: string, text: string): Promise<void>;
+}): DisclosureLog {
+  let log = logsBySession.get(session);
+  if (!log) {
+    log = new DisclosureLog({
+      read: () => session.readMeta(DISCLOSURE_FILE),
+      write: (text) => session.writeMeta(DISCLOSURE_FILE, text),
+      readAnchor: () => session.readMeta(DISCLOSURE_ANCHOR_FILE),
+      writeAnchor: (text) => session.writeMeta(DISCLOSURE_ANCHOR_FILE, text),
+    });
+    logsBySession.set(session, log);
+  }
+  return log;
+}
+
 export class DisclosureLog {
   private queue: Promise<unknown> = Promise.resolve();
   // instances sharing one adapter (or, via Web Locks, one origin across

@@ -1,5 +1,16 @@
 // the optional assistant: off until someone adds their own key. the key stays in this process and the
-// system keychain, the page only ever sees the conversation
+// system keychain, the page only ever sees the conversation.
+//
+// 2026-12-21 (kimi26) P0-1: this channel is an egress door at the shell
+// gateway's口径. The page sends a classification verdict with every
+// turn; this side re-derives locality from the endpoint it will
+// actually call and refuses above-level remote sends (L3 never, L2
+// only synthetic-demo, L1+ never plaintext http, key never plaintext
+// http), follows no redirects, and never echoes a provider error body
+// (which can contain request material) back to the page. A missing or
+// unparseable verdict is L3. Note: lib.rs deliberately does not
+// register these commands in the Whoop build; this is defence in
+// depth for any build that does.
 use crate::paths;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -81,6 +92,55 @@ fn provider_of(id: &str) -> &'static Provider {
         .iter()
         .find(|provider| provider.id == id)
         .unwrap_or(&PROVIDERS[0])
+}
+
+// host part of an http(s) url, lowercased, port and brackets stripped;
+// None for anything that is not a plain http(s) url without credentials
+fn url_host(raw: &str) -> Option<String> {
+    let (scheme, rest) = raw.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains('@') {
+        return None; // credentials must not be embedded in the base url
+    }
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn is_loopback_url(raw: &str) -> bool {
+    match url_host(raw).as_deref() {
+        Some("localhost") | Some("::1") => true,
+        Some(host) if host.ends_with(".localhost") => true,
+        Some(host) => {
+            // 127.0.0.0/8 only; other spellings (decimal, hex) read as
+            // remote here, which fails closed against the page's verdict
+            let parts: Vec<&str> = host.split('.').collect();
+            parts.len() == 4
+                && parts[0] == "127"
+                && parts
+                    .iter()
+                    .all(|part| part.parse::<u8>().is_ok() && !part.is_empty())
+        }
+        None => false,
+    }
+}
+
+// locality of the endpoint a turn would actually call: anthropic's is
+// fixed and remote, everyone else's is whatever base_url says
+fn endpoint_is_remote(stored: &Stored) -> bool {
+    stored.provider == "anthropic" || !is_loopback_url(&stored.base_url)
+}
+
+fn endpoint_is_plaintext_remote(stored: &Stored) -> bool {
+    stored.provider != "anthropic"
+        && stored.base_url.starts_with("http://")
+        && !is_loopback_url(&stored.base_url)
 }
 
 #[derive(Clone)]
@@ -276,7 +336,21 @@ pub fn configure(patch: Value) -> Result<Value, String> {
         next.model = model.trim().chars().take(200).collect();
     }
     if let Some(url) = patch["baseUrl"].as_str() {
-        next.base_url = url.trim().trim_end_matches('/').chars().take(500).collect();
+        let candidate: String = url.trim().trim_end_matches('/').chars().take(500).collect();
+        // only a plain http(s) url without embedded credentials may
+        // become the endpoint; anything else keeps the current one
+        // rather than pointing the stored key at an unvetted address
+        if candidate.is_empty() || url_host(&candidate).is_some() {
+            // moving the endpoint to a different host forgets the key,
+            // unless this same patch supplies a new one: a key entered
+            // for one service must not be replayed to another
+            if url_host(&candidate) != url_host(&current.base_url)
+                && !matches!(patch.get("key"), Some(Value::String(key)) if !key.trim().is_empty())
+            {
+                set_key(&mut state, None);
+            }
+            next.base_url = candidate;
+        }
     }
     match patch.get("key") {
         Some(Value::Null) => set_key(&mut state, None),
@@ -301,6 +375,10 @@ fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(concat!("Morrow/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(20))
+        // never follow redirects: a loopback endpoint answering 307/308
+        // would otherwise re-POST the request body to a remote host,
+        // bypassing the egress verdict above (shell gateway口径)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap_or_default()
 }
@@ -334,24 +412,15 @@ fn describe_error(error: &reqwest::Error, local: bool) -> String {
     reason
 }
 
-async fn http_error(response: reqwest::Response) -> String {
-    let status = response.status().as_u16();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
-    let detail = match &body["error"] {
-        Value::String(text) => text.clone(),
-        error => error["message"]
-            .as_str()
-            .or(body["message"].as_str())
-            .unwrap_or_default()
-            .to_string(),
-    };
-    match status {
+fn http_error(response: reqwest::Response) -> String {
+    // status only: a provider error body can echo request material,
+    // and it has no disclosure-log landing place (P0-1)
+    match response.status().as_u16() {
         401 => "The API key was not accepted.".into(),
         403 => "This API key is not allowed to use that model.".into(),
         404 => "That model was not found. Pick another one in Settings.".into(),
         429 => "Too many requests for now, try again in a moment.".into(),
-        _ if detail.is_empty() => format!("The service returned an error ({status})."),
-        _ => format!("The service returned an error ({status}): {detail}"),
+        status => format!("The service returned an error ({status})."),
     }
 }
 
@@ -366,6 +435,10 @@ pub async fn models() -> Value {
     let provider = provider_of(&stored.provider);
     if provider.needs_key && key.is_none() {
         return json!({ "ok": false, "models": [], "error": "Add an API key first." });
+    }
+    // a key is never sent over plaintext http to a remote host
+    if key.is_some() && endpoint_is_plaintext_remote(&stored) {
+        return json!({ "ok": false, "models": [], "error": "Refusing to send the API key over plaintext http to a remote host. Use https or a local model." });
     }
     let client = client();
     let local = provider.id == "custom";
@@ -385,7 +458,7 @@ pub async fn models() -> Value {
                 }
             };
             if !response.status().is_success() {
-                return json!({ "ok": false, "models": [], "error": http_error(response).await });
+                return json!({ "ok": false, "models": [], "error": http_error(response) });
             }
             let page: Value = response.json().await.unwrap_or(Value::Null);
             for item in page["data"].as_array().into_iter().flatten() {
@@ -411,7 +484,7 @@ pub async fn models() -> Value {
         }
     };
     if !response.status().is_success() {
-        return json!({ "ok": false, "models": [], "error": http_error(response).await });
+        return json!({ "ok": false, "models": [], "error": http_error(response) });
     }
     let body: Value = response.json().await.unwrap_or(Value::Null);
     let skip = [
@@ -461,6 +534,22 @@ pub async fn turn(request: Value) -> Value {
     }
     if stored.model.is_empty() {
         return json!({ "ok": false, "error": "Choose a model in Settings first." });
+    }
+    // P0-1 egress re-check, before any network: the verdict travels
+    // with the request, locality is re-derived here from the stored
+    // endpoint, and a missing/unparseable verdict is L3
+    let level = match request["egress"]["level"].as_str() {
+        Some("L0") => 0,
+        Some("L1") => 1,
+        Some("L2") => 2,
+        _ => 3,
+    };
+    let synthetic = request["egress"]["synthetic"].as_bool() == Some(true);
+    if endpoint_is_remote(&stored) && (level == 3 || (level == 2 && !synthetic)) {
+        return json!({ "ok": false, "error": "Withheld: that material is classified above what a remote model may receive and was not sent. Use a local model." });
+    }
+    if endpoint_is_plaintext_remote(&stored) && (level >= 1 || key.is_some()) {
+        return json!({ "ok": false, "error": "Withheld: material and API keys are not sent over plaintext http to a remote host. Use https or a local model." });
     }
     let id = request["id"].as_str().unwrap_or_default().to_string();
     let (stop, stopped) = oneshot::channel();
@@ -533,7 +622,7 @@ fn older_claude(model: &str) -> bool {
 
 // one request to claude with what the panel asked for: searching the web and thinking longer
 fn claude_body(request: &Value, stored: &Stored, history: &[Value]) -> Value {
-    let mut tools: Vec<Value> = request["tools"]
+    let tools: Vec<Value> = request["tools"]
         .as_array()
         .into_iter()
         .flatten()
@@ -541,13 +630,11 @@ fn claude_body(request: &Value, stored: &Stored, history: &[Value]) -> Value {
         .collect();
     let older = older_claude(&stored.model);
     let options = &request["options"];
-    if options["webSearch"].as_bool() == Some(true) {
-        tools.push(json!({
-            "type": if older { "web_search_20250305" } else { "web_search_20260318" },
-            "name": "web_search",
-            "max_uses": 5,
-        }));
-    }
+    // P0-1: provider-side web search is not offered. Its queries are
+    // model-written egress to a search service this side cannot name,
+    // level-check or record in the disclosure log — fail closed until
+    // it can be accounted like every other send. (The page also
+    // disables it remotely; this is the backstop.)
     let mut body = json!({
         "model": stored.model,
         "max_tokens": MAX_TOKENS,
@@ -621,7 +708,7 @@ async fn claude_turn(request: &Value, stored: &Stored, key: &str) -> Result<Valu
         .await
         .map_err(|error| describe_error(&error, false))?;
         if !response.status().is_success() {
-            return Err(http_error(response).await);
+            return Err(http_error(response));
         }
         reply = response
             .json()
@@ -776,10 +863,8 @@ async fn compatible_turn(
             body["reasoning_effort"] = json!("high");
         }
     }
-    // openrouter searches the web for any model it serves
-    if options["webSearch"].as_bool() == Some(true) && stored.provider == "openrouter" {
-        body["plugins"] = json!([{ "id": "web" }]);
-    }
+    // P0-1: no provider-side web search (see claude_body) — the
+    // openrouter web plugin is likewise not offered
     let mut post = client()
         .post(format!("{}/chat/completions", stored.base_url))
         .json(&body);
@@ -796,7 +881,7 @@ async fn compatible_turn(
         .await
         .map_err(|error| describe_error(&error, local))?;
     if !response.status().is_success() {
-        return Err(http_error(response).await);
+        return Err(http_error(response));
     }
     let body: Value = response
         .json()
