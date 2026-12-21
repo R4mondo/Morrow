@@ -12,7 +12,7 @@ import { displayTitle } from '../../core/model';
 import type { Snapshot } from '../../core/model';
 import { questionLevel, vaultIsSynthetic } from '../../shell/ai';
 import { disclosureLogForSession } from '../../shell/disclosure';
-import { legacyVaultScope, vaultScope } from '../../shell/vaultSettings';
+import { claimLegacyEntry, legacyVaultScope, vaultScope } from '../../shell/vaultSettings';
 import { commitEditors } from '../editor/commits';
 import { desktop } from '../platform/desktop';
 import { getPreferences } from '../platform/preferences';
@@ -133,12 +133,11 @@ function restore(): Saved {
   const key = saveKey();
   if (!key) return empty;
   try {
-    const legacyKey = legacySaveKey();
-    const raw = JSON.parse(
-      localStorage.getItem(key) ??
-        (legacyKey ? localStorage.getItem(legacyKey) : null) ??
-        'null',
-    ) as Partial<Saved> | null;
+    // patrol 1722: claim the legacy entry into the wide key and
+    // delete it — a colliding vault must not restore this chat
+    const raw = JSON.parse(claimLegacyEntry(localStorage, key, legacySaveKey()) ?? 'null') as
+      | Partial<Saved>
+      | null;
     if (!raw || !Array.isArray(raw.items)) return empty;
     const items = raw.items
       .filter((item): item is ChatItem => typeof item?.id === 'string' && typeof item.kind === 'string')
@@ -205,6 +204,9 @@ function save(): void {
         historyLevel: null,
       } satisfies Saved);
     localStorage.setItem(key, saved);
+    // patrol 1722: a wide write also retires any legacy copy
+    const legacyKey = legacySaveKey();
+    if (legacyKey) localStorage.removeItem(legacyKey);
   } catch {
     // a conversation that is not kept only means starting a new one next time
   }

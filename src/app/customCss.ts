@@ -119,9 +119,22 @@ export function customCssTrusted(storage: CssTrustStorage, location: string | nu
   // patrol 1322 P1: unlocated vaults share one scope; trust given
   // in one must not auto-apply CSS in another
   if (!location) return false;
-  // patrol 1712: dual-recognize the pre-widening 32-bit scope
+  // patrol 1712/1722: a legacy trust entry is claimed into the wide
+  // scope on first check and the legacy entry deleted, so a vault
+  // colliding on the 32-bit scope cannot inherit trust indefinitely
+  const scope = vaultScope(location);
+  const legacy = legacyVaultScope(location);
   const scopes = trustedScopes(storage);
-  return scopes.includes(vaultScope(location)) || scopes.includes(legacyVaultScope(location));
+  if (!scopes.includes(legacy)) return scopes.includes(scope);
+  try {
+    storage.setItem(
+      TRUST_KEY,
+      JSON.stringify([...new Set(scopes.map((entry) => (entry === legacy ? scope : entry)))]),
+    );
+  } catch {
+    // storage unavailable: trust honoured this once, claim retried
+  }
+  return true;
 }
 
 export function untrustCustomCss(storage: CssTrustStorage, location: string | null): void {
@@ -150,10 +163,11 @@ export function untrustCustomCss(storage: CssTrustStorage, location: string | nu
 export function trustCustomCss(storage: CssTrustStorage, location: string | null): void {
   if (!location) return; // unlocated trust would leak across vaults
   try {
-    const scopes = trustedScopes(storage);
     const scope = vaultScope(location);
-    if (!scopes.includes(scope))
-      storage.setItem(TRUST_KEY, JSON.stringify([...scopes, scope].slice(-64)));
+    const legacy = legacyVaultScope(location);
+    const scopes = trustedScopes(storage).filter((entry) => entry !== legacy);
+    if (!scopes.includes(scope) || scopes.length !== trustedScopes(storage).length)
+      storage.setItem(TRUST_KEY, JSON.stringify([...new Set([...scopes, scope])].slice(-64)));
   } catch {
     // storage unavailable: trust lasts for this session's apply only
   }

@@ -15,6 +15,10 @@
 // legacy scopes (v-prefixed) are dual-recognized on read during the
 // migration window, new writes always use the wide scope, and
 // revocation/clearing removes both so nothing resurrects.
+// Patrol 1722: dual-recognition without cleanup left the collision
+// alive forever — first touch claims the legacy entry into the wide
+// scope and deletes the legacy one, so after the owning vault opens
+// once, a colliding vault finds nothing to read.
 import type { AiMode } from './ai';
 import { DEFAULT_DEMO_DATE, REAL_TODAY } from './data';
 
@@ -53,17 +57,39 @@ const LEGACY_UNLOCATED_SCOPE = legacyVaultScope(null);
 export const aiModeKey = (scope: string): string => `whoop-ai-mode:${scope}`;
 export const demoClockKey = (scope: string): string => `whoop-demo-today:${scope}`;
 
-// first present value wins: the wide scope shadows any legacy entry,
-// so a post-migration write is never overridden by the old scope
+/**
+ * Claim a legacy-scoped entry for the wide scope: the wide value
+ * wins, a legacy-only value moves to the wide key, and the legacy
+ * key is always deleted (patrol 1722). Returns the effective raw
+ * value. Storage failures leave the value readable this once; the
+ * next touch retries the claim.
+ */
+export function claimLegacyEntry(
+  storage: SettingsStorage | null,
+  wideKey: string,
+  legacyKey: string | null,
+): string | null {
+  if (!storage) return null;
+  const current = storage.getItem(wideKey);
+  if (!legacyKey || legacyKey === wideKey) return current;
+  const legacy = storage.getItem(legacyKey);
+  if (legacy === null) return current;
+  try {
+    if (current === null) storage.setItem(wideKey, legacy);
+    storage.removeItem(legacyKey);
+  } catch {
+    // storage unavailable: value still honoured this once
+  }
+  return current ?? legacy;
+}
+
 function readScoped(
   storage: SettingsStorage | null,
   keyOf: (scope: string) => string,
   scope: string,
   legacyScope?: string,
 ): string | null {
-  const current = storage?.getItem(keyOf(scope));
-  if (current !== null && current !== undefined) return current;
-  return legacyScope ? (storage?.getItem(keyOf(legacyScope)) ?? null) : null;
+  return claimLegacyEntry(storage, keyOf(scope), legacyScope ? keyOf(legacyScope) : null);
 }
 
 const isUnlocated = (scope: string, legacyScope?: string): boolean =>

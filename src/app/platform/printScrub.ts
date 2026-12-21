@@ -33,8 +33,9 @@ export function scrubPrintPageLinks(
     const original = el.textContent;
     const originalTitle = el.getAttribute('title');
     const icon = el.querySelector('.page-link-icon');
+    // patrol 1722: the concealed page's icon (custom emoji alt
+    // included) does not ride into the print either
     el.textContent = 'Missing page';
-    if (icon) el.prepend(icon);
     el.setAttribute('href', '#');
     el.removeAttribute('title');
     restore.push(() => {

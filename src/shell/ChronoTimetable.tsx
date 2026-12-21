@@ -30,7 +30,7 @@ import {
 } from './chronoTimeMath';
 import type { WorkTime } from './chronoTimeMath';
 import { getSession } from '../app/workspace';
-import { legacyVaultScope, vaultScope } from './vaultSettings';
+import { claimLegacyEntry, legacyVaultScope, vaultScope } from './vaultSettings';
 import './polish-chrono-timetable.css';
 
 // ------------------------------------------------------------- work clock
@@ -47,10 +47,10 @@ export function useCaseWorkTime(): WorkTime {
   const [worktimeKey] = useState(() => `${WORKTIME_KEY}:${vaultScope(getSession().location)}`);
   const [work, setWork] = useState<WorkTime>(() => {
     try {
-      // patrol 1712: migrate the pre-widening scope's count on read;
-      // the mount persist rewrites it under the wide key
+      // patrol 1712/1722: claim the pre-widening scope's count into
+      // the wide key on read and delete the legacy entry
       const legacyKey = `${WORKTIME_KEY}:${legacyVaultScope(getSession().location)}`;
-      return parseWorkTime(localStorage.getItem(worktimeKey) ?? localStorage.getItem(legacyKey));
+      return parseWorkTime(claimLegacyEntry(localStorage, worktimeKey, legacyKey));
     } catch {
       return { totalSeconds: 0, sessions: 0 };
     }
