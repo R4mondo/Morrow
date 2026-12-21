@@ -2,7 +2,7 @@
 import { canvasFromDoc } from './canvas';
 import type { CanvasNode } from './canvas';
 import { formatValue, rowsOf, valueOf } from './database';
-import { docToPlainText, inlineText } from './doc';
+import { concealPageLinks, docToPlainText, inlineText } from './doc';
 import { linksInDoc } from './links';
 import { displayTitle } from './model';
 import type { DocMark, DocNode, FileId, PageId, PageMeta, WorkspaceState } from './model';
@@ -39,15 +39,6 @@ const escape = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const SAFE_HREF = /^(https?:|mailto:)/i;
-
-function concealDocLinks(node: DocNode, context: RenderContext): DocNode {
-  if (node.type === 'pageLink' && typeof node.attrs?.id === 'string' && !node.attrs?.alias) {
-    const title = context.titleOf(node.attrs.id);
-    return { ...node, attrs: { ...node.attrs, label: title ?? 'Missing page', target: title ?? 'Missing page' } };
-  }
-  if (!node.content) return node;
-  return { ...node, content: node.content.map((child) => concealDocLinks(child, context)) };
-}
 
 export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const root = options.rootId ? state.pages[options.rootId] : undefined;
@@ -179,7 +170,7 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
     const description = escape(
       // B2: the meta description is plain text of the doc, whose
       // pageLink labels may name concealed pages
-      docToPlainText(concealDocLinks(doc ?? { type: 'doc' }, context))
+      docToPlainText(concealPageLinks(doc ?? { type: 'doc' }, context.titleOf))
         .slice(0, 160)
         .replace(/\s+/g, ' '),
     );
@@ -446,7 +437,11 @@ const CALLOUT_COLORS: Record<string, string> = {
   danger: 'red',
 };
 
-export function docToHtml(doc: DocNode, context: RenderContext): string {
+export function docToHtml(rawDoc: DocNode, context: RenderContext): string {
+  // D2: heading ids and TOC text derive from inlineText, which reads
+  // stored pageLink labels — conceal once at the door so every
+  // derivation (slug, TOC, body) sees the same masked doc
+  const doc = concealPageLinks(rawDoc, context.titleOf);
   const ids = headingIds(doc);
   const block = (node: DocNode): string => {
     const children = () => (node.content ?? []).map(block).join('\n');

@@ -17,7 +17,7 @@ import {
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { canvasDoc, canvasFromDoc, rebaseCanvas, CANVAS_COLORS } from '../../core/canvas';
 import type { CanvasData, CanvasEdge, CanvasNode, CanvasSide, CanvasStroke } from '../../core/canvas';
-import { docToPlainText } from '../../core/doc';
+import { concealPageLinks, docToPlainText } from '../../core/doc';
 import { displayTitle } from '../../core/model';
 import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle } from '../../core/search';
@@ -467,7 +467,13 @@ export function CanvasView({
       pageText: (id) =>
         visibleTitleOf(pages, id, getSession().unreadable) === null
           ? ''
-          : docToPlainText(finalDoc(getState().docs[id] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
+          : // D1: the visible page's own text may link a concealed
+            // page; its stored label must not ride the snippet
+            docToPlainText(
+              concealPageLinks(finalDoc(getState().docs[id] ?? { type: 'doc' }), (target) =>
+                visibleTitleOf(pages, target, getSession().unreadable),
+              ),
+            ).slice(0, PAGE_CARD_CHARS),
       picture: (path) => pictures.get(path) ?? null,
       dark: document.documentElement.dataset.theme === 'dark',
     });
@@ -1615,10 +1621,17 @@ function PageCard({ pageId, capturing = false }: { pageId: PageId; capturing?: b
   // card draws as missing — title and body never enter the PNG
   const concealed =
     capturing && visibleTitleOf(state.pages, pageId, getSession().unreadable) === null;
-  const snippet = useMemo(
-    () => docToPlainText(finalDoc(state.docs[pageId] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
-    [state.docs, pageId],
-  );
+  const snippet = useMemo(() => {
+    const doc = finalDoc(state.docs[pageId] ?? { type: 'doc' });
+    // D1: on screen the snippet is the user's own vault; while
+    // capturing for PNG export, concealed link labels are masked
+    const shown = capturing
+      ? concealPageLinks(doc, (target) =>
+          visibleTitleOf(state.pages, target, getSession().unreadable),
+        )
+      : doc;
+    return docToPlainText(shown).slice(0, PAGE_CARD_CHARS);
+  }, [state.docs, state.pages, pageId, capturing]);
   if (!page || concealed) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
   return (
     <div className="canvas-page">

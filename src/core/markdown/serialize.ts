@@ -22,12 +22,16 @@ export function safeExportHref(href: string): boolean {
   // so java\tscript: and &#106;avascript: cannot slip past as relative
   const decoded = href
     .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(Math.min(0x10ffff, parseInt(hex, 16))))
-    .replace(/&#(\d+);?/g, (_, dec: string) => String.fromCodePoint(Math.min(0x10ffff, Number(dec))));
+    .replace(/&#(\d+);?/g, (_, dec: string) => String.fromCodePoint(Math.min(0x10ffff, Number(dec))))
+    // named entities a renderer may revive into scheme punctuation
+    .replace(/&colon;/gi, ':')
+    .replace(/&(tab|newline);/gi, '\t');
   // eslint-disable-next-line no-control-regex -- stripping controls is the point
   const cleaned = decoded.replace(/[\u0000-\u0020]+/g, '');
-  if (cleaned.startsWith('//') || cleaned.startsWith('/\\') || cleaned.startsWith('\\\\')) return false;
-  // bare local absolute paths leak the filesystem layout like file://
-  if (/^\/(Users|home|var|etc|tmp|private|Volumes)\//.test(cleaned)) return false;
+  // bare local absolute paths leak the filesystem layout like
+  // file:// — denied by shape (/, \, ~/, drive letter), not by a
+  // directory name list that misses /root and backslash variants
+  if (/^[\\/~]/.test(cleaned) || /^[a-z]:[\\/]/i.test(cleaned)) return false;
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1]?.toLowerCase();
   return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme);
 }
@@ -133,8 +137,18 @@ function block(node: DocNode, options: SerializeOptions): string | null {
       const language = options.safeExport && !/^[a-zA-Z0-9+#-]+$/.test(rawLanguage) ? '' : rawLanguage;
       return `${fence}${language}\n${code}\n${fence}`;
     }
-    case 'blockMath':
-      return `$$\n${options.safeExport ? String(node.attrs?.latex ?? '').trim().replace(/</g, '&lt;') : String(node.attrs?.latex ?? '').trim()}\n$$`;
+    case 'blockMath': {
+      const latex = String(node.attrs?.latex ?? '').trim();
+      if (!options.safeExport) return `$$\n${latex}\n$$`;
+      const safe = latex.replace(/</g, '&lt;');
+      // D3: a $ inside closes the fence early and the rest becomes
+      // live markdown (tracking images, javascript: links) in any
+      // renderer; such a formula degrades to a code fence, inert
+      // everywhere, instead of trusting math parsing to contain it
+      if (!safe.includes('$')) return `$$\n${safe}\n$$`;
+      const fence = '`'.repeat(Math.max(3, longestRun(safe, '`') + 1));
+      return `${fence}math\n${safe}\n${fence}`;
+    }
     case 'rawBlock': {
       const raw = String(node.attrs?.text ?? '');
       if (!options.safeExport) return raw;
@@ -204,7 +218,12 @@ function block(node: DocNode, options: SerializeOptions): string | null {
       const kind = options.safeExport ? inertAttr(rawKind) || 'note' : rawKind;
       const fold = node.attrs?.fold === '+' || node.attrs?.fold === '-' ? node.attrs.fold : '';
       // a picked icon, or none, goes in obsidian's metadata after the type, [!note|icon:🔥]
-      const icon = calloutIcon(node.attrs?.icon);
+      const rawIcon = calloutIcon(node.attrs?.icon);
+      // D3: the icon rides inside [!kind|icon:...] — markup there is
+      // live in the exported file. An icon is an emoji or 'none':
+      // anything with whitespace or structure characters is dropped
+      const icon =
+        rawIcon && options.safeExport && /[\s<>()[\]`|]/.test(rawIcon) ? null : rawIcon;
       const meta = [
         ...(typeof node.attrs?.meta === 'string' && node.attrs.meta
           ? [options.safeExport ? inertAttr(node.attrs.meta) : node.attrs.meta]
@@ -544,7 +563,15 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
     }
     if (node.type === 'inlineMath') {
       closeTo(0);
-      out += `${pendingSpace}$${options.safeExport ? String(node.attrs?.latex ?? '').trim().replace(/</g, '&lt;') : String(node.attrs?.latex ?? '').trim()}$`;
+      const latex = String(node.attrs?.latex ?? '').trim();
+      if (options.safeExport && latex.includes('$')) {
+        // D3: same fence-break as block math, inline — degrade to a
+        // code span whose fence outruns any backtick run inside
+        const fence = '`'.repeat(longestRun(latex, '`') + 1);
+        out += `${pendingSpace}${fence}${latex.replace(/</g, '&lt;')}${fence}`;
+      } else {
+        out += `${pendingSpace}$${options.safeExport ? latex.replace(/</g, '&lt;') : latex}$`;
+      }
       pendingSpace = '';
       continue;
     }

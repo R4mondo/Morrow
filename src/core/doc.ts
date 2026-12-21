@@ -1,5 +1,5 @@
 import { KNOWN_MARK_TYPES, KNOWN_NODE_TYPES, MAX_DOC_DEPTH, MAX_DOC_NODES } from './model';
-import type { DocNode } from './model';
+import type { DocNode, PageId } from './model';
 import { fail, ok } from './result';
 import { isReservedRef } from './vault/paths';
 import type { Result } from './result';
@@ -59,6 +59,28 @@ function readableDate(key: string): string {
   if (!match) return key;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// Patrol 1052 D1/D2: a pageLink's stored label names its target even
+// when the target is concealed from the export (encrypted/unreadable/
+// trashed — titleOf null). Any text derived from a doc for export
+// (plain-text snippets, heading slugs, TOC) must run over a concealed
+// copy first, or the label leaks through the derivation while the
+// body itself is masked. An alias is the author's own words and
+// stays; a visible target takes its current title.
+export function concealPageLinks(
+  node: DocNode,
+  titleOf: (id: PageId) => string | null,
+): DocNode {
+  if (node.type === 'pageLink' && typeof node.attrs?.id === 'string' && !node.attrs?.alias) {
+    const title = titleOf(node.attrs.id);
+    return {
+      ...node,
+      attrs: { ...node.attrs, label: title ?? 'Missing page', target: title ?? 'Missing page' },
+    };
+  }
+  if (!node.content) return node;
+  return { ...node, content: node.content.map((child) => concealPageLinks(child, titleOf)) };
 }
 
 export function inlineText(node: DocNode): string {
