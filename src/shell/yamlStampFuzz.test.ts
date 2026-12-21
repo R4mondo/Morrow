@@ -1,10 +1,12 @@
-// Patrol 1912: eligibility differential fuzz, TS end. The fixture
-// (src-tauri/fixtures/yaml-stamp-fuzz.json, seed 1912) pins TS
+// Patrol 1912 + fuzz2 (seed 1953): eligibility differential fuzz,
+// TS end. The fixture (src-tauri/fixtures/yaml-stamp-fuzz.json) pins TS
 // grading per generated case and shadow == TS; the Rust test in
 // vault.rs asserts the shadow grader against the same fixture, so
 // a parseSimple-eligibility divergence on either end (JS trim set,
 // LS/PS regex-dot bail, __proto__ prototype state machine, dup/hex
-// bail) fails a named case instead of reviving silently.
+// bail, Unicode-whitespace grading trims, duplicate sequences, flow
+// nesting, anchor/alias two-layer semantics) fails a named case
+// instead of reviving silently.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { stampsOf } from '../core/syncGate';
@@ -22,8 +24,8 @@ const fixture = JSON.parse(
 ) as { version: number; cases: FuzzCase[] };
 
 describe('yaml stamp eligibility fuzz (TS end)', () => {
-  it('400 seeded cases, TS grading matches the pin, shadow pinned to TS', () => {
-    expect(fixture.cases.length).toBe(400);
+  it('1268 seeded cases, TS grading matches the pin, shadow pinned to TS', () => {
+    expect(fixture.cases.length).toBe(1268);
     for (const c of fixture.cases) {
       const split = splitFrontmatter(c.text);
       const stamps = stampsOf(split.data);

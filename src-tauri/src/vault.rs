@@ -2107,6 +2107,30 @@ fn shadow_split(text: &str) -> Option<(&str, &str)> {
     }
 }
 
+// the JS whitespace set (String.trim / regex \s): White_Space plus
+// U+FEFF, and not U+0085. Rust trim/is_whitespace differ both ways,
+// and grading trims (stampsOf, readTags) are JS trims — fuzz2
+// quoted FEFF/NEL stamp padding graded opposite under Rust trim.
+fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n'
+            | '\u{b}'
+            | '\u{c}'
+            | '\r'
+            | ' '
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
+}
+
 // JS String(value ?? '') as stampsOf sees it
 fn shadow_string(node: &ShadowNode) -> String {
     match shadow_deref(node) {
@@ -2123,7 +2147,7 @@ fn shadow_string(node: &ShadowNode) -> String {
 }
 
 fn shadow_consider(explicit: &mut Option<u8>, node: &ShadowNode) {
-    let value = shadow_string(node).trim().to_uppercase();
+    let value = js_trim(&shadow_string(node)).to_uppercase();
     if value.is_empty() {
         return;
     }
@@ -2151,14 +2175,14 @@ fn shadow_read_tags(node: &ShadowNode) -> Vec<String> {
             })
             .collect(),
         ShadowNode::Str(value) => value
-            .split(|c: char| c == ',' || c.is_whitespace())
+            .split(|c: char| c == ',' || is_js_ws(c))
             .map(str::to_string)
             .collect(),
         _ => Vec::new(),
     };
     let mut tags: Vec<String> = Vec::new();
     for tag in raw {
-        let cleaned = tag.trim().strip_prefix('#').unwrap_or(tag.trim());
+        let cleaned = js_trim(&tag).strip_prefix('#').unwrap_or(js_trim(&tag));
         if cleaned.is_empty()
             || cleaned.encode_utf16().count() > 100
             || !cleaned
@@ -2235,25 +2259,7 @@ fn shadow_plain_scalar(text: &str, in_list: bool) -> Option<bool> {
 // revives; NEL flow item: shadow wider, synthetic last-wins where
 // TS merges). Every trim parseSimple does must use this set.
 fn js_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\t' | '\n'
-                | '\u{b}'
-                | '\u{c}'
-                | '\r'
-                | ' '
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    })
+    text.trim_matches(is_js_ws)
 }
 
 fn shadow_parse_simple(yaml: &str) -> bool {
@@ -2433,6 +2439,52 @@ fn shadow_grade(text: &str) -> ShadowGrade {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    // fuzz2 tab shapes: the TS yaml parser accepts a tab as
+    // separation after a colon (and parseSimple accepts tabs as
+    // padding everywhere, block-item indent included) where the
+    // event parser errors; conversely a tab-indented first mapping
+    // line errors at TS while the event parser reads it. In a
+    // parseSimple-eligible document every tab is structural
+    // padding (plain scalars there cannot contain one), so tabs
+    // become spaces; on the merge path only colon separation is
+    // rewritten, and tab indentation of the first content line is
+    // the TS error it is there.
+    if !simple {
+        let first_content = yaml.lines().find(|line| {
+            !js_trim(line).is_empty()
+                && !line.trim_start_matches([' ', '\t']).starts_with('#')
+        });
+        if let Some(line) = first_content {
+            let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+            if indent.contains('\t') {
+                return ShadowGrade {
+                    error: true,
+                    ..withheld
+                };
+            }
+        }
+    }
+    let mut normalized = if simple {
+        normalized.replace('\t', " ")
+    } else {
+        // single pass: a tab run right after a colon is separation
+        let mut out = String::with_capacity(normalized.len());
+        let mut after_colon = false;
+        for c in normalized.chars() {
+            if c == '\t' && after_colon {
+                out.push(' ');
+            } else {
+                out.push(c);
+                after_colon = c == ':';
+            }
+        }
+        out
+    };
+    // one leading FEFF is the document BOM the TS parser strips
+    // (a second stays part of the first key, fuzz2 ws-435)
+    if let Some(rest) = normalized.strip_prefix('\u{feff}') {
+        normalized = rest.to_string();
+    }
     let yaml = normalized.as_str();
     let mut builder = ShadowBuilder {
         anchors: std::collections::HashMap::new(),
@@ -2464,112 +2516,153 @@ fn shadow_grade(text: &str) -> ShadowGrade {
             }
         }
     };
-    // top-level string keys, case-insensitive like stampsOf; a null
-    // key reads as "" at the TS end, other non-string keys name no
-    // stamp. Duplicate stamp keys merge fail-closed (parseYaml).
-    let key_of = |node: &ShadowNode| -> Option<String> {
-        match shadow_deref(node) {
-            ShadowNode::Str(value) => Some(value.to_lowercase()),
-            ShadowNode::Null => Some(String::new()),
-            ShadowNode::Bool(value) => Some(value.to_string()),
-            _ => None,
-        }
-    };
-    let mut groups: std::collections::HashMap<&str, Vec<std::rc::Rc<ShadowNode>>> =
+    // TS grading is two-layered, and fuzz2 alias shapes split the
+    // layers: parseYaml's duplicate groups collect only pairs whose
+    // key node is a string scalar (an alias key is invisible there,
+    // and a bare alias value enters the group as the {source}
+    // object its toJSON returns), while stampsOf reads the toJS
+    // object, where alias keys resolve, exact keys overwrite in
+    // first-insertion position, and case variants coexist. A merge
+    // (group of 2+, merge path only) overrides the object entry;
+    // otherwise the object entries grade. Group values below are
+    // None for a bare alias (the poison object), Some otherwise.
+    let mut groups: std::collections::HashMap<
+        &str,
+        Vec<Option<std::rc::Rc<ShadowNode>>>,
+    > = std::collections::HashMap::new();
+    let mut entries: Vec<(String, std::rc::Rc<ShadowNode>)> = Vec::new();
+    let mut entry_index: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    let mut encrypted_marker = false;
     for (key, value) in &pairs {
-        if let ShadowNode::Str(name) = shadow_deref(key) {
-            if name == "morrow-encrypted" {
-                encrypted_marker = matches!(
-                    shadow_deref(value),
-                    ShadowNode::Str(cipher) if cipher == "aes-256-gcm"
-                );
+        if !matches!(key.as_ref(), ShadowNode::Alias(..)) {
+            if let ShadowNode::Str(name) = shadow_deref(key) {
+                let lower = name.to_lowercase();
+                for stamp in [
+                    "classification",
+                    "synthetic",
+                    "importedclassificationclaim",
+                    "tags",
+                    "tag",
+                ] {
+                    if lower == stamp {
+                        let group_value = if matches!(value.as_ref(), ShadowNode::Alias(..)) {
+                            None
+                        } else {
+                            Some(value.clone())
+                        };
+                        groups.entry(stamp).or_default().push(group_value);
+                    }
+                }
             }
         }
-        if let Some(name) = key_of(key) {
-            for stamp in [
-                "classification",
-                "synthetic",
-                "importedclassificationclaim",
-                "tags",
-                "tag",
-            ] {
-                if name == stamp {
-                    groups.entry(stamp).or_default().push(value.clone());
+        let data_key = match shadow_deref(key) {
+            ShadowNode::Str(name) => Some(name.clone()),
+            ShadowNode::Bool(value) => Some(value.to_string()),
+            ShadowNode::Null => Some(String::new()),
+            _ => None,
+        };
+        if let Some(name) = data_key {
+            match entry_index.get(&name) {
+                Some(&at) => entries[at].1 = value.clone(),
+                None => {
+                    entry_index.insert(name.clone(), entries.len());
+                    entries.push((name, value.clone()));
                 }
             }
         }
     }
-    let mut explicit: Option<u8> = None;
-    let mut synthetic = false;
-    let mut claim = false;
+    let encrypted_marker = entries.iter().any(|(name, value)| {
+        name == "morrow-encrypted"
+            && matches!(
+                shadow_deref(value),
+                ShadowNode::Str(cipher) if cipher == "aes-256-gcm"
+            )
+    });
     // patrol 1822: parseSimple-eligible frontmatter never reaches
     // the duplicate merge (see shadow_parse_simple; `simple` above)
-    if let Some(values) = groups.get("classification") {
-        if values.len() > 1 && !simple {
-            // parseYaml: highest duplicate wins, and its accumulator
-            // starts at L0 — two empty classifications grade L0 at
-            // the TS end; replicated here, registered for step 3
-            let mut highest: Option<u8> = None;
-            for value in values {
-                match shadow_deref(value) {
-                    ShadowNode::Seq(items) => {
-                        for item in items {
-                            shadow_consider(&mut highest, item);
-                        }
-                    }
-                    other => shadow_consider(&mut highest, other),
-                }
+    let merges = |name: &str| !simple && groups.get(name).is_some_and(|v| v.len() > 1);
+    let mut explicit: Option<u8> = None;
+    let consider_value = |explicit: &mut Option<u8>, node: &ShadowNode| match shadow_deref(node) {
+        ShadowNode::Seq(items) => {
+            for item in items {
+                shadow_consider(explicit, item);
             }
-            explicit = Some(highest.unwrap_or(0));
-        } else {
-            for value in values {
-                match shadow_deref(value) {
-                    ShadowNode::Seq(items) => {
-                        for item in items {
-                            shadow_consider(&mut explicit, item);
-                        }
-                    }
-                    other => shadow_consider(&mut explicit, other),
-                }
+        }
+        other => shadow_consider(explicit, other),
+    };
+    if merges("classification") {
+        // parseYaml: highest duplicate wins, and its accumulator
+        // starts at L0 — two empty classifications grade L0 at the
+        // TS end; replicated here, registered for step 3. A bare
+        // alias duplicate is the {source} object: bogus, so L3.
+        let mut highest: Option<u8> = None;
+        for value in &groups["classification"] {
+            match value {
+                Some(node) => consider_value(&mut highest, node),
+                None => shadow_consider(
+                    &mut highest,
+                    &ShadowNode::Str("[object Object]".to_string()),
+                ),
+            }
+        }
+        explicit = Some(highest.unwrap_or(0));
+    } else {
+        for (name, value) in &entries {
+            if name.to_lowercase() == "classification" {
+                consider_value(&mut explicit, value);
             }
         }
     }
-    let is_true = |node: &ShadowNode| match shadow_deref(node) {
-        ShadowNode::Bool(true) => true,
-        ShadowNode::Str(value) => value.trim().eq_ignore_ascii_case("true"),
-        _ => false,
+    // stampsOf: value === true or String(value) trims to "true" —
+    // a list holding true stringifies to "true" too (fuzz2)
+    let is_true = |node: &ShadowNode| {
+        js_trim(&shadow_string(node)).eq_ignore_ascii_case("true")
     };
-    if let Some(values) = groups.get("synthetic") {
-        synthetic = if values.len() > 1 && !simple {
-            values.iter().all(|value| is_true(value))
-        } else {
-            // stampsOf overwrites per key: last spelling wins
-            is_true(values.last().expect("group is non-empty"))
-        };
-    }
-    if let Some(values) = groups.get("importedclassificationclaim") {
-        // a duplicated claim is dropped by the parseYaml merge; on
-        // the parseSimple path stampsOf simply sees it present
-        claim = simple || values.len() == 1;
-    }
+    let synthetic = if merges("synthetic") {
+        groups["synthetic"]
+            .iter()
+            .all(|value| value.as_ref().is_some_and(|node| is_true(node)))
+    } else {
+        // stampsOf overwrites per entry: last synthetic entry wins
+        entries
+            .iter()
+            .rev()
+            .find(|(name, _)| name.to_lowercase() == "synthetic")
+            .is_some_and(|(_, value)| is_true(value))
+    };
+    // a duplicated claim is dropped by the parseYaml merge (the
+    // object entry goes with it); otherwise presence in the object
+    let claim = if merges("importedclassificationclaim") {
+        false
+    } else {
+        entries
+            .iter()
+            .any(|(name, _)| name.to_lowercase() == "importedclassificationclaim")
+    };
     for name in ["tags", "tag"] {
-        if let Some(values) = groups.get(name) {
-            let union;
-            let node = if values.len() > 1 {
-                let mut items = Vec::new();
-                for value in values {
-                    match shadow_deref(value) {
+        let mut tag_nodes: Vec<std::rc::Rc<ShadowNode>> = Vec::new();
+        if merges(name) {
+            let mut items = Vec::new();
+            for value in &groups[name] {
+                match value {
+                    // the {source} object is no string/number tag
+                    // item; readTags drops it from the union
+                    None => {}
+                    Some(node) => match shadow_deref(node) {
                         ShadowNode::Seq(list) => items.extend(list.iter().cloned()),
-                        _ => items.push(value.clone()),
-                    }
+                        _ => items.push(node.clone()),
+                    },
                 }
-                union = ShadowNode::Seq(items);
-                &union
-            } else {
-                &values[0]
-            };
+            }
+            tag_nodes.push(std::rc::Rc::new(ShadowNode::Seq(items)));
+        } else {
+            for (entry_name, value) in &entries {
+                if entry_name.to_lowercase() == name {
+                    tag_nodes.push(value.clone());
+                }
+            }
+        }
+        for node in &tag_nodes {
             for tag in shadow_read_tags(node) {
                 let lower = tag.to_lowercase();
                 if lower.len() == 2
@@ -3112,14 +3205,15 @@ mod tests {
 
     #[test]
     fn yaml_stamp_eligibility_fuzz_shadow_matches_ts() {
-        // patrol 1912: 400 seeded generated cases (object-semantics
-        // keys x value shapes x Unicode whitespace/separators);
+        // patrol 1912 + fuzz2: 1268 seeded generated cases
+        // (object-semantics keys, Unicode whitespace full set,
+        // duplicate sequences, flow nesting, anchor/alias combos);
         // shadow pinned == TS grading in the fixture, TS end pins
         // the same fixture in yamlStampFuzz.test.ts
         let fixture: Value =
             serde_json::from_str(include_str!("../fixtures/yaml-stamp-fuzz.json")).unwrap();
         let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 400, "fuzz fixture shrank");
+        assert_eq!(cases.len(), 1268, "fuzz fixture shrank");
         let mut mismatches = Vec::new();
         for case in cases {
             let id = case["id"].as_str().unwrap();
