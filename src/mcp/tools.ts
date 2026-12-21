@@ -1,18 +1,37 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { recordedMutation, recordedRead } from './handler';
 import type { McpVaultManager } from './vault';
+import { highestMcpLevel } from './vault';
 import { displayTitle } from '../core/model';
 import { MAX_PAGE_BYTES } from '../core/vault/load';
-import { childrenOf } from '../core/tree';
 
+// S1 (kimi26): every handler runs through recordedRead /
+// recordedMutation (switch + reload + disclosure), and the manager
+// gates material at the remote egress口径 — above-level pages are
+// withheld, unlisted and unsearchable, and cannot be changed.
 export function registerMcpTools(server: McpServer, vault: McpVaultManager): void {
+  const fail = (what: string, error: unknown) => ({
+    isError: true,
+    content: [{ type: 'text' as const, text: `Error ${what}: ${toMessage(error)}` }],
+  });
+  const ok = (value: unknown) => ({
+    content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
+  });
+  // summary level for a caller-named page: its own level, or L3 when
+  // it cannot be resolved — the log never quotes an unproven title
+  const namedLevel = (identifier: string) => {
+    const page = vault.resolvePage(identifier);
+    return page ? vault.levelOf(page) : ('L3' as const);
+  };
+
   // 1. list_pages
   server.registerTool(
     'list_pages',
     {
       title: 'List Pages',
       description:
-        'List the pages inside a page, or the top level of the vault when no parent is given, with IDs, titles, kinds, and subpage counts.',
+        'List the pages inside a page, or the top level of the vault when no parent is given, with IDs, titles, kinds, and subpage counts. Pages classified above the level MCP may disclose are not listed.',
       inputSchema: {
         parent: z
           .string()
@@ -22,26 +41,29 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ parent }) => {
       try {
-        await vault.assertEnabled();
-        const pages = vault.listPages(parent);
-        const state = vault.getState();
-        const results = pages.map((p) => ({
-          id: p.id,
-          title: displayTitle(p),
-          kind: p.kind,
-          favorite: p.favorite,
-          tags: p.tags,
-          subpagesCount: childrenOf(state.pages, p.id).length,
-          dailyDate: p.dailyDate ?? undefined,
-        }));
-        return {
-          content: [{ type: 'text', text: JSON.stringify(results, null, 2) }],
-        };
+        return ok(
+          await recordedRead(vault, 'mcp.list_pages', () => {
+            const pages = vault.listPages(parent);
+            const results = pages.map((p) => ({
+              id: p.id,
+              title: displayTitle(p),
+              kind: p.kind,
+              favorite: p.favorite,
+              tags: p.tags,
+              // visible subpages only: a hidden-child count is a leak
+              subpagesCount: vault.listPages(p.id).length,
+              dailyDate: p.dailyDate ?? undefined,
+            }));
+            return {
+              value: results,
+              level: highestMcpLevel(pages.map((p) => vault.levelOf(p))),
+              full: `MCP list_pages: ${results.map((r) => `"${r.title}"`).join(', ') || '(none)'}`,
+              withheld: `MCP list_pages: ${results.length} pages (titles withheld)`,
+            };
+          }),
+        );
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error listing pages: ${toMessage(error)}` }],
-        };
+        return fail('listing pages', error);
       }
     },
   );
@@ -52,34 +74,36 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     {
       title: 'Read Page',
       description:
-        'Read a page: its title, vault file path, tags, properties, and full content as Markdown.',
+        'Read a page: its title, vault file path, tags, properties, and full content as Markdown. Pages classified above the level MCP may disclose are withheld.',
       inputSchema: {
         page: z.string().describe('ID or title of the page to read.'),
       },
     },
     async ({ page }) => {
       try {
-        await vault.assertEnabled();
-        const { page: meta, markdown, path: filePath } = vault.readPage(page);
-        const result = {
-          id: meta.id,
-          title: displayTitle(meta),
-          kind: meta.kind,
-          path: filePath,
-          tags: meta.tags,
-          properties: meta.properties,
-          extra: meta.extra,
-          dailyDate: meta.dailyDate,
-          content: markdown,
-        };
-        return {
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-        };
+        return ok(
+          await recordedRead(vault, 'mcp.read_page', () => {
+            const { page: meta, markdown, path: filePath } = vault.readPage(page);
+            return {
+              value: {
+                id: meta.id,
+                title: displayTitle(meta),
+                kind: meta.kind,
+                path: filePath,
+                tags: meta.tags,
+                properties: meta.properties,
+                extra: meta.extra,
+                dailyDate: meta.dailyDate,
+                content: markdown,
+              },
+              level: vault.levelOf(meta),
+              full: `MCP read_page: "${displayTitle(meta)}"`,
+              withheld: 'MCP read_page: a page (title withheld)',
+            };
+          }),
+        );
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error reading page: ${toMessage(error)}` }],
-        };
+        return fail('reading page', error);
       }
     },
   );
@@ -90,7 +114,7 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     {
       title: 'Search Pages',
       description:
-        'Search the text and titles of every page. Supports "exact phrases", -word to exclude, and #tag to filter by tag. Returns matching pages with snippet previews.',
+        'Search the text and titles of every page MCP may disclose. Supports "exact phrases", -word to exclude, and #tag to filter by tag. Returns matching pages with snippet previews.',
       inputSchema: {
         query: z.string().describe('Search query text or terms.'),
         limit: z
@@ -104,24 +128,31 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ query, limit }) => {
       try {
-        await vault.assertEnabled();
-        const results = vault.searchPages(query, limit ?? 20);
-        const mapped = results.map((r) => ({
-          id: r.page.id,
-          title: displayTitle(r.page),
-          score: r.score,
-          titleMatch: r.titleMatch,
-          path: r.path,
-          snippets: r.snippets.map((s) => `${s.before}[${s.match}]${s.after}`),
-        }));
-        return {
-          content: [{ type: 'text', text: JSON.stringify(mapped, null, 2) }],
-        };
+        return ok(
+          await recordedRead(vault, 'mcp.search_pages', () => {
+            const results = vault.searchPages(query, limit ?? 20);
+            const mapped = results.map((r) => ({
+              id: r.page.id,
+              title: displayTitle(r.page),
+              score: r.score,
+              titleMatch: r.titleMatch,
+              path: r.path,
+              snippets: r.snippets.map((s) => `${s.before}[${s.match}]${s.after}`),
+            }));
+            return {
+              value: mapped,
+              // the query itself may quote above-level wording
+              level: highestMcpLevel([
+                vault.carrierLevel(query),
+                ...results.map((r) => vault.levelOf(r.page)),
+              ]),
+              full: `MCP search_pages: "${query}" -> ${mapped.map((r) => `"${r.title}"`).join(', ') || '(none)'}`,
+              withheld: `MCP search_pages: ${mapped.length} results (query and titles withheld)`,
+            };
+          }),
+        );
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error searching pages: ${toMessage(error)}` }],
-        };
+        return fail('searching pages', error);
       }
     },
   );
@@ -152,30 +183,29 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ title, content, parent, tags }) => {
       try {
-        await vault.assertEnabled();
-        const created = await vault.createPage({ title, content, parent, tags });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  message: `Page "${displayTitle(created.page)}" created successfully.`,
-                  id: created.page.id,
-                  title: displayTitle(created.page),
-                  path: created.path,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        const created = await recordedMutation(
+          vault,
+          'mcp.create_page',
+          () => ({
+            level: highestMcpLevel([vault.carrierLevel(title), parent ? namedLevel(parent) : 'L1']),
+            full: `MCP create_page: "${title}"${parent ? ` inside "${parent}"` : ''} (intent)`,
+            withheld: 'MCP create_page: a page (title withheld, intent)',
+          }),
+          () => vault.createPage({ title, content, parent, tags }),
+          (value) => ({
+            level: highestMcpLevel([vault.carrierLevel(title), parent ? namedLevel(parent) : 'L1']),
+            full: `MCP create_page: "${displayTitle(value.page)}" created at ${value.path}`,
+            withheld: 'MCP create_page: a page created (title withheld)',
+          }),
+        );
+        return ok({
+          message: `Page "${displayTitle(created.page)}" created successfully.`,
+          id: created.page.id,
+          title: displayTitle(created.page),
+          path: created.path,
+        });
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error creating page: ${toMessage(error)}` }],
-        };
+        return fail('creating page', error);
       }
     },
   );
@@ -193,30 +223,29 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ page, content }) => {
       try {
-        await vault.assertEnabled();
-        const edited = await vault.editPage({ page, content });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  message: `Page "${displayTitle(edited.page)}" updated successfully.`,
-                  id: edited.page.id,
-                  title: displayTitle(edited.page),
-                  path: edited.path,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        const edited = await recordedMutation(
+          vault,
+          'mcp.edit_page',
+          () => ({
+            level: namedLevel(page),
+            full: `MCP edit_page: "${page}" (intent)`,
+            withheld: 'MCP edit_page: a page (title withheld, intent)',
+          }),
+          () => vault.editPage({ page, content }),
+          (value) => ({
+            level: vault.levelOf(value.page),
+            full: `MCP edit_page: "${displayTitle(value.page)}" updated`,
+            withheld: 'MCP edit_page: a page updated (title withheld)',
+          }),
+        );
+        return ok({
+          message: `Page "${displayTitle(edited.page)}" updated successfully.`,
+          id: edited.page.id,
+          title: displayTitle(edited.page),
+          path: edited.path,
+        });
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error editing page: ${toMessage(error)}` }],
-        };
+        return fail('editing page', error);
       }
     },
   );
@@ -234,30 +263,29 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ page, content }) => {
       try {
-        await vault.assertEnabled();
-        const updated = await vault.appendToPage({ page, content });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  message: `Content appended to "${displayTitle(updated.page)}" successfully.`,
-                  id: updated.page.id,
-                  title: displayTitle(updated.page),
-                  path: updated.path,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        const updated = await recordedMutation(
+          vault,
+          'mcp.append_to_page',
+          () => ({
+            level: namedLevel(page),
+            full: `MCP append_to_page: "${page}" (intent)`,
+            withheld: 'MCP append_to_page: a page (title withheld, intent)',
+          }),
+          () => vault.appendToPage({ page, content }),
+          (value) => ({
+            level: vault.levelOf(value.page),
+            full: `MCP append_to_page: "${displayTitle(value.page)}" appended`,
+            withheld: 'MCP append_to_page: a page appended (title withheld)',
+          }),
+        );
+        return ok({
+          message: `Content appended to "${displayTitle(updated.page)}" successfully.`,
+          id: updated.page.id,
+          title: displayTitle(updated.page),
+          path: updated.path,
+        });
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error appending to page: ${toMessage(error)}` }],
-        };
+        return fail('appending to page', error);
       }
     },
   );
@@ -274,30 +302,29 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ page }) => {
       try {
-        await vault.assertEnabled();
-        const trashed = await vault.trashPage(page);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  message: `Page "${displayTitle(trashed)}" moved to trash.`,
-                  id: trashed.id,
-                  title: displayTitle(trashed),
-                  trashedAt: trashed.trashedAt,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        const trashed = await recordedMutation(
+          vault,
+          'mcp.trash_page',
+          () => ({
+            level: namedLevel(page),
+            full: `MCP trash_page: "${page}" (intent)`,
+            withheld: 'MCP trash_page: a page (title withheld, intent)',
+          }),
+          () => vault.trashPage(page),
+          (value) => ({
+            level: vault.levelOf(value),
+            full: `MCP trash_page: "${displayTitle(value)}" moved to trash`,
+            withheld: 'MCP trash_page: a page moved to trash (title withheld)',
+          }),
+        );
+        return ok({
+          message: `Page "${displayTitle(trashed)}" moved to trash.`,
+          id: trashed.id,
+          title: displayTitle(trashed),
+          trashedAt: trashed.trashedAt,
+        });
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error trashing page: ${toMessage(error)}` }],
-        };
+        return fail('trashing page', error);
       }
     },
   );
@@ -313,31 +340,30 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async () => {
       try {
-        await vault.assertEnabled();
-        const note = await vault.todaysNote();
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  id: note.page.id,
-                  title: displayTitle(note.page),
-                  dailyDate: note.page.dailyDate,
-                  path: note.path,
-                  content: note.markdown,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        const note = await recordedMutation(
+          vault,
+          'mcp.todays_note',
+          () => ({
+            level: 'L1' as const,
+            full: "MCP todays_note (intent)",
+            withheld: "MCP todays_note (intent, details withheld)",
+          }),
+          () => vault.todaysNote(),
+          (value) => ({
+            level: vault.levelOf(value.page),
+            full: `MCP todays_note: "${displayTitle(value.page)}"`,
+            withheld: 'MCP todays_note: a daily note (title withheld)',
+          }),
+        );
+        return ok({
+          id: note.page.id,
+          title: displayTitle(note.page),
+          dailyDate: note.page.dailyDate,
+          path: note.path,
+          content: note.markdown,
+        });
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error accessing today's note: ${toMessage(error)}` }],
-        };
+        return fail("accessing today's note", error);
       }
     },
   );
@@ -348,26 +374,37 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     {
       title: 'List Tags',
       description:
-        'List all tags used across the vault with the count and IDs of pages tagged with each.',
+        'List all tags used across the pages MCP may disclose, with the count and IDs of pages tagged with each.',
       inputSchema: {},
     },
     async () => {
       try {
-        await vault.assertEnabled();
-        const tags = vault.listTags();
-        const mapped = tags.map((t) => ({
-          tag: t.tag,
-          count: t.pages.length,
-          pages: t.pages,
-        }));
-        return {
-          content: [{ type: 'text', text: JSON.stringify(mapped, null, 2) }],
-        };
+        return ok(
+          await recordedRead(vault, 'mcp.list_tags', () => {
+            const tags = vault.listTags();
+            const mapped = tags.map((t) => ({
+              tag: t.tag,
+              count: t.pages.length,
+              pages: t.pages,
+            }));
+            const level = highestMcpLevel(
+              tags.flatMap((t) =>
+                t.pages.map((id) => {
+                  const page = vault.getState().pages[id];
+                  return page ? vault.levelOf(page) : ('L3' as const);
+                }),
+              ),
+            );
+            return {
+              value: mapped,
+              level,
+              full: `MCP list_tags: ${mapped.map((t) => `#${t.tag}`).join(', ') || '(none)'}`,
+              withheld: `MCP list_tags: ${mapped.length} tags (names withheld)`,
+            };
+          }),
+        );
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error listing tags: ${toMessage(error)}` }],
-        };
+        return fail('listing tags', error);
       }
     },
   );
@@ -378,7 +415,7 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     {
       title: 'Get Graph Topology',
       description:
-        'Retrieve the note graph topology showing nodes (pages/tags) and links between notes.',
+        'Retrieve the note graph topology showing nodes (pages/tags) and links between the notes MCP may disclose.',
       inputSchema: {
         tags: z.boolean().optional().describe('Include tag nodes in the graph (default: false).'),
         hierarchy: z
@@ -400,21 +437,32 @@ export function registerMcpTools(server: McpServer, vault: McpVaultManager): voi
     },
     async ({ tags, hierarchy, orphans, depth }) => {
       try {
-        await vault.assertEnabled();
-        const graph = vault.getGraph({
-          tags: tags ?? false,
-          hierarchy: hierarchy ?? false,
-          orphans: orphans ?? true,
-          depth: depth ?? 1,
-        });
-        return {
-          content: [{ type: 'text', text: JSON.stringify(graph, null, 2) }],
-        };
+        return ok(
+          await recordedRead(vault, 'mcp.get_graph', () => {
+            const graph = vault.getGraph({
+              tags: tags ?? false,
+              hierarchy: hierarchy ?? false,
+              orphans: orphans ?? true,
+              depth: depth ?? 1,
+            });
+            const level = highestMcpLevel(
+              graph.nodes
+                .filter((node) => node.pageId)
+                .map((node) => {
+                  const page = vault.getState().pages[node.pageId!];
+                  return page ? vault.levelOf(page) : ('L3' as const);
+                }),
+            );
+            return {
+              value: graph,
+              level,
+              full: `MCP get_graph: ${graph.nodes.length} nodes, ${graph.links.length} links`,
+              withheld: `MCP get_graph: ${graph.nodes.length} nodes, ${graph.links.length} links (titles withheld)`,
+            };
+          }),
+        );
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Error building graph: ${toMessage(error)}` }],
-        };
+        return fail('building graph', error);
       }
     },
   );

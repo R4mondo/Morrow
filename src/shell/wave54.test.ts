@@ -161,14 +161,15 @@ describe('wave54 graph/journal encode no encrypted/unreadable exclusion (registe
     expect(tags).not.toContain('acmesecret');
     expect(pagesWithTag(state, 'vaultsecret', unreadable)).toEqual([]);
     expect(pagesWithTag(state, 'acmesecret', unreadable)).toEqual([]);
-    // MCP: search/listTags encode the exclusion; getGraph is the
-    // same unfiltered buildGraph — title surface already pinned as
-    // existing design in wave21 (locked title in listPages), at-load
-    // no doc means no tag/link edges arise there
+    // S1 superseded the MCP half: search/listTags/graph/listPages
+    // all encode the visibility verdict (encrypted/unreadable plus
+    // classification); getGraph post-filters buildGraph to visible
+    // nodes/links, and locked titles no longer list (wave21 pin
+    // updated in s1Gate/wave21)
     const vault = read('src/mcp/vault.ts');
-    expect(vault).toMatch(/exclude: \(page\) => page\.encrypted \|\| this\.unreadable\.has\(page\.id\)/);
-    expect(vault).toMatch(/collectTags\(this\.state, this\.unreadable\)/);
-    expect(vault).toMatch(/return buildGraph\(this\.state, \{ \.\.\.DEFAULT_GRAPH_OPTIONS, \.\.\.options \}\);/);
-    expect(read('src/mcp/wave21.test.ts')).toMatch(/toContain\('Secret'\)/);
+    expect(vault).toMatch(/exclude: \(page\) => !this\.isVisible\(page\)/);
+    expect(vault).toMatch(/collectTags\(this\.state, hidden\)/);
+    expect(vault).toMatch(/const visible = new Set\(this\.visiblePages\(\)/);
+    expect(read('src/mcp/wave21.test.ts')).toMatch(/not\.toContain\('Secret'\)/);
   });
 });

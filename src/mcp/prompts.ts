@@ -1,9 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { recordedMutation, recordedRead } from './handler';
 import type { McpVaultManager } from './vault';
+import { highestMcpLevel } from './vault';
 import { displayTitle } from '../core/model';
-import { livePages } from '../core/tree';
 
+// S1 (kimi26): prompts assemble vault material for the caller, so
+// they reload, gate and disclosure-log like tools — link-assistant
+// previously listed every live title, and format-note answered with
+// no switch check at all.
 export function registerMcpPrompts(server: McpServer, vault: McpVaultManager): void {
   // 1. daily-standup
   server.registerPrompt(
@@ -14,21 +19,33 @@ export function registerMcpPrompts(server: McpServer, vault: McpVaultManager): v
         "Synthesizes today's daily note and recent activities into a concise engineering standup report (Done, Doing, Blockers).",
     },
     async () => {
-      await vault.assertEnabled();
       let todayNoteContent = '(No daily note created yet today)';
       try {
-        const today = await vault.todaysNote();
+        const today = await recordedMutation(
+          vault,
+          'mcp.prompt.daily-standup',
+          () => ({
+            level: 'L1' as const,
+            full: 'MCP prompt daily-standup (intent)',
+            withheld: 'MCP prompt daily-standup (intent, details withheld)',
+          }),
+          () => vault.todaysNote(),
+          (value) => ({
+            level: vault.levelOf(value.page),
+            full: `MCP prompt daily-standup: "${displayTitle(value.page)}"`,
+            withheld: 'MCP prompt daily-standup: a daily note (title withheld)',
+          }),
+        );
         todayNoteContent = today.markdown;
       } catch {
-        // Ignored
+        // withheld, locked or absent: the generic placeholder only
       }
-
       return {
         messages: [
           {
-            role: 'user',
+            role: 'user' as const,
             content: {
-              type: 'text',
+              type: 'text' as const,
               text: `Please review my today's note from my Morrow vault and produce a concise 3-part engineering standup summary:
 1. **Done**: Accomplished tasks or finished items.
 2. **Doing**: Current priorities or in-progress work.
@@ -56,27 +73,28 @@ ${todayNoteContent}
         topic: z.string().describe('The topic, tag, or concept to research and synthesize.'),
       },
     },
-    async ({ topic }) => {
-      await vault.assertEnabled();
-      const results = vault.searchPages(topic, 10);
-      const notesContext = results
-        .map((r) => {
-          try {
-            const read = vault.readPage(r.page.id);
-            return `### [[${displayTitle(r.page)}]] (ID: ${r.page.id})\n${read.markdown}\n`;
-          } catch {
-            return `### [[${displayTitle(r.page)}]]\n(Unable to read page content)\n`;
-          }
-        })
-        .join('\n---\n');
+    async ({ topic }) =>
+      recordedRead(vault, 'mcp.prompt.synthesize-topic', () => {
+        const results = vault.searchPages(topic, 10);
+        const notesContext = results
+          .map((r) => {
+            try {
+              const read = vault.readPage(r.page.id);
+              return `### [[${displayTitle(r.page)}]] (ID: ${r.page.id})\n${read.markdown}\n`;
+            } catch {
+              return `### [[${displayTitle(r.page)}]]\n(Unable to read page content)\n`;
+            }
+          })
+          .join('\n---\n');
 
-      return {
-        messages: [
-          {
-            role: 'user',
-            content: {
-              type: 'text',
-              text: `You are an expert research synthesizer. I want a comprehensive conceptual synthesis on the topic: "${topic}".
+        return {
+          value: {
+            messages: [
+              {
+                role: 'user' as const,
+                content: {
+                  type: 'text' as const,
+                  text: `You are an expert research synthesizer. I want a comprehensive conceptual synthesis on the topic: "${topic}".
 
 Below are the most relevant pages found in my Morrow vault:
 ${notesContext || '(No matching pages found in vault)'}
@@ -86,11 +104,18 @@ Please provide:
 2. Key Insights and thematic grouping of concepts.
 3. Identified Gaps, contradictions, or questions that need further exploration.
 4. Suggested [[wiki links]] and action items to extend my personal knowledge base.`,
-            },
+                },
+              },
+            ],
           },
-        ],
-      };
-    },
+          level: highestMcpLevel([
+            vault.carrierLevel(topic),
+            ...results.map((r) => vault.levelOf(r.page)),
+          ]),
+          full: `MCP prompt synthesize-topic: "${topic}" -> ${results.map((r) => `"${displayTitle(r.page)}"`).join(', ') || '(none)'}`,
+          withheld: `MCP prompt synthesize-topic: ${results.length} pages (topic and titles withheld)`,
+        };
+      }),
   );
 
   // 3. link-assistant
@@ -104,21 +129,20 @@ Please provide:
         page: z.string().describe('ID or title of the page to analyze.'),
       },
     },
-    async ({ page }) => {
-      await vault.assertEnabled();
-      const read = vault.readPage(page);
-      const allPages = livePages(vault.getState().pages)
-        .filter((p) => p.id !== read.page.id)
-        .map((p) => `- [[${displayTitle(p)}]]`)
-        .slice(0, 200);
+    async ({ page }) =>
+      recordedRead(vault, 'mcp.prompt.link-assistant', () => {
+        const read = vault.readPage(page);
+        const others = vault.visiblePages().filter((p) => p.id !== read.page.id).slice(0, 200);
+        const allPages = others.map((p) => `- [[${displayTitle(p)}]]`);
 
-      return {
-        messages: [
-          {
-            role: 'user',
-            content: {
-              type: 'text',
-              text: `Analyze the following note from my Morrow vault:
+        return {
+          value: {
+            messages: [
+              {
+                role: 'user' as const,
+                content: {
+                  type: 'text' as const,
+                  text: `Analyze the following note from my Morrow vault:
 Title: "${displayTitle(read.page)}"
 Content:
 \`\`\`markdown
@@ -129,11 +153,18 @@ Here is a list of other pages existing in my vault:
 ${allPages.join('\n')}
 
 Please suggest relevant [[wiki links]] that should be added to this note to connect it more deeply with the rest of my vault graph. Explain why each connection makes conceptual sense.`,
-            },
+                },
+              },
+            ],
           },
-        ],
-      };
-    },
+          level: highestMcpLevel([
+            vault.levelOf(read.page),
+            ...others.map((p) => vault.levelOf(p)),
+          ]),
+          full: `MCP prompt link-assistant: "${displayTitle(read.page)}" + ${others.length} titles`,
+          withheld: 'MCP prompt link-assistant: a page (title withheld)',
+        };
+      }),
   );
 
   // 4. format-note
@@ -147,14 +178,15 @@ Please suggest relevant [[wiki links]] that should be added to this note to conn
         rawText: z.string().describe('Unstructured notes, meeting notes, or rough transcript.'),
       },
     },
-    async ({ rawText }) => {
-      return {
-        messages: [
-          {
-            role: 'user',
-            content: {
-              type: 'text',
-              text: `Format the following raw text into clean, professional Morrow Markdown:
+    async ({ rawText }) =>
+      recordedRead(vault, 'mcp.prompt.format-note', () => ({
+        value: {
+          messages: [
+            {
+              role: 'user' as const,
+              content: {
+                type: 'text' as const,
+                text: `Format the following raw text into clean, professional Morrow Markdown:
 
 Guidelines:
 - Use clear headings (#, ##, ###).
@@ -166,10 +198,14 @@ Raw input:
 \`\`\`
 ${rawText}
 \`\`\``,
+              },
             },
-          },
-        ],
-      };
-    },
+          ],
+        },
+        // caller-supplied text only, but it may quote vault material
+        level: vault.carrierLevel(rawText),
+        full: 'MCP prompt format-note: caller text formatted',
+        withheld: 'MCP prompt format-note: caller text formatted (details withheld)',
+      })),
   );
 }

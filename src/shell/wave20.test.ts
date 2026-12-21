@@ -186,7 +186,7 @@ describe('MCP writes past MAX_PAGE_BYTES are refused without state drift', () =>
 
   beforeEach(async () => {
     tempDir = await mkdtemp(path.join(tmpdir(), 'morrow-wave20-'));
-    await writeFile(path.join(tempDir, 'Welcome.md'), '# Welcome\n\nsmall\n', 'utf8');
+    await writeFile(path.join(tempDir, 'Welcome.md'), '---\nclassification: L1\n---\n# Welcome\n\nsmall\n', 'utf8');
   }, 30_000);
 
   afterEach(async () => {
@@ -223,7 +223,7 @@ describe('MCP writes past MAX_PAGE_BYTES are refused without state drift', () =>
 
   it('append_to_page that crosses the limit rejects and keeps the old file', async () => {
     const manager = await McpVaultManager.open(tempDir);
-    await manager.createPage({ title: 'Nearly', content: 'y'.repeat(MAX_PAGE_BYTES - 10_000) });
+    await manager.createPage({ title: 'Nearly', content: 'y'.repeat(MAX_PAGE_BYTES - 10_000), tags: ['l1'] });
     await expect(
       manager.appendToPage({ page: 'Nearly', content: 'x'.repeat(20_000) }),
     ).rejects.toThrow(/too large|limit/i);
@@ -237,6 +237,7 @@ describe('MCP writes past MAX_PAGE_BYTES are refused without state drift', () =>
     const created = await manager.createPage({
       title: 'Nearly',
       content: 'y'.repeat(MAX_PAGE_BYTES - 10_000),
+      tags: ['l1'],
     });
     expect(created.path).toBe('Nearly.md');
     const reopened = await McpVaultManager.open(tempDir);

@@ -14,8 +14,10 @@ pub fn is_enabled() -> bool {
 }
 
 pub fn set_enabled(enabled: bool) -> bool {
+    // S1 (kimi26): report whether the write landed, not the new
+    // state — a successful disable used to read as a failure
     let body = serde_json::to_vec_pretty(&json!({ "enabled": enabled })).unwrap_or_default();
-    paths::write_atomic_plain(&config_file(), &body).is_ok() && enabled
+    paths::write_atomic_plain(&config_file(), &body).is_ok()
 }
 
 pub fn bundled_script<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {

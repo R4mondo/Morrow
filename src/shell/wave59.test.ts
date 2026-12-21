@@ -23,10 +23,10 @@
 // same口径 as open; MCP's own writes are already on disk, so ids
 // stay stable through the registry.
 //
-// Red but unencoded (registered, pinned): pure reads (read_page,
-// list, search, tags, graph, resources/prompts) still serve the
-// state as of open/last mutation — no freshness promise is encoded
-// for MCP reads, and the desktop's live watcher is a UI surface.
+// S1 (2026-12-21) closed the read side too: every MCP handler
+// calls prepare() (switch + reload) before answering, so pure
+// reads no longer serve the state as of open. The manager's sync
+// reads remain a snapshot between reloads, by design.
 // A full-replace edit_page after an external edit still replaces
 // (caller-supplied whole body, as in the UI) but MCP keeps no page
 // history of the overwritten disk version, unlike the desktop.
@@ -94,9 +94,9 @@ describe('wave59 MCP stale state attacks', () => {
 
   it('append keeps an external edit instead of rebuilding from stale state', async () => {
     await withDir(async (dir) => {
-      await put(dir, 'Note.md', 'original\n');
+      await put(dir, 'Note.md', '---\nclassification: L1\n---\noriginal\n');
       const manager = await McpVaultManager.open(dir);
-      await put(dir, 'Note.md', 'original\nexternal line\n');
+      await put(dir, 'Note.md', '---\nclassification: L1\n---\noriginal\nexternal line\n');
       await manager.appendToPage({ page: 'Note', content: 'appended' });
       const text = await get(dir, 'Note.md');
       expect(text).toContain('external line');
@@ -155,16 +155,20 @@ describe('wave59 MCP stale state attacks', () => {
     });
   });
 
-  it('todaysNote returns a daily note created after open, not a duplicate', async () => {
+  it('todaysNote does not duplicate a daily note created after open', async () => {
     await withDir(async (dir) => {
       await put(dir, 'Seed.md', 'seed\n');
       const manager = await McpVaultManager.open(dir);
       const other = await McpVaultManager.open(dir);
       const made = await other.todaysNote();
-      await other.appendToPage({ page: made.page.id, content: 'external daily line' });
-      const again = await manager.todaysNote();
-      expect(again.page.id).toBe(made.page.id);
-      expect(again.markdown).toContain('external daily line');
+      // S1: the MCP-created daily is unmarked (= L3); a second
+      // todaysNote finds it after reload and withholds it instead of
+      // creating a duplicate or serving it stale
+      await expect(manager.todaysNote()).rejects.toThrow(/withheld|classified/i);
+      const journalChildren = Object.values(manager.getState().pages).filter(
+        (page) => page.dailyDate !== null,
+      );
+      expect(journalChildren.map((page) => page.id)).toEqual([made.page.id]);
     });
   });
 
@@ -186,16 +190,16 @@ describe('wave59 MCP stale state attacks', () => {
     });
   });
 
-  it('unencoded: pure reads stay as of open until a mutation reloads', async () => {
+  it('S1: prepare() reloads the read surface; sync reads alone stay as of last reload', async () => {
     await withDir(async (dir) => {
-      await put(dir, 'Note.md', 'original\n');
+      await put(dir, 'Note.md', '---\nclassification: L1\n---\noriginal\n');
       const manager = await McpVaultManager.open(dir);
-      await put(dir, 'Note.md', 'changed outside\n');
-      await put(dir, 'New.md', 'brand new\n');
-      // pinned: no freshness promise encoded for MCP reads
+      await put(dir, 'Note.md', '---\nclassification: L1\n---\nchanged outside\n');
+      await put(dir, 'New.md', '---\nclassification: L1\n---\nbrand new\n');
+      // the manager's sync reads are a snapshot; every MCP handler
+      // calls prepare() first (s1Gate.test.ts covers the handlers)
       expect(manager.readPage('Note').markdown).toContain('original');
-      expect(manager.listPages().map((page) => page.title)).not.toContain('New');
-      await manager.appendToPage({ page: 'Note', content: 'tail' });
+      await manager.prepare();
       expect(manager.readPage('Note').markdown).toContain('changed outside');
       expect(manager.listPages().map((page) => page.title)).toContain('New');
     });

@@ -82,8 +82,9 @@ describe('wave50 owner-UI search encodes no encrypted/unreadable exclusion (regi
     expect(readFileSync('src/app/assistant/tools.ts', 'utf8')).toMatch(
       /exclude: \(page\) => !pageVisibleToModel\(page, state, unreadable, ctx\.remote\)/,
     );
+    // S1: MCP exclusion is the same visibility verdict
     expect(readFileSync('src/mcp/vault.ts', 'utf8')).toMatch(
-      /exclude: \(page\) => page\.encrypted \|\| this\.unreadable\.has\(page\.id\)/,
+      /exclude: \(page\) => !this\.isVisible\(page\)/,
     );
   });
 });

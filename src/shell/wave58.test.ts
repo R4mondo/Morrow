@@ -195,15 +195,16 @@ describe('wave58 MCP property-write attacks', () => {
     try {
       await writeFile(
         path.join(dir, 'Tasks.md'),
-        '---\nkind: database\ndatabase:\n  properties:\n    - id: status\n      name: Status\n      type: select\n      options:\n        - id: open\n          name: Open\n          color: gray\n        - id: done\n          name: Done\n          color: green\n  views: []\n  automations:\n    - id: a\n      when: { prop: status, value: done }\n      then: { prop: finished, value: today }\n---\n',
+        '---\nkind: database\nclassification: L1\ndatabase:\n  properties:\n    - id: status\n      name: Status\n      type: select\n      options:\n        - id: open\n          name: Open\n          color: gray\n        - id: done\n          name: Done\n          color: green\n  views: []\n  automations:\n    - id: a\n      when: { prop: status, value: done }\n      then: { prop: finished, value: today }\n---\n',
         'utf8',
       );
       await mkdir(path.join(dir, 'Tasks'), { recursive: true });
-      await writeFile(path.join(dir, 'Plain.md'), 'plain body\n', 'utf8');
+      await writeFile(path.join(dir, 'Plain.md'), '---\nclassification: L1\n---\nplain body\n', 'utf8');
       const manager = await McpVaultManager.open(dir);
       const created = await manager.createPage({
         title: 'Injected',
         parent: 'Tasks',
+        tags: ['l1'],
         content: '---\nStatus: Done\nclassification: L3\n---\nrow body',
       });
       await manager.editPage({
@@ -217,7 +218,8 @@ describe('wave58 MCP property-write attacks', () => {
       const plain = Object.values(reopened.getState().pages).find((page) => page.title === 'Plain')!;
       expect(plain.kind).toBe('page');
       expect(plain.tags).toEqual([]);
-      expect(plain.extra).toEqual({});
+      // only the fixture's S1 classification stamp, nothing from content
+      expect(plain.extra).toEqual({ classification: 'L1' });
       expect(await readFile(path.join(dir, created.path), 'utf8')).toContain('row body');
       // append puts content mid-body: a --- block there is body text,
       // never frontmatter, and the row's properties stay empty
@@ -233,7 +235,7 @@ describe('wave58 MCP property-write attacks', () => {
   it('listPages with unknown/trashed parent does not fall back to root', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'morrow-wave58-'));
     try {
-      await writeFile(path.join(dir, 'Note.md'), '# Note\n', 'utf8');
+      await writeFile(path.join(dir, 'Note.md'), '---\nclassification: L1\n---\n# Note\n', 'utf8');
       const manager = await McpVaultManager.open(dir);
       expect(() => manager.listPages('no-such-page')).toThrow(/not found/i);
       const id = manager.listPages()[0]!.id;
@@ -244,11 +246,11 @@ describe('wave58 MCP property-write attacks', () => {
     }
   });
 
-  it('unencoded: archived stays editable, locked parent lists names, revision markup plants', async () => {
+  it('unencoded: archived stays editable, locked child unlisted (S1), revision markup plants', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'morrow-wave58-'));
     try {
       await mkdir(path.join(dir, '.morrow'), { recursive: true });
-      await writeFile(path.join(dir, 'Old.md'), 'old body\n', 'utf8');
+      await writeFile(path.join(dir, 'Old.md'), '---\nclassification: L1\n---\nold body\n', 'utf8');
       await writeFile(
         path.join(dir, '.morrow', 'workspace.json'),
         JSON.stringify({
@@ -258,7 +260,7 @@ describe('wave58 MCP property-write attacks', () => {
         'utf8',
       );
       await mkdir(path.join(dir, 'Parent'), { recursive: true });
-      await writeFile(path.join(dir, 'Parent.md'), '# Parent\n', 'utf8');
+      await writeFile(path.join(dir, 'Parent.md'), '---\nclassification: L1\n---\n# Parent\n', 'utf8');
       await writeFile(
         path.join(dir, 'Parent', 'Secret.md'),
         '---\nmorrow-encrypted: aes-256-gcm\nsalt: AA==\niv: AA==\n---\ncipher\n',
@@ -268,9 +270,10 @@ describe('wave58 MCP property-write attacks', () => {
       expect(manager.getState().pages['old1']!.archivedAt).toBe(5);
       await manager.editPage({ page: 'Old', content: 'edited while archived' });
       expect(manager.readPage('Old').markdown).toContain('edited while archived');
-      expect(manager.listPages('Parent').map((page) => page.title)).toContain('Secret');
+      // S1 supersedes the old pin: locked children are not listed
+      expect(manager.listPages('Parent').map((page) => page.title)).not.toContain('Secret');
       expect(() => manager.readPage('Secret')).toThrow(/locked/i);
-      const planted = await manager.createPage({ title: 'Rev', content: 'keep {--gone--} this' });
+      const planted = await manager.createPage({ title: 'Rev', content: 'keep {--gone--} this', tags: ['l1'] });
       expect(manager.readPage(planted.page.id).markdown).toContain('{--gone--}');
     } finally {
       await rm(dir, { recursive: true, force: true });

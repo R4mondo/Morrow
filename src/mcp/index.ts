@@ -149,7 +149,6 @@ async function main(): Promise<void> {
             ok: true,
             name: 'morrow',
             version: VERSION,
-            vault: vault.vaultPath,
             clients: transports.size,
           }),
         );
@@ -190,7 +189,6 @@ async function main(): Promise<void> {
             name: 'Morrow MCP Server',
             version: VERSION,
             status: 'running',
-            vault: vault.vaultPath,
             endpoints: {
               sse: `http://${host}/sse`,
               message: `http://${host}/message`,

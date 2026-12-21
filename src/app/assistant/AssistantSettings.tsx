@@ -363,6 +363,12 @@ export function AssistantSettings() {
         </>
       )}
 
+      {/* S1 (kimi26): no MCP bridge in this build (the native MCP
+          commands are deliberately unregistered) — a switch that
+          writes nowhere and a config for a server that is not
+          bundled would be a dead control, so the group is absent
+          until a build actually carries the bridge. */}
+      {desktop?.mcp && (
       <SettingsGroup
         title={t('settings.assistant.mcpGroupTitle')}
         help={t('settings.assistant.mcpGroupHelp')}
@@ -415,6 +421,7 @@ export function AssistantSettings() {
           </SettingRow>
         )}
       </SettingsGroup>
+      )}
     </>
   );
 }

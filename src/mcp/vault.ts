@@ -1,4 +1,12 @@
-import { isMcpConfigEnabled } from './config';
+import { appDataDir, isMcpConfigEnabled } from './config';
+import { assembledLevel, effectiveLevel, vaultIsSynthetic } from '../shell/ai';
+import type { DataLevel } from '../shell/ai';
+import {
+  DISCLOSURE_ANCHOR_FILE,
+  DISCLOSURE_FILE,
+  DisclosureLog,
+  summaryForLog,
+} from '../shell/disclosure';
 // Standalone vault manager for Morrow MCP server.
 // Directly interacts with the file system and uses Morrow's core pure logic without requiring Electron.
 
@@ -59,6 +67,23 @@ const bodyOf = (content: string): string => {
   return split.head ? split.body : content;
 };
 
+// S1 (kimi26): the MCP caller is an external agent of unknown
+// locality, so material leaves at the remote egress口径
+// (app/assistant/egress.ts remoteAllowed): L0/L1 may leave, L2 only
+// as whole-vault synthetic demo material, L3 — every unmarked page —
+// never. The classification gate lives in this manager so no handler
+// can forget it; disclosure accounting lives in the handler layer
+// (src/mcp/handler.ts), the only MCP surface.
+const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+export const highestMcpLevel = (levels: DataLevel[]): DataLevel =>
+  levels.reduce<DataLevel>((best, level) => (LEVEL_RANK[level] > LEVEL_RANK[best] ? level : best), 'L0');
+
+/** generic withheld text: no title, id or content of the page */
+export const mcpWithheldText = (level: DataLevel): string =>
+  `Withheld: that material is classified ${level} and cannot be read or changed over MCP. ` +
+  'L3 never leaves this machine and real L2 stays local too; ' +
+  'work from lower-classified pages, or classify the page in Morrow first.';
+
 export class McpVaultManager {
   private state: WorkspaceState = { pages: {}, docs: {} };
   private layout: Map<PageId, Placement> = new Map();
@@ -91,6 +116,117 @@ export class McpVaultManager {
         'Morrow MCP is disabled in settings. Please enable the MCP switch in Morrow (Settings > Assistant).',
       );
     }
+  }
+
+  /**
+   * S1: every handler call starts here — switch re-checked and the
+   * vault reloaded from disk, so a page encrypted, edited, created
+   * or deleted in the app after this long-lived server opened is
+   * never served (or listed, searched, graphed) from stale memory.
+   * Mutations reload again inside, as before (wave59).
+   */
+  public async prepare(): Promise<void> {
+    await this.assertEnabled();
+    await this.reload();
+  }
+
+  // ---- classification gate (S1) ----
+
+  public levelOf(page: PageMeta): DataLevel {
+    return effectiveLevel(page, this.state);
+  }
+
+  /** may this page's material leave to the external caller at all? */
+  public levelAllowed(level: DataLevel): boolean {
+    return level === 'L0' || level === 'L1' || (level === 'L2' && vaultIsSynthetic(this.state));
+  }
+
+  public isVisible(page: PageMeta): boolean {
+    return !page.encrypted && !this.unreadable.has(page.id) && this.levelAllowed(this.levelOf(page));
+  }
+
+  /** visible live pages, for resources/prompts that enumerate */
+  public visiblePages(): PageMeta[] {
+    return livePages(this.state.pages).filter((page) => this.isVisible(page));
+  }
+
+  /** carrier scan: assembled text quoting above-level material verbatim */
+  public carrierLevel(text: string): DataLevel {
+    return assembledLevel(this.state, [text]);
+  }
+
+  /**
+   * S1: a wiki link's target is the target page's material — links
+   * from a visible page to a page MCP may not disclose render as
+   * [[withheld]], same口径 as the assistant's pageMarkdown
+   * placeholder. Plain prose mentions stay: they are the visible
+   * page's own wording at its own level.
+   */
+  public scrubHiddenLinks(markdown: string): string {
+    let out = markdown;
+    for (const page of livePages(this.state.pages)) {
+      if (this.isVisible(page)) continue;
+      const names = [
+        displayTitle(page),
+        page.id,
+        ...(Array.isArray(page.extra?.aliases) ? page.extra.aliases.map(String) : []),
+      ].filter(Boolean);
+      for (const name of names) {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        out = out.replace(
+          new RegExp(`(!?)\\[\\[${escaped}(?:#[^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`, 'gi'),
+          '$1[[withheld]]',
+        );
+      }
+    }
+    return out;
+  }
+
+  private assertLevel(page: PageMeta): PageMeta {
+    const level = this.levelOf(page);
+    if (!this.levelAllowed(level)) throw new Error(mcpWithheldText(level));
+    return page;
+  }
+
+  // ---- disclosure accounting (S1) ----
+
+  private disclosure: DisclosureLog | null = null;
+
+  private disclosureLog(): DisclosureLog {
+    if (!this.disclosure) {
+      const file = (name: string) => path.join(this.vaultPath, MORROW_DIR, name);
+      const read = async (name: string): Promise<string | null> => {
+        // a symlinked .morrow must not redirect the log out of the vault
+        const linked = await lstat(path.join(this.vaultPath, MORROW_DIR))
+          .then((info) => info.isSymbolicLink())
+          .catch(() => false);
+        if (linked) throw new Error('The vault .morrow folder is a link; disclosure log refused.');
+        return readFile(file(name), 'utf8').catch(() => null);
+      };
+      this.disclosure = new DisclosureLog({
+        read: () => read(DISCLOSURE_FILE),
+        write: (text) => this.writeAtomic(file(DISCLOSURE_FILE), text),
+        readAnchor: () => read(DISCLOSURE_ANCHOR_FILE),
+        writeAnchor: (text) => this.writeAtomic(file(DISCLOSURE_ANCHOR_FILE), text),
+      });
+    }
+    return this.disclosure;
+  }
+
+  /**
+   * Append one disclosure line for an MCP call. The summary is
+   * level-aware (summaryForLog): above-level titles/values are
+   * withheld from the log itself. Throws when the log cannot be
+   * written — callers must then refuse the egress/mutation.
+   */
+  public async record(
+    kind: string,
+    level: DataLevel,
+    fullSummary: string,
+    withheldSummary: string,
+  ): Promise<void> {
+    const summary = summaryForLog(level, vaultIsSynthetic(this.state), fullSummary, withheldSummary);
+    await this.disclosureLog().append('ai', kind, summary);
   }
 
   public getState(): WorkspaceState {
@@ -270,57 +406,133 @@ export class McpVaultManager {
     if (page.kind === 'database') {
       throw new Error(`"${displayTitle(page)}" is a database, only its row pages can be changed over MCP.`);
     }
-    return page;
+    // S1: an external caller that may not read a page may not
+    // replace, append to or trash it sight unseen either
+    return this.assertLevel(page);
   }
 
   public listPages(parentId?: string | null): PageMeta[] {
     // wave58: an unknown or trashed parent is not the root — falling
     // back listed the whole top level to a caller naming a page that
     // is not addressable, where every other tool refuses
-    if (!parentId) return childrenOf(this.state.pages, null);
+    // S1: only pages whose material may leave are listed — titles
+    // and tags of above-level, locked or unreadable pages included
+    if (!parentId) return childrenOf(this.state.pages, null).filter((p) => this.isVisible(p));
     const parent = this.resolvePage(parentId);
     if (!parent) throw new Error(`Parent page "${parentId}" not found in vault.`);
-    return childrenOf(this.state.pages, parent.id);
+    this.guarded(parent);
+    this.assertLevel(parent);
+    return childrenOf(this.state.pages, parent.id).filter((p) => this.isVisible(p));
   }
 
   public readPage(identifier: string): { page: PageMeta; markdown: string; path: string } {
+    const read = this.readPageRaw(identifier);
+    return { ...read, markdown: this.scrubHiddenLinks(read.markdown) };
+  }
+
+  // unscrubbed body for internal read-modify-write (append): writing
+  // the scrubbed view back would replace [[Hidden]] with
+  // [[withheld]] in the file itself
+  private readPageRaw(identifier: string): { page: PageMeta; markdown: string; path: string } {
     const page = this.resolvePage(identifier);
     if (!page) {
       throw new Error(`Page "${identifier}" not found in vault.`);
     }
     this.guarded(page);
+    this.assertLevel(page);
 
     const doc = this.state.docs[page.id] ?? emptyDoc();
     const source = this.sources.get(page.id);
     const placement = this.layout.get(page.id);
     const filePath = placement?.file ?? '';
 
-    const markdown =
+    const rawMarkdown =
       source && source.body !== null
         ? source.body
         : docToMarkdown(doc, {
             linkTarget: (id) => linkTargets(this.layout).get(id) ?? null,
             titleOf: (id) => (this.state.pages[id] ? displayTitle(this.state.pages[id]!) : null),
           });
+    // S1 carrier scan, same口径 as the assistant's checked(): an
+    // allowed page quoting above-level material verbatim (or encoded)
+    // is withheld whole, title and properties included
+    const carried = highestMcpLevel([
+      this.levelOf(page),
+      this.carrierLevel(
+        `${displayTitle(page)}\n${rawMarkdown}\n${JSON.stringify(page.properties)}\n${JSON.stringify(page.extra)}`,
+      ),
+    ]);
+    if (!this.levelAllowed(carried)) throw new Error(mcpWithheldText(carried));
 
-    return { page, markdown, path: filePath };
+    return { page, markdown: rawMarkdown, path: filePath };
   }
 
   public searchPages(query: string, limit = 20): SearchResult[] {
     // wave48: same口径 as the assistant's search_pages (wave22) —
     // a locked or unreadable page read_page refuses must not answer
-    // an external caller with its title, tags or snippets
+    // an external caller with its title, tags or snippets.
+    // S1: the same exclusion, before the limit, for every page above
+    // the allowed level; a visible page whose title/snippets carry
+    // above-level wording verbatim is dropped too.
     return searchWorkspace(this.state, query, limit, 1, {
-      exclude: (page) => page.encrypted || this.unreadable.has(page.id),
-    });
+      exclude: (page) => !this.isVisible(page),
+    })
+      .filter((result) =>
+        this.levelAllowed(
+          this.carrierLevel(
+            `${displayTitle(result.page)} ${result.snippets.map((s) => `${s.before}${s.match}${s.after}`).join(' ')}`,
+          ),
+        ),
+      )
+      .map((result) => ({
+        ...result,
+        snippets: result.snippets.map((s) => ({
+          ...s,
+          before: this.scrubHiddenLinks(s.before),
+          match: this.scrubHiddenLinks(s.match),
+          after: this.scrubHiddenLinks(s.after),
+        })),
+      }));
   }
 
   public listTags(): TagSummary[] {
-    return collectTags(this.state, this.unreadable);
+    // S1: tags aggregate only over visible pages — a tag used only
+    // on above-level pages, and their page ids, stay inside
+    const hidden = new Set(
+      Object.values(this.state.pages)
+        .filter((page) => !this.isVisible(page))
+        .map((page) => page.id),
+    );
+    return collectTags(this.state, hidden);
   }
 
   public getGraph(options?: Partial<GraphOptions>): { nodes: GraphNode[]; links: GraphLink[] } {
-    return buildGraph(this.state, { ...DEFAULT_GRAPH_OPTIONS, ...options });
+    // S1: the graph is titles + link structure; above-level, locked
+    // and unreadable pages are not nodes, links to them do not
+    // exist, degrees count only visible links, and a group naming a
+    // hidden ancestor collapses to the node itself
+    const graph = buildGraph(this.state, { ...DEFAULT_GRAPH_OPTIONS, ...options });
+    const visible = new Set(this.visiblePages().map((page) => page.id));
+    const keptPages = new Set(
+      graph.nodes.filter((node) => node.kind === 'page' && node.pageId && visible.has(node.pageId)).map((n) => n.id),
+    );
+    const links = graph.links.filter(
+      (link) =>
+        (keptPages.has(link.source) || link.source.startsWith('#')) &&
+        (keptPages.has(link.target) || link.target.startsWith('#')) &&
+        (keptPages.has(link.source) || keptPages.has(link.target)),
+    );
+    const linkedTags = new Set(
+      links.flatMap((link) => [link.source, link.target]).filter((id) => id.startsWith('#')),
+    );
+    const nodes = graph.nodes
+      .filter((node) => keptPages.has(node.id) || linkedTags.has(node.id))
+      .map((node) => ({
+        ...node,
+        degree: links.filter((link) => link.source === node.id || link.target === node.id).length,
+        group: keptPages.has(node.group) ? node.group : node.id,
+      }));
+    return { nodes, links };
   }
 
   public async createPage(params: {
@@ -346,6 +558,7 @@ export class McpVaultManager {
         throw new Error(`Parent page "${params.parent}" not found.`);
       }
       this.guarded(parentPage);
+      this.assertLevel(parentPage);
       parentId = parentPage.id;
     }
 
@@ -460,7 +673,13 @@ export class McpVaultManager {
     // the desktop expect/history口径). Own writes are on disk, so
     // ids stay stable through the registry.
     await this.reload();
-    const existing = this.readPage(params.page);
+    // writable first: a canvas/database/locked refusal must not be
+    // masked by the read gate, and nothing is read for a page that
+    // cannot be changed anyway
+    const target = this.resolvePage(params.page);
+    if (!target) throw new Error(`Page "${params.page}" not found.`);
+    this.writable(target);
+    const existing = this.readPageRaw(params.page);
     const newContent = existing.markdown.trim()
       ? `${existing.markdown.trimEnd()}\n\n${params.content.trimStart()}`
       : params.content;
@@ -481,6 +700,11 @@ export class McpVaultManager {
       throw new Error(`Page "${identifier}" not found.`);
     }
     this.guarded(page);
+    // S1: trashing is a change sight unseen for above-level pages.
+    // A visible parent still carries locked/above-level children
+    // intact into the trash, as in the app (wave21) — reversible,
+    // nothing read, and the disclosure line records the act.
+    this.assertLevel(page);
 
     const now = Date.now();
     const command: Command = {
@@ -578,6 +802,15 @@ export class McpVaultManager {
 
     let journal = findJournal(this.state);
     const now = Date.now();
+
+    // S1: creating today's note inside an above-level journal is a
+    // change sight unseen, same口径 as create_page's parent gate.
+    // A journal/daily this call creates itself is inbound material;
+    // reading an existing daily back goes through readPage's gate.
+    if (journal) {
+      this.guarded(journal);
+      this.assertLevel(journal);
+    }
 
     if (!journal) {
       const journalId = randomUUID().slice(0, 8);
@@ -787,14 +1020,8 @@ async function resolveVaultPath(customPath?: string): Promise<string> {
   }
 
   // Try to read Morrow desktop vault list
-  const appData =
-    process.env.APPDATA ||
-    (process.platform === 'darwin'
-      ? path.join(process.env.HOME ?? '', 'Library', 'Application Support')
-      : path.join(process.env.HOME ?? '', '.config'));
-
-  if (appData) {
-    const vaultsJson = path.join(appData, 'Morrow', 'vaults.json');
+  {
+    const vaultsJson = path.join(appDataDir(), 'vaults.json');
     try {
       const data = JSON.parse(await readFile(vaultsJson, 'utf8')) as {
         current?: string;
@@ -817,6 +1044,11 @@ async function resolveVaultPath(customPath?: string): Promise<string> {
     }
   }
 
-  // Fallback to process.cwd()
-  return process.cwd();
+  // S1: no cwd fallback. Treating whatever directory the client
+  // happened to launch in (home, /) as a vault scanned and wrote
+  // registry files there and exposed its tree to the caller.
+  throw new Error(
+    'No Morrow vault found. Pass --vault <path> (or set MORROW_VAULT), ' +
+      'or launch inside a vault folder.',
+  );
 }

@@ -70,13 +70,16 @@ describe('wave48 aggregation excludes unreadable and encrypted pages', () => {
     expect(tagsView).toMatch(/collectTags\(state, getSession\(\)\.unreadable\)/);
     expect(tagsView).toMatch(/pagesWithTag\(state, tag, getSession\(\)\.unreadable\)/);
     expect(tagsView).not.toMatch(/collectTags\(state\)/);
-    expect(read('src/mcp/vault.ts')).toMatch(/collectTags\(this\.state, this\.unreadable\)/);
+    // S1: MCP listTags passes the hidden set (encrypted/unreadable/above-level)
+    expect(read('src/mcp/vault.ts')).toMatch(/collectTags\(this\.state, hidden\)/);
   });
 
   it('MCP search_pages excludes encrypted and unreadable pages like the assistant', () => {
-    expect(read('src/mcp/vault.ts')).toMatch(
-      /searchWorkspace\(this\.state, query, limit, 1, \{\s*exclude: \(page\) => page\.encrypted \|\| this\.unreadable\.has\(page\.id\),?\s*\}\)/,
-    );
+    // S1: exclusion is the visibility verdict (encrypted/unreadable
+    // plus classification), defined once in isVisible
+    const vault = read('src/mcp/vault.ts');
+    expect(vault).toMatch(/!page\.encrypted && !this\.unreadable\.has\(page\.id\)/);
+    expect(vault).toMatch(/exclude: \(page\) => !this\.isVisible\(page\)/);
   });
 
   it('database .ics refuses an encrypted database with feedback and drops encrypted rows', () => {

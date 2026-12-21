@@ -81,7 +81,8 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
     const manager = await McpVaultManager.open(dir);
     await expect(manager.trashPage('Secret')).rejects.toThrow(/locked|protected|could not be read/i);
     expect(await get('Secret.md')).toBe(ENCRYPTED);
-    expect(manager.listPages().map((p) => p.title)).toContain('Secret');
+    // S1: locked pages are not listed at all any more
+    expect(manager.listPages().map((p) => p.title)).not.toContain('Secret');
   });
 
   it('read_page refuses a locked page instead of reporting it empty', async () => {
@@ -154,7 +155,7 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
   });
 
   it('trash moves subpage files with the page, no ghost folder on reload', async () => {
-    await put('Parent.md', '# Parent\n');
+    await put('Parent.md', '---\nclassification: L1\n---\n# Parent\n');
     await put('Parent/Child.md', '# Child\n');
     await put('Parent/Child/Grand.md', '# Grand\n');
     const manager = await McpVaultManager.open(dir);
@@ -171,20 +172,20 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
   });
 
   it('a failed trash rename rolls back in-memory state', async () => {
-    await put('Note.md', '# Note\n');
+    await put('Note.md', '---\nclassification: L1\n---\n# Note\n');
     await put('.trash', 'a file where the trash folder should be');
     const manager = await McpVaultManager.open(dir);
     const before = manager.listPages().find((p) => p.title === 'Note')!;
     await expect(manager.trashPage('Note')).rejects.toThrow();
     const after = manager.getState().pages[before.id]!;
     expect(after.trashedAt).toBeNull();
-    expect(await get('Note.md')).toBe('# Note\n');
+    expect(await get('Note.md')).toContain('# Note');
     expect(manager.listPages().map((p) => p.title)).toContain('Note');
   });
 
   // second wave, different angle: kind and trash-state parity
   it('edit/append refuse a database page, file untouched', async () => {
-    const db = '---\nkind: database\ndatabase:\n  properties: []\n---\nRows live here.\n';
+    const db = '---\nkind: database\nclassification: L1\ndatabase:\n  properties: []\n---\nRows live here.\n';
     await put('Cases.md', db);
     const manager = await McpVaultManager.open(dir);
     expect(manager.listPages().find((p) => p.title === 'Cases')?.kind).toBe('database');
@@ -196,7 +197,7 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
   });
 
   it('a trashed page cannot be read, edited, re-trashed or created inside by id', async () => {
-    await put('Note.md', '# Note\n\nBody.\n');
+    await put('Note.md', '---\nclassification: L1\n---\n# Note\n\nBody.\n');
     const manager = await McpVaultManager.open(dir);
     const id = manager.listPages().find((p) => p.title === 'Note')!.id;
     await manager.trashPage(id);
@@ -210,7 +211,7 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
   });
 
   it('guard: trashing a parent carries a locked child intact, as in the app', async () => {
-    await put('Parent.md', '# Parent\n');
+    await put('Parent.md', '---\nclassification: L1\n---\n# Parent\n');
     await put('Parent/Secret.md', ENCRYPTED);
     const manager = await McpVaultManager.open(dir);
     await manager.trashPage('Parent');
@@ -221,10 +222,10 @@ describe('wave21 MCP unreadable/encrypted guard parity', () => {
   });
 
   it('guard: ordinary pages still read, edit, append, create inside and trash', async () => {
-    await put('Note.md', '# Note\n\nBody.\n');
+    await put('Note.md', '---\nclassification: L1\n---\n# Note\n\nBody.\n');
     const manager = await McpVaultManager.open(dir);
     expect(manager.readPage('Note').markdown).toContain('Body.');
-    const child = await manager.createPage({ title: 'Kid', content: 'kid body', parent: 'Note' });
+    const child = await manager.createPage({ title: 'Kid', content: 'kid body', parent: 'Note', tags: ['l1'] });
     expect(await get(child.path)).toContain('kid body');
     await manager.appendToPage({ page: 'Note', content: 'More.' });
     expect(manager.readPage('Note').markdown).toContain('More.');
