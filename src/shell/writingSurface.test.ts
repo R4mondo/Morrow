@@ -12,7 +12,7 @@ import {
   appearanceRootClass,
   clampAppearance,
 } from './appearance';
-import { chooseAnchors, stackMarginTops, wordCount } from './inlineRevision';
+import { chooseAnchors, headingJumpIndex, stackMarginTops, wordCount } from './inlineRevision';
 import { applySuggestion, parseRevisions, revisionFromTextChange } from './trackchanges';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -136,5 +136,61 @@ describe('habit layout wiring (source shape)', () => {
     expect(css).not.toMatch(/\.ws-(paper|minimal|margin)\b/);
     expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.whoop-reset-btn/);
     expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.ap-capsule span:last-child\{display:none\}/);
+  });
+});
+
+// Habit self-check 2026-12-21 (kimi26): full-path walk of typing /
+// revision marks / margin notes / status bar against Word+Obsidian
+// habits. Each case below was red before its fix.
+describe('habit self-check fixes', () => {
+  it('status-bar count: CJK characters count individually (Word 字数), latin by word', () => {
+    expect(wordCount('仲裁庭应当在三十日内作出裁决')).toBe(14);
+    expect(wordCount('the tribunal shall decide')).toBe(4);
+    expect(wordCount('Aldermere 公司 v Vostrel 公司')).toBe(7); // 3 latin + 4 CJK
+    expect(wordCount('第 3 条 Article 3')).toBe(5); // 第/条 + 3 + Article + 3
+    expect(wordCount('，。、；：')).toBe(0); // CJK punctuation is not 字数
+    expect(wordCount('')).toBe(0);
+  });
+
+  it('outline jump: empty headings and h4-h6 cannot shift the target', () => {
+    // outline lists only non-empty headings, all levels; the DOM holds
+    // every heading. Indexing the DOM list by outline index landed on
+    // the wrong heading whenever an empty or deep heading preceded it.
+    const dom = ['Facts', '', 'Sub-issue', 'Detail', 'Law'];
+    expect(headingJumpIndex(dom, 0)).toBe(0);
+    expect(headingJumpIndex(dom, 1)).toBe(2);
+    expect(headingJumpIndex(dom, 3)).toBe(4);
+    expect(headingJumpIndex(dom, 4)).toBe(-1);
+    expect(shell).toMatch(/h1.*h2.*h3.*h4.*h5.*h6/);
+  });
+
+  it('margin notes stack by their real heights, not a fixed 92px guess', () => {
+    // a long AI note (180px) followed by a note anchored 40px later:
+    // fixed-height stacking overlapped them
+    expect(stackMarginTops([100, 140], [180, 60], 18)).toEqual([100, 298]);
+    expect(stackMarginTops([100, 110, 400], 80, 16)).toEqual([100, 196, 400]);
+    // notes never start above the outline block (floor)
+    expect(stackMarginTops([10, 30], [60, 60], 18, 150)).toEqual([150, 228]);
+    expect(shell).toContain('offsetHeight');
+  });
+
+  it('decision popover: clicking the marked words again closes it, Escape closes it', () => {
+    expect(shell).toMatch(/setOpenRev\(\(prev\) => \(prev === id \? null : id\)\)/);
+    expect(shell).toMatch(/Escape/);
+  });
+
+  it('status bar shows selection count while text is selected (Word habit)', () => {
+    expect(shell).toContain('selectionchange');
+    expect(shell).toMatch(/of \{wordCount\(text\)\} words/);
+  });
+});
+
+describe('habit self-check: frameless focus + synthetic on doc screen', () => {
+  it('editor focus draws no box (减框减线)', () => {
+    expect(css).toMatch(/\.whoop-editor \.ProseMirror:focus\{outline:none\}/);
+  });
+  it('status bar carries Synthetic demo on the doc screen (storyboard seg 1/5)', () => {
+    expect(shell).toContain('Synthetic demo');
+    expect(shell).toMatch(/synthetic=\{vaultIsSynthetic\(state\)\}/);
   });
 });

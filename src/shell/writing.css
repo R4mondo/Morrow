@@ -34,6 +34,7 @@
 .whoop.ap-root.ws-habit .whoop-editor{background:transparent;border:0;box-shadow:none;
   padding:0;margin:0;min-height:52vh}
 .whoop.ap-root .whoop-editor .ProseMirror{caret-color:#25466a;color:#262a30}
+.whoop.ap-root .whoop-editor .ProseMirror:focus{outline:none}
 .whoop.ap-root .whoop-editor .ProseMirror::selection{background:rgba(37,70,106,.16)}
 .whoop.ap-root.ws-habit .whoop-editor .ProseMirror{
   font-size:var(--whoop-font-size,18px);line-height:calc(var(--whoop-line-height,1.65) + .05)}

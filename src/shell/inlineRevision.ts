@@ -163,19 +163,51 @@ export function chooseAnchors(
 }
 
 /** Margin-note tops: anchored to their paragraph, pushed down only
- *  enough to never overlap the previous note. */
-export function stackMarginTops(tops: number[], noteHeight: number, gap: number): number[] {
+ *  enough to never overlap the previous note. Heights are the notes'
+ *  real rendered heights (a long AI note is far taller than a short
+ *  typing note; a fixed guess overlapped them), and `floor` keeps
+ *  the first note below the in-flow outline block. */
+export function stackMarginTops(
+  tops: number[],
+  noteHeight: number | number[],
+  gap: number,
+  floor = -Infinity,
+): number[] {
   const out: number[] = [];
-  let floor = -Infinity;
-  for (const top of tops) {
-    const placed = Math.max(top, floor);
+  let next = floor;
+  tops.forEach((top, i) => {
+    const placed = Math.max(top, next);
     out.push(placed);
-    floor = placed + noteHeight + gap;
-  }
+    const h = Array.isArray(noteHeight) ? (noteHeight[i] ?? 92) : noteHeight;
+    next = placed + h + gap;
+  });
   return out;
 }
 
+/** Outline index -> DOM heading index. The outline lists only
+ *  non-empty headings (all levels); the DOM holds every heading, so
+ *  indexing one list by the other landed on the wrong heading
+ *  whenever an empty heading came first. -1 when out of range. */
+export function headingJumpIndex(domTexts: string[], outlineIndex: number): number {
+  let seen = -1;
+  for (let i = 0; i < domTexts.length; i++) {
+    if (!domTexts[i]) continue;
+    seen++;
+    if (seen === outlineIndex) return i;
+  }
+  return -1;
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/** Status-bar count, Word-style: CJK characters count individually
+ *  （字数）, the rest by whitespace-separated word. A Chinese paragraph
+ *  previously read as "1 words". */
 export function wordCount(text: string): number {
-  const trimmed = text.trim();
-  return trimmed ? trimmed.split(/\s+/).length : 0;
+  const cjk = text.match(CJK)?.length ?? 0;
+  const rest = text.replace(CJK, ' ').trim();
+  const words = rest
+    ? rest.split(/\s+/).filter((t) => /[\p{L}\p{N}]/u.test(t)).length
+    : 0;
+  return cjk + words;
 }

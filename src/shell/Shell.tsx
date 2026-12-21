@@ -82,7 +82,7 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { acceptAllRevisions, acceptRevision, applyPlainTextChangeToDoc, authorLabel, parseRevisions, rejectAllRevisions, rejectRevision } from './trackchanges';
-import { anchorSpecs, stackMarginTops, wordCount } from './inlineRevision';
+import { anchorSpecs, headingJumpIndex, stackMarginTops, wordCount } from './inlineRevision';
 import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
@@ -364,10 +364,13 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTyping, onDowngrade }: {
+function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
   /** Word navigation pane / Obsidian outline: document headings */
   headings: { level: number; text: string }[];
+  /** synthetic vault: status bar says so on the doc screen too
+   *  (the sidebar label is folded away here; storyboard seg 1/5) */
+  synthetic?: boolean;
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
   onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
@@ -569,6 +572,7 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
   );
   const [openRev, setOpenRev] = useState<string | null>(null);
   const [tops, setTops] = useState<number[]>([]);
+  const [selCount, setSelCount] = useState(0);
   const decide = (next: string, event: RevisionEvent | null) => {
     if (!event) return;
     // wave11: a decision is already applying — a second click must not
@@ -612,16 +616,26 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
     const measure = () => {
       if (cancelled) return;
       const wrap = document.querySelector('.whoop-doc-wrap');
-      if (!wrap) return;
-      const wrapTop = wrap.getBoundingClientRect().top;
+      const margin = wrap?.querySelector('.whoop-margin');
+      if (!wrap || !margin) return;
+      // note tops are relative to the margin column, not the wrap
+      // (the column's own margin-top offset every note by that much)
+      const baseTop = margin.getBoundingClientRect().top;
       const rawTops: number[] = [];
       for (const rev of revisions) {
         const el = wrap.querySelector(`.whoop-rev[data-whoop-rev="${CSS.escape(rev.id)}"]`);
         const para = el?.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th');
-        if (para) rawTops.push(para.getBoundingClientRect().top - wrapTop);
+        if (para) rawTops.push(para.getBoundingClientRect().top - baseTop);
         else rawTops.push(rawTops.length ? rawTops[rawTops.length - 1]! + 110 : 120);
       }
-      const stacked = stackMarginTops(rawTops, 92, 18);
+      const heights = [...margin.querySelectorAll<HTMLElement>('.whoop-margin-note')]
+        .map((n) => n.offsetHeight || 92);
+      // first note starts below the in-flow outline / accept-all row
+      let floor = -Infinity;
+      for (const el of margin.querySelectorAll(':scope > :not(.whoop-margin-note)')) {
+        floor = Math.max(floor, el.getBoundingClientRect().bottom - baseTop + 12);
+      }
+      const stacked = stackMarginTops(rawTops, heights, 18, floor);
       setTops((prev) =>
         prev.length === stacked.length && prev.every((t, i) => Math.abs(t - stacked[i]!) < 1)
           ? prev
@@ -657,8 +671,12 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
     const onClick = (e: MouseEvent) => {
       const el = (e.target as HTMLElement | null)?.closest?.('[data-whoop-rev]');
       const id = el?.getAttribute('data-whoop-rev');
-      if (id) setOpenRev(id);
+      if (id) setOpenRev((prev) => (prev === id ? null : id));
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenRev(null);
+    };
+    window.addEventListener('keydown', onKey);
     const wrap = document.querySelector('.whoop-doc-wrap');
     wrap?.addEventListener('click', onClick as EventListener);
     return () => {
@@ -666,10 +684,11 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
       mo?.disconnect();
       window.removeEventListener('resize', measure);
       wrap?.removeEventListener('click', onClick as EventListener);
+      window.removeEventListener('keydown', onKey);
     };
     // page.id is stable for this mount (key={open.id})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revisions, text, state?.marked, state?.pending?.origin]);
+  }, [revisions, text, state?.marked, state?.pending?.origin, openRev]);
   // leaving the document clears its decorations; the next document's
   // editor starts clean and receives only its own specs
   useEffect(
@@ -684,11 +703,23 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+  useEffect(() => {
+    const onSel = () => {
+      const sel = document.getSelection();
+      const anchor = sel?.anchorNode;
+      const inEditor = anchor instanceof Node
+        && document.querySelector('.whoop-doc-wrap .ProseMirror')?.contains(anchor);
+      setSelCount(!sel || sel.isCollapsed || !inEditor ? 0 : wordCount(sel.toString()));
+    };
+    document.addEventListener('selectionchange', onSel);
+    return () => document.removeEventListener('selectionchange', onSel);
+  }, []);
   const jumpHeading = (index: number) => {
     const heads = document.querySelectorAll(
-      '.whoop-doc-wrap .ProseMirror h1,.whoop-doc-wrap .ProseMirror h2,.whoop-doc-wrap .ProseMirror h3',
+      '.whoop-doc-wrap .ProseMirror h1,.whoop-doc-wrap .ProseMirror h2,.whoop-doc-wrap .ProseMirror h3,.whoop-doc-wrap .ProseMirror h4,.whoop-doc-wrap .ProseMirror h5,.whoop-doc-wrap .ProseMirror h6',
     );
-    heads[index]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const at = headingJumpIndex([...heads].map((h) => h.textContent ?? ''), index);
+    if (at >= 0) heads[at]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
   return (
     <>
@@ -772,13 +803,14 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
         ))}
       </div>
       <div className="whoop-statusbar">
-        <span>{wordCount(text)} words</span>
+        <span>{selCount > 0 ? <>{selCount} of {wordCount(text)} words</> : <>{wordCount(text)} words</>}</span>
         <span aria-label={`${revisions.length} pending revisions`}>{revisions.length} pending</span>
         <button className="whoop-status-btn" role="switch" aria-checked={state?.tracking ?? true}
           aria-label="Track changes" disabled={!state || resolvingUi} onClick={toggleTracking}>
           Track changes {state?.tracking === false ? 'off' : 'on'}
         </button>
         <span className="whoop-top-spacer" />
+        {synthetic && <span>Synthetic demo</span>}
         <button className="whoop-status-btn" onClick={suggest} disabled={!state}
           title="AI checks attribution wording and proposes a tracked revision">
           AI · Check attribution
@@ -2281,7 +2313,7 @@ export function Shell({ webDemo }: ShellProps) {
               typingRef.current?.(docText(prev), docText(next));
             }}
           />
-          <DocRevisions key={`rev-${open.id}`} page={open} text={docText(state.docs[open.id])}
+          <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} text={docText(state.docs[open.id])}
             headings={(state.docs[open.id]?.content ?? [])
               .filter((n) => n.type === 'heading')
               .map((n) => ({
