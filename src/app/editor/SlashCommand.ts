@@ -53,6 +53,8 @@ interface BlockItem extends MenuItem {
 }
 
 export interface SlashOptions {
+  // S11: owner page for /image and /file inserts (see Media.insertFiles)
+  pageId?: string | null;
   // makes a subpage of the open page and returns its id, used for subpages, databases and canvases
   createChild: (kind: 'page' | 'database' | 'canvas') => string | null;
   // opens the subpage /page made, to write its title, the way notion does
@@ -262,9 +264,9 @@ export const BLOCK_ITEMS: BlockItem[] = [
     description: 'Picture from your computer',
     icon: ImageIcon,
     keywords: 'picture photo upload',
-    run: (e, r) => {
+    run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('image/*', true).then((files) => insertFiles(e, files));
+      void pickFiles('image/*', true).then((files) => insertFiles(e, files, undefined, options.pageId));
     },
   },
   {
@@ -273,9 +275,9 @@ export const BLOCK_ITEMS: BlockItem[] = [
     description: 'Attach any file',
     icon: Paperclip,
     keywords: 'attachment upload pdf document',
-    run: (e, r) => {
+    run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('', true).then((files) => insertFiles(e, files));
+      void pickFiles('', true).then((files) => insertFiles(e, files, undefined, options.pageId));
     },
   },
   {

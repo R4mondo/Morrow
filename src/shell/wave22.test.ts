@@ -136,11 +136,12 @@ describe('wave22 meta writes to unreadable pages fail instead of silently revert
     await session.close();
   });
 
-  it('still allows writes that persist without the page file (rename, favourite, canvas icon)', async () => {
+  it('still allows writes that persist without the page file (favourite, canvas icon); rename refuses (S11)', async () => {
     const brokenCanvas = newPageMeta({ id: 'board', parentId: null, title: 'Board', kind: 'canvas' });
     const { session } = await openStub([brokenPage(), brokenCanvas], {}, ['broken', 'board']);
-    // filename and registry carry these, the unreadable file is never rewritten
-    expect(session.execute({ type: 'page.rename', id: 'broken', title: 'Renamed', now: 2 }).ok).toBe(true);
+    // S11: a locked page's title/path metadata is sealed with it —
+    // rename/move refuse until readable (nogoFileOps)
+    expect(session.execute({ type: 'page.rename', id: 'broken', title: 'Renamed', now: 2 }).ok).toBe(false);
     expect(session.execute({ type: 'page.setFavorite', id: 'broken', favorite: true }).ok).toBe(true);
     expect(session.execute({ type: 'page.setIcon', id: 'board', icon: '🦊', now: 2 }).ok).toBe(true);
     await session.close();

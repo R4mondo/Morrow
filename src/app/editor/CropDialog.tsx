@@ -117,7 +117,18 @@ export async function croppedFrom(fileId: FileId): Promise<FileId | null> {
 // a picture in the page cropped right here: the frame is dragged by its edges and corners or moved whole,
 // and a shape can be picked. the cropped picture is saved as a copy, the original stays in the vault, and
 // cropping it again can go back to the whole of the original
-export function CropDialog({ editor, pos, onClose }: { editor: Editor; pos: number; onClose: () => void }) {
+export function CropDialog({
+  editor,
+  pos,
+  pageId,
+  onClose,
+}: {
+  editor: Editor;
+  pos: number;
+  // S11: the cropped copy is stored under the page it belongs to
+  pageId?: string | null;
+  onClose: () => void;
+}) {
   const node = editor.state.doc.nodeAt(pos);
   const shownId = typeof node?.attrs.fileId === 'string' ? node.attrs.fileId : null;
   // the picture being cropped, the one in the page or, once asked, the original it was cropped from
@@ -214,7 +225,7 @@ export function CropDialog({ editor, pos, onClose }: { editor: Editor; pos: numb
       if (!blob) throw new Error('encode');
       const base = stored.meta.name.replace(/\.[^.]+$/, '') || 'image';
       const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1];
-      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })]);
+      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })], pageId);
       if (!meta || editor.isDestroyed) throw new Error('store');
       const live = editor.state.doc.nodeAt(pos);
       if (live?.type.name !== 'image' || live.attrs.fileId !== shownId) throw new Error('moved');

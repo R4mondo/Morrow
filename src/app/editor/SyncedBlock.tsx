@@ -50,6 +50,7 @@ export function SyncedBlock({
 
   const editor = useEditor({
     extensions: createExtensions({
+      pageId: sourceId,
       getTitle: (id) => (getState().pages[id] ? displayTitle(getState().pages[id]) : null),
       getIcon: (id) => getState().pages[id]?.icon ?? null,
       subscribe: (listener) => getSession().subscribe(listener),

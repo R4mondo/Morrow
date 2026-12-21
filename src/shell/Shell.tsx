@@ -1146,17 +1146,17 @@ export function Shell({ webDemo }: ShellProps) {
     return () => window.removeEventListener('resize', close);
   }, [vaultMenuOpen]);
   // sidebar accordion: Case / Files / Canvases, choices persist
-  const [sections, setSections] = useState<{ case: boolean; files: boolean; canvases: boolean }>(() => {
+  const [sections, setSections] = useState<{ case: boolean; files: boolean; canvases: boolean; trash: boolean }>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') as Partial<
-        Record<'case' | 'files' | 'canvases', boolean>
+        Record<'case' | 'files' | 'canvases' | 'trash', boolean>
       >;
-      return { case: raw.case !== false, files: raw.files !== false, canvases: raw.canvases !== false };
+      return { case: raw.case !== false, files: raw.files !== false, canvases: raw.canvases !== false, trash: raw.trash === true };
     } catch {
-      return { case: true, files: true, canvases: true };
+      return { case: true, files: true, canvases: true, trash: false };
     }
   });
-  const toggleSection = (key: 'case' | 'files' | 'canvases') =>
+  const toggleSection = (key: 'case' | 'files' | 'canvases' | 'trash') =>
     setSections((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       try {
@@ -1254,6 +1254,19 @@ export function Shell({ webDemo }: ShellProps) {
     [pages, state.pages],
   );
   const tree = useMemo(() => fileTree(pages), [pages]);
+  // S11: trash was one-way in the shell — trashed roots list with
+  // restore (delete-forever stays out of the shell)
+  const trashedRoots = pages.filter(
+    (page) =>
+      page.trashedAt !== null &&
+      !(page.parentId && state.pages[page.parentId] && state.pages[page.parentId]!.trashedAt !== null),
+  );
+  const restoreTrashed = (page: PageMeta) =>
+    guardedEdit(() => {
+      const r = run({ type: 'page.restore', id: page.id });
+      if (r.ok)
+        record('edit', logSummary(page, `Restored "${displayTitle(page)}" from trash`, (level) => `Restored a page from trash (title withheld at level ${level})`));
+    });
   // first visit: folders start open so the evidence is visible, then the
   // user's own expand/collapse choices persist
   useEffect(() => {
@@ -1921,7 +1934,7 @@ export function Shell({ webDemo }: ShellProps) {
     );
     return items;
   })();
-  const sectionHead = (key: 'case' | 'files' | 'canvases', label: string, count?: number) => (
+  const sectionHead = (key: 'case' | 'files' | 'canvases' | 'trash', label: string, count?: number) => (
     <button
       className="whoop-section-head"
       aria-expanded={sections[key]}
@@ -2112,6 +2125,27 @@ export function Shell({ webDemo }: ShellProps) {
             ))}
           </div>
           </Collapse>
+        )}
+        {!effCollapsed && trashedRoots.length > 0 && (
+          <>
+            <div className="whoop-files-head">{sectionHead('trash', 'Trash', trashedRoots.length)}</div>
+            <Collapse open={sections.trash}>
+              <div className="whoop-canvases">
+                {trashedRoots.map((page) => (
+                  <div key={page.id} className="whoop-canvas-row">
+                    <span>{displayTitle(page)}</span>
+                    <button
+                      aria-label={`Restore ${displayTitle(page)}`}
+                      title="Restore from trash"
+                      onClick={() => restoreTrashed(page)}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </Collapse>
+          </>
         )}
         <button
           className={`whoop-nav-settings${screen === 'settings' ? ' on' : ''}`}

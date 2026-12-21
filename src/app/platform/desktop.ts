@@ -413,8 +413,34 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+// S11: the disclosure label for an external open — scheme and host
+// only; path, query and mailto address/subject can carry case wording
+// and never enter the exported log
+export function externalLinkLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'mailto:'
+      ? 'external link (mailto)'
+      : `external link (${parsed.protocol}//${parsed.host})`;
+  } catch {
+    return 'external link';
+  }
+}
+
+// S11: an external link is egress — the full URL (which can carry
+// case wording in its path/query) leaves to the browser/mail client.
+// Confirm showing exactly what will open, record the intent in the
+// disclosure log, and only then open; a broken log opens nothing.
 export function openExternal(url: string): void {
   if (!/^(https?:|mailto:)/i.test(url)) return;
-  if (desktop) void desktop.openExternal(url);
-  else window.open(url, '_blank', 'noopener,noreferrer');
+  if (typeof window !== 'undefined' && !window.confirm(`Open this link outside Morrow?\n\n${url}`))
+    return;
+  void (async () => {
+    const { recordedEgress } = await import('./recordedSave');
+    await recordedEgress(externalLinkLabel(url), async () => {
+      if (desktop) await desktop.openExternal(url);
+      else window.open(url, '_blank', 'noopener,noreferrer');
+      return true;
+    });
+  })();
 }

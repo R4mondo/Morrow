@@ -657,6 +657,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
     const instance = new Editor({
       extensions: [
         ...createExtensions({
+          pageId,
           getTitle: titleOf,
           getIcon: (id) => getState().pages[id]?.icon ?? null,
           subscribe: (listener) => getSession().subscribe(listener),
@@ -1012,7 +1013,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
           )}
         />
       )}
-      {cropping !== null && <CropDialog editor={editor} pos={cropping} onClose={() => setCropping(null)} />}
+      {cropping !== null && <CropDialog editor={editor} pos={cropping} pageId={pageId} onClose={() => setCropping(null)} />}
       {selected && (
         <div className="selection-count" role="status">
           {tp('editor.selectedWords', selected.words, { count: selected.words.toLocaleString(getLocale()) })}

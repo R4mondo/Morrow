@@ -61,36 +61,36 @@ async function open(pages: PageMeta[], unreadable: PageId[] = []) {
 }
 
 describe('wave43 move/convert/unlock defer unreadable adoption instead of failing or losing', () => {
-  it('moving a locked page into a database lands the move, teaches no columns', async () => {
+  it('moving a locked page into a database refuses whole (S11), teaches no columns', async () => {
     await open([db('clients'), page('acme', null, { Stage: 'SecretStage' })], ['acme']);
-    expect(movePage('acme', 'clients')).toBe(true);
-    expect(getState().pages.acme!.parentId).toBe('clients');
-    // no column learned from the locked page's retained frontmatter;
-    // it stays put for adoption when the page is read again
+    // S11 supersedes the wave43 defer-adoption landing: a locked
+    // page does not move until readable, so nothing is adopted,
+    // taught or half-applied
+    expect(movePage('acme', 'clients')).toBe(false);
+    expect(getState().pages.acme!.parentId).toBeNull();
     expect(getState().pages.clients!.database!.properties).toEqual([]);
     expect(getState().pages.acme!.extra).toEqual({ Stage: 'SecretStage' });
 
-    // locked at load (no extra) must land the same way
     await open([db('clients'), page('acme', null)], ['acme']);
-    expect(movePage('acme', 'clients')).toBe(true);
-    expect(getState().pages.acme!.parentId).toBe('clients');
+    expect(movePage('acme', 'clients')).toBe(false);
+    expect(getState().pages.acme!.parentId).toBeNull();
   });
 
-  it('moving a locked row out of / between databases lands; readable row still adopts', async () => {
+  it('moving a locked row out of / between databases refuses (S11); readable row still adopts', async () => {
     const status: PropDef = { id: 'status', name: 'Status', type: 'select', options: [] };
     await open(
       [db('clients', [status]), db('projects'), { ...page('acme', 'clients'), properties: { status: 'x' } }],
       ['acme'],
     );
-    expect(movePage('acme', null)).toBe(true);
-    expect(getState().pages.acme!.parentId).toBeNull();
+    expect(movePage('acme', null)).toBe(false);
+    expect(getState().pages.acme!.parentId).toBe('clients');
 
     await open(
       [db('clients', [status]), db('projects'), page('acme', 'clients', { Stage: 'Secret' })],
       ['acme'],
     );
-    expect(movePage('acme', 'projects')).toBe(true);
-    expect(getState().pages.acme!.parentId).toBe('projects');
+    expect(movePage('acme', 'projects')).toBe(false);
+    expect(getState().pages.acme!.parentId).toBe('clients');
     expect(getState().pages.projects!.database!.properties).toEqual([]);
 
     // guard: a readable page moving in still adopts and teaches columns
@@ -101,11 +101,11 @@ describe('wave43 move/convert/unlock defer unreadable adoption instead of failin
     expect(getState().pages.acme!.properties[prop.id]).toBe('Open');
     expect(getState().pages.acme!.extra).toEqual({});
 
-    // re-attack: destination database unreadable — the move lands,
-    // conversion defers instead of failing on database.set
+    // re-attack: destination database unreadable — S11 refuses the
+    // move under a locked parent whole
     await open([db('clients'), page('acme', null, { Stage: 'Open' })], ['clients']);
-    expect(movePage('acme', 'clients')).toBe(true);
-    expect(getState().pages.acme!.parentId).toBe('clients');
+    expect(movePage('acme', 'clients')).toBe(false);
+    expect(getState().pages.acme!.parentId).toBeNull();
     expect(getState().pages.acme!.extra).toEqual({ Stage: 'Open' });
     expect(getState().pages.clients!.database!.properties).toEqual([]);
   });

@@ -5,7 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { FileMeta } from '../../core/model';
 import { mimeType } from '../../core/importer';
-import { downloadFile, fileUrl, formatBytes, storeFiles } from '../platform/attachments';
+import { downloadFile, fileUrl, formatBytes, MAX_FILE_BYTES, storeFiles } from '../platform/attachments';
 import { desktop, nativeFileUrl, openExternal } from '../platform/desktop';
 import { activeRoute } from '../router';
 import { selectedBlocks } from './BlockSelect';
@@ -488,8 +488,17 @@ export function mediaNodes(files: FileMeta[]) {
 }
 
 // stores the files first and only then inserts blocks that point at them
-export async function insertFiles(editor: Editor, files: File[], at?: number): Promise<void> {
-  const stored = await storeFiles(files);
+export async function insertFiles(
+  editor: Editor,
+  files: File[],
+  at?: number,
+  // S11: the owner page is named by the editor that received the
+  // files, never guessed from the app route — the Whoop shell sets
+  // no route, so its pasted attachments landed ownerless (plaintext
+  // beside an encrypted page's ciphertext)
+  pageId?: string | null,
+): Promise<void> {
+  const stored = await storeFiles(files, pageId);
   if (stored.length === 0) return;
   if (editor.isDestroyed) {
     // NO-GO 4: the editor went away while storing — roll back, no orphans
@@ -580,6 +589,9 @@ async function pastedImage(src: string): Promise<File | null> {
   try {
     const inline = /^data:(image\/[\w.+-]+);base64,(.*)$/is.exec(src);
     if (inline) {
+      // S11: cap before decoding — a pasted data: image must not
+      // allocate unbounded memory ahead of the store cap
+      if (inline[2]!.length > Math.ceil((MAX_FILE_BYTES * 4) / 3) + 4) return null;
       const binary = atob(inline[2]!.replace(/\s+/g, ''));
       const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
       const type = inline[1]!.toLowerCase();
@@ -600,10 +612,14 @@ async function pastedImage(src: string): Promise<File | null> {
 
 // pictures that came in by address are saved into the vault and pointed at there. a web address is
 // never fetched; it stays as a link, with its button to open it in the browser
-async function adoptPastedImages(editor: Editor, sources: string[]): Promise<void> {
+async function adoptPastedImages(
+  editor: Editor,
+  sources: string[],
+  pageId?: string | null,
+): Promise<void> {
   for (const src of sources) {
     const file = await pastedImage(src);
-    const stored = file ? await storeFiles([file]) : [];
+    const stored = file ? await storeFiles([file], pageId) : [];
     if (!stored[0] || editor.isDestroyed) continue;
     const { tr } = editor.state;
     tr.doc.descendants((node, pos) => {
@@ -719,7 +735,7 @@ function copyBlocks(view: EditorView, event: ClipboardEvent, cut: boolean): bool
 // held back while morrow asks the system for the file, and goes in as text if there is none
 const MEDIA_NAME =
   /^[^\\/:*?"<>|\n]+\.(png|jpe?g|gif|webp|bmp|svg|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|pdf)$/i;
-function pasteCopiedFiles(editor: Editor, event: ClipboardEvent): boolean {
+function pasteCopiedFiles(editor: Editor, event: ClipboardEvent, pageId?: string | null): boolean {
   const data = event.clipboardData;
   const text = data?.getData('text/plain').trim() ?? '';
   const names = text.split(/\r?\n/).filter(Boolean);
@@ -732,16 +748,20 @@ function pasteCopiedFiles(editor: Editor, event: ClipboardEvent): boolean {
     .catch(() => [])
     .then((copied) => {
       if (editor.isDestroyed) return;
-      if (copied.length) void insertFiles(editor, copied, at);
+      if (copied.length) void insertFiles(editor, copied, at, pageId);
       else editor.chain().focus().insertContent(text).run();
     });
   return true;
 }
 
-export const FileDrop = Extension.create({
+export const FileDrop = Extension.create<{ pageId?: string | null }>({
   name: 'fileDrop',
+  addOptions() {
+    return { pageId: null };
+  },
   addProseMirrorPlugins() {
     const editor = this.editor;
+    const pageId = this.options.pageId;
     return [
       new Plugin({
         key: new PluginKey('fileDrop'),
@@ -749,7 +769,7 @@ export const FileDrop = Extension.create({
           // pictures in what was pasted are saved once the paste is in
           transformPasted(slice: Slice) {
             const sources = pastedSources(slice);
-            if (sources.length) setTimeout(() => void adoptPastedImages(editor, sources), 0);
+            if (sources.length) setTimeout(() => void adoptPastedImages(editor, sources, pageId), 0);
             return slice;
           },
           handleDOMEvents: {
@@ -758,13 +778,13 @@ export const FileDrop = Extension.create({
           },
           handlePaste(_view: EditorView, event: ClipboardEvent) {
             const files = filesFrom(event.clipboardData);
-            if (files.length === 0) return pasteCopiedFiles(editor, event);
+            if (files.length === 0) return pasteCopiedFiles(editor, event, pageId);
             // words and pictures copied together come as html, files alongside it are only copies of the pictures
             const html = event.clipboardData?.getData('text/html') ?? '';
             if (html && new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim())
               return false;
             event.preventDefault();
-            void insertFiles(editor, files);
+            void insertFiles(editor, files, undefined, pageId);
             return true;
           },
           handleDrop(view: EditorView, event: DragEvent, _slice, moved: boolean) {
@@ -772,7 +792,7 @@ export const FileDrop = Extension.create({
             if (moved || files.length === 0) return false;
             event.preventDefault();
             const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
-            void insertFiles(editor, files, position);
+            void insertFiles(editor, files, position, pageId);
             return true;
           },
         },

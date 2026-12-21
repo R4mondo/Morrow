@@ -576,6 +576,18 @@ export class WorkspaceSession {
       }
       case 'page.trash':
         return unreadable(command.id) ? protectedFromChanges : ok(null);
+      // S11: renaming or moving a locked page rewrites its title/path
+      // metadata while its content is sealed, and moving a live page
+      // under a locked parent hides it behind the lock — both refuse
+      // until the page is readable again. Restore stays allowed: it
+      // changes no content and is how a trashed locked page returns.
+      case 'page.rename':
+        return unreadable(command.id) ? protectedFromChanges : ok(null);
+      case 'page.move':
+        return unreadable(command.id) ||
+          (command.parentId !== null && unreadable(command.parentId))
+          ? protectedFromChanges
+          : ok(null);
       case 'page.setEncrypted':
         if (unreadable(command.id)) return protectedFromChanges;
         // encrypting without a key strands plain content / poisons saves;

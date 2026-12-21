@@ -36,6 +36,9 @@ import { Tab, Tabs } from './Tabs';
 import { RevisionDecorations } from './revisionDecorations';
 
 export interface ExtensionOptions extends PageLinkOptions {
+  // S11: the page this editor edits; pasted/dropped/slash-inserted
+  // files are stored under it (encrypted with it when it is)
+  pageId?: string | null;
   onBlockMenu: (request: BlockMenuRequest) => void;
   resolvePage: (title: string) => string | null;
   openTag: (tag: string) => void;
@@ -388,12 +391,12 @@ export function createExtensions(options: ExtensionOptions): AnyExtension[] {
       renderEmbed: options.renderEmbed,
       ...(options.mountEmbed ? { mountEmbed: options.mountEmbed } : {}),
     }),
-    SlashCommand.configure({ createChild: options.createChild, openChild: options.openChild }),
+    SlashCommand.configure({ createChild: options.createChild, openChild: options.openChild, pageId: options.pageId }),
     EmojiSuggest,
     CustomEmojiText,
     Image,
     FileAttachment,
-    FileDrop,
+    FileDrop.configure({ pageId: options.pageId }),
     WebEmbed,
     Bookmark,
     LinkMention,
