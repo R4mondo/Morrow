@@ -1,0 +1,6806 @@
+{
+ "version": 1,
+ "purpose": "Patrol 1912 eligibility differential fuzz (seed 1912, 400 cases): random filler keys (object-semantics pool incl __proto__) x value shapes (scalar/flow/block/null/hex/quoted) x Unicode whitespace/separators (FEFF/LS/PS/NEL/NBSP/VT/ZWSP) before a stamp shape. ts pinned from splitFrontmatter+stampsOf; shadow pinned == ts, so the Rust shadow grader must match TS grading on every case. Regenerate: hidden_files/patrol1912-20261221/gen-fuzz.py + TS dump (ledger patrol1912).",
+ "cases": [
+  {
+   "id": "fuzz-000",
+   "text": "---\nhasOwnProperty: ~\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-001",
+   "text": "---\ny:-a\n__proto__:[﻿]\n\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-002",
+   "text": "---\nhasOwnProperty: [ a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-003",
+   "text": "---\nhasOwnProperty: [null]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-004",
+   "text": "---\ntoString:0o\n__proto__: 0x\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-005",
+   "text": "---\ny: [﻿]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-006",
+   "text": "---\n\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-007",
+   "text": "---\n \ny:[ a]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-008",
+   "text": "---\n \ny: [null]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-009",
+   "text": "---\ny:\n  - a\ntoString:\n  - 0x\nhasOwnProperty: [a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-010",
+   "text": "---\nconstructor: [a, ﻿b]\nx: Null\nx: 0o\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-011",
+   "text": "---\nconstructor: null\n__proto__:0o\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-012",
+   "text": "---\n__proto__: 1.5\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-013",
+   "text": "---\nconstructor: 123\nx: null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-014",
+   "text": "---\ny: [a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-015",
+   "text": "---\n__proto__: +a\nhasOwnProperty: [a]\ntoString: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-016",
+   "text": "---\n__proto__:\n  - null\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-017",
+   "text": "---\n__proto__: -0x\nhasOwnProperty: [​a]\ny: [﻿]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-018",
+   "text": "---\nx: [​a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-019",
+   "text": "---\nx: [null]\n__proto__: [null]\n__proto__: 0o\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-020",
+   "text": "---\nconstructor:\n  - a\n__proto__: [a b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-021",
+   "text": "---\nx: 0o\n__proto__:[a b]\n__proto__: [﻿]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-022",
+   "text": "---\nconstructor: 123\nhasOwnProperty: 'a'\nx:'a'\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-023",
+   "text": "---\n \n__proto__: [a]\nx:a b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-024",
+   "text": "---\nhasOwnProperty: NULL\nx: [a]\n__proto__: a/b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-025",
+   "text": "---\nhasOwnProperty: []\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-026",
+   "text": "---\nx: [a b]\n__proto__: -0x\nhasOwnProperty: [a, b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-027",
+   "text": "---\n__proto__: [﻿]\nx:\n  - 0x\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-028",
+   "text": "---\ny: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-029",
+   "text": "---\nhasOwnProperty: false\nconstructor: Null\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-030",
+   "text": "---\nconstructor: [a, b]\nx:\n  - 0x\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-031",
+   "text": "---\n__proto__:NULL\ntoString: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-032",
+   "text": "---\nhasOwnProperty:[​a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-033",
+   "text": "---\ny: [ a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-034",
+   "text": "---\nconstructor: -0x\nx:\n  - b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-035",
+   "text": "---\nx:\n  - a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-036",
+   "text": "---\n\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-037",
+   "text": "---\nx: -0x\nx: 123\nconstructor:\n  - 0x\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-038",
+   "text": "---\nconstructor: [ a]\n \ny: [ a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-039",
+   "text": "---\ny: true\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-040",
+   "text": "---\nconstructor:[﻿a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-041",
+   "text": "---\n \nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-042",
+   "text": "---\nx: a\ntoString: true\nx:\n  - b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-043",
+   "text": "---\nx:\n  - null\nconstructor: \"a\"\ntoString: [﻿]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-044",
+   "text": "---\nconstructor:[null]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-045",
+   "text": "---\ntoString: [a b]\n__proto__: -0x\n__proto__: \"a\"\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-046",
+   "text": "---\n__proto__: false\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-047",
+   "text": "---\n__proto__: null\n__proto__: true\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-048",
+   "text": "---\n \nconstructor:\n  - a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-049",
+   "text": "---\nx: 123\ny:\n  - a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-050",
+   "text": "---\ny:\n  - null\nconstructor: a\n__proto__:[ a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-051",
+   "text": "---\ntoString:a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-052",
+   "text": "---\n__proto__: [a, ﻿b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-053",
+   "text": "---\n__proto__: ~\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-054",
+   "text": "---\nx:b\nhasOwnProperty: +a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-055",
+   "text": "---\ntoString: 0x\nx:\"a\"\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-056",
+   "text": "---\nconstructor: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-057",
+   "text": "---\n﻿\nx:\n  - 0x\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-058",
+   "text": "---\n__proto__: 1.5\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-059",
+   "text": "---\nx: Null\n__proto__: a/b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-060",
+   "text": "---\n__proto__: 123\ny: false\nx: [a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-061",
+   "text": "---\nx: [a, b]\ntoString: []\n \nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-062",
+   "text": "---\nconstructor: [a b]\n__proto__: false\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-063",
+   "text": "---\n__proto__: NULL\n__proto__: [a, b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-064",
+   "text": "---\n \nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-065",
+   "text": "---\n__proto__: [null]\n__proto__: a b\ntoString: a/b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-066",
+   "text": "---\nx: 0o\ntoString: \"a\"\n__proto__: [​a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-067",
+   "text": "---\ny:\n  - null\nconstructor: [ a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-068",
+   "text": "---\nconstructor:[﻿a]\nx: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-069",
+   "text": "---\n__proto__: false\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-070",
+   "text": "---\ntoString: [0x]\nconstructor: \"a\"\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-071",
+   "text": "---\nconstructor:[a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-072",
+   "text": "---\n﻿\ntoString: \"a\"\nx: ~\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-073",
+   "text": "---\nx: false\ny: 'a'\nconstructor:\n  - null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-074",
+   "text": "---\nconstructor: a b\nconstructor: [﻿a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-075",
+   "text": "---\nhasOwnProperty:Null\n \nx:null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-076",
+   "text": "---\ntoString: 1.5\n__proto__:\n  - a\n__proto__: [a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-077",
+   "text": "---\nx: false\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-078",
+   "text": "---\nx: [a]\n﻿\n__proto__: a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-079",
+   "text": "---\n__proto__:true\nx:[ a]\nx: [a b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-080",
+   "text": "---\nhasOwnProperty: [0x]\n__proto__: []\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-081",
+   "text": "---\nconstructor:a b\nx:\n  - null\nx: [ a]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-082",
+   "text": "---\nx: 0x\nx: [a b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-083",
+   "text": "---\n__proto__:[a, ﻿b]\n__proto__:[ a]\nconstructor: [a, b]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-084",
+   "text": "---\ny: 0o\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-085",
+   "text": "---\n__proto__: -0x\ntoString: NULL\ny: [a, b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-086",
+   "text": "---\nx: null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-087",
+   "text": "---\nx: 123\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-088",
+   "text": "---\nx: 1.5\nconstructor: NULL\ntoString:\n  - null\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-089",
+   "text": "---\nconstructor: [\u000ba]\ntoString: 0o\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-090",
+   "text": "---\ntoString: [ a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-091",
+   "text": "---\nx:\n  - b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-092",
+   "text": "---\ny: null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-093",
+   "text": "---\n__proto__: b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-094",
+   "text": "---\nconstructor:\n  - b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-095",
+   "text": "---\ntoString: ~\nconstructor:\n  - b\nx: a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-096",
+   "text": "---\ntoString: a/b\ntoString: [a b]\n﻿\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-097",
+   "text": "---\n__proto__:\n  - a\nx: a b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-098",
+   "text": "---\ntoString: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-099",
+   "text": "---\n__proto__: +a\nconstructor: 123\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-100",
+   "text": "---\ny:NULL\ny: a b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-101",
+   "text": "---\nx: null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-102",
+   "text": "---\nx: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-103",
+   "text": "---\ny: []\nhasOwnProperty: true\nx: 'a'\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-104",
+   "text": "---\nx:\n  - b\ny: [ a]\ny: +a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-105",
+   "text": "---\n__proto__: [ a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-106",
+   "text": "---\ny: [a]\nx: ~\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-107",
+   "text": "---\n__proto__: 0o\nx: 1.5\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-108",
+   "text": "---\n\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-109",
+   "text": "---\nconstructor: a/b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-110",
+   "text": "---\n__proto__: true\nx: [ a]\n__proto__: Null\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-111",
+   "text": "---\ntoString:[0x]\nx: false\ntoString:\n  - a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-112",
+   "text": "---\n__proto__:-0x\n__proto__:'a'\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-113",
+   "text": "---\nx: \"a\"\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-114",
+   "text": "---\n__proto__: []\nx: Null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-115",
+   "text": "---\ntoString:[a, ﻿b]\ny: [ a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-116",
+   "text": "---\ny: 123\n\nx: [﻿]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-117",
+   "text": "---\nconstructor: b\nhasOwnProperty: false\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-118",
+   "text": "---\ntoString: a\n__proto__: null\nconstructor:-0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-119",
+   "text": "---\n\n__proto__: [a, b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-120",
+   "text": "---\ntoString: [a]\n__proto__: false\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-121",
+   "text": "---\ntoString: [0x]\nx: \"a\"\n﻿\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-122",
+   "text": "---\ny:a/b\ntoString: -0x\nx: 0o\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-123",
+   "text": "---\n__proto__:~\nconstructor: [a, ﻿b]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-124",
+   "text": "---\nconstructor:1.5\nx: NULL\ntoString: [0x]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-125",
+   "text": "---\n \nx: [﻿a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-126",
+   "text": "---\nconstructor:\n  - a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-127",
+   "text": "---\ny: null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-128",
+   "text": "---\ntoString: -0x\nhasOwnProperty:[a, ﻿b]\n__proto__: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-129",
+   "text": "---\n﻿\nhasOwnProperty: b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-130",
+   "text": "---\ny:-a\ntoString: ~\nx: [a b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-131",
+   "text": "---\nconstructor: [\u000ba]\nx: [ a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-132",
+   "text": "---\nx: a/b\nconstructor: 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-133",
+   "text": "---\ny: [a, b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-134",
+   "text": "---\n__proto__: [ a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-135",
+   "text": "---\nx:a\nconstructor: a/b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-136",
+   "text": "---\nhasOwnProperty:\n  - 0x\n__proto__: [﻿a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-137",
+   "text": "---\nx:\n  - null\nx: true\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-138",
+   "text": "---\n__proto__: 123\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-139",
+   "text": "---\ntoString: +a\ntoString:b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-140",
+   "text": "---\ny: ~\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-141",
+   "text": "---\n__proto__: [a]\n__proto__:+a\n﻿\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-142",
+   "text": "---\nconstructor:[​a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-143",
+   "text": "---\n__proto__: ~\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-144",
+   "text": "---\n\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-145",
+   "text": "---\ny: Null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-146",
+   "text": "---\nx: null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-147",
+   "text": "---\n__proto__: [a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-148",
+   "text": "---\n \ny:\n  - a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-149",
+   "text": "---\nx: [a, b]\nconstructor: 1.5\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-150",
+   "text": "---\ntoString: -0x\ntoString: [a b]\nhasOwnProperty: +a\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-151",
+   "text": "---\nconstructor: [﻿a]\nhasOwnProperty: null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-152",
+   "text": "---\nhasOwnProperty: null\nconstructor: [a b]\ny: -0x\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-153",
+   "text": "---\nx:\"a\"\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-154",
+   "text": "---\ny:\n  - null\ny:\n  - 0x\n__proto__: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-155",
+   "text": "---\ntoString: [a]\nx: Null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-156",
+   "text": "---\n__proto__:\n  - 0x\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-157",
+   "text": "---\nx: 0o\n﻿\nhasOwnProperty: ~\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-158",
+   "text": "---\n__proto__: [﻿a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-159",
+   "text": "---\nhasOwnProperty:\n  - a\nx: -a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-160",
+   "text": "---\n__proto__:\n  - 0x\nconstructor: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-161",
+   "text": "---\n \nx:false\nhasOwnProperty: +a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-162",
+   "text": "---\n\nhasOwnProperty: NULL\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-163",
+   "text": "---\n__proto__: +a\nx: [\u000ba]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-164",
+   "text": "---\n__proto__: [​a]\nx: [a]\n__proto__: NULL\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-165",
+   "text": "---\nx: [0x]\ntoString: b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-166",
+   "text": "---\nx: -0x\nx:\n  - 0x\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-167",
+   "text": "---\n__proto__: [a]\nconstructor:a/b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-168",
+   "text": "---\n__proto__: [​a]\n \nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-169",
+   "text": "---\n__proto__: -a\nconstructor: +a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-170",
+   "text": "---\nhasOwnProperty: a b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-171",
+   "text": "---\nhasOwnProperty:\n  - 0x\nx: [0x]\nconstructor: []\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-172",
+   "text": "---\n__proto__: 123\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-173",
+   "text": "---\n__proto__: false\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-174",
+   "text": "---\n \nx: null\ntoString: [0x]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-175",
+   "text": "---\n__proto__:\n  - 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-176",
+   "text": "---\nx: a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-177",
+   "text": "---\nhasOwnProperty:[\u000ba]\n__proto__: 'a'\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-178",
+   "text": "---\n \nx: ~\nconstructor:\n  - b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-179",
+   "text": "---\ny: a b\ntoString: -a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-180",
+   "text": "---\n__proto__: [a b]\ny: [a b]\n__proto__: -0x\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-181",
+   "text": "---\n__proto__: NULL\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-182",
+   "text": "---\nx: NULL\n__proto__: 'a'\ntoString: \"a\"\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-183",
+   "text": "---\n\nx: a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-184",
+   "text": "---\nx: a\n__proto__:[\u000ba]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-185",
+   "text": "---\nx: [​a]\n﻿\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-186",
+   "text": "---\nx: [﻿]\nx:\n  - null\ntoString: +a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-187",
+   "text": "---\n__proto__:\n  - b\n﻿\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-188",
+   "text": "---\nx:null\nconstructor: b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-189",
+   "text": "---\ny: [null]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-190",
+   "text": "---\nx: ~\n__proto__: -a\nx: [a b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-191",
+   "text": "---\nconstructor: null\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-192",
+   "text": "---\ny:[null]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-193",
+   "text": "---\ntoString: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-194",
+   "text": "---\nhasOwnProperty: [a b]\n__proto__:\n  - a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-195",
+   "text": "---\nhasOwnProperty:[]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-196",
+   "text": "---\nhasOwnProperty: a b\ntoString: 123\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-197",
+   "text": "---\nx:\n  - null\ntoString:\n  - b\n__proto__: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-198",
+   "text": "---\nconstructor:null\ny: 'a'\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-199",
+   "text": "---\ntoString: 0o\n\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-200",
+   "text": "---\n__proto__: NULL\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-201",
+   "text": "---\ntoString: [a, ﻿b]\ntoString:[null]\n__proto__: ~\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-202",
+   "text": "---\nx: [﻿]\nx:0o\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-203",
+   "text": "---\n﻿\n﻿\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-204",
+   "text": "---\ntoString: NULL\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-205",
+   "text": "---\n__proto__: [0x]\nconstructor: [ a]\ny: [ a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-206",
+   "text": "---\n__proto__: [0x]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-207",
+   "text": "---\ntoString: [a b]\nx: ~\nhasOwnProperty:\n  - b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-208",
+   "text": "---\n__proto__: NULL\nhasOwnProperty: 1.5\n__proto__: [null]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-209",
+   "text": "---\n__proto__: [﻿]\ntoString: null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-210",
+   "text": "---\nhasOwnProperty: [﻿a]\ny: [a b]\nhasOwnProperty: [﻿a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-211",
+   "text": "---\nhasOwnProperty: a\n__proto__: 0o\ny: [a b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-212",
+   "text": "---\nx: -0x\n\n﻿\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-213",
+   "text": "---\n__proto__:[a, b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-214",
+   "text": "---\ny:\n  - 0x\nhasOwnProperty: [﻿a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-215",
+   "text": "---\nhasOwnProperty: -a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-216",
+   "text": "---\nx: [a]\ny: true\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-217",
+   "text": "---\nx: NULL\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-218",
+   "text": "---\nx: [a b]\n \nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-219",
+   "text": "---\ntoString: [0x]\ny:\n  - 0x\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-220",
+   "text": "---\ntoString: 123\n\n__proto__: 'a'\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-221",
+   "text": "---\ntoString:a\nx: [a, b]\ntoString: [​a]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-222",
+   "text": "---\ntoString: [a]\nhasOwnProperty:\n  - b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-223",
+   "text": "---\nhasOwnProperty: 123\n\nconstructor: []\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-224",
+   "text": "---\nx: 'a'\n \nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-225",
+   "text": "---\nhasOwnProperty: [ a]\nx: [a, b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-226",
+   "text": "---\nx:[]\nconstructor:\n  - 0x\n__proto__:[null]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-227",
+   "text": "---\nconstructor: 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-228",
+   "text": "---\ny: false\nx: ~\ny: [a b]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-229",
+   "text": "---\ny: 123\n__proto__: 'a'\nx: null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-230",
+   "text": "---\nx: null\nx:\n  - a\nx: []\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-231",
+   "text": "---\ntoString: [a, ﻿b]\nhasOwnProperty: a b\ntoString: ~\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-232",
+   "text": "---\nhasOwnProperty:\n  - b\nhasOwnProperty:\n  - null\n__proto__: [a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-233",
+   "text": "---\nconstructor: [null]\n \nx: a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-234",
+   "text": "---\ny: [a]\ntoString: [a, b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-235",
+   "text": "---\ny: [a]\nhasOwnProperty: Null\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-236",
+   "text": "---\n \nconstructor: 0o\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-237",
+   "text": "---\n__proto__:'a'\ny: [null]\nx: -a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-238",
+   "text": "---\ny: [\u000ba]\nconstructor: a\nx: [a b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-239",
+   "text": "---\nx:\n  - null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-240",
+   "text": "---\ny: 'a'\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-241",
+   "text": "---\n__proto__: null\n__proto__: -a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-242",
+   "text": "---\nx:\n  - 0x\nhasOwnProperty: null\nhasOwnProperty: ~\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-243",
+   "text": "---\nhasOwnProperty:[​a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-244",
+   "text": "---\ny: -a\nhasOwnProperty: [﻿a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-245",
+   "text": "---\ny:0x\nhasOwnProperty:[a, ﻿b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-246",
+   "text": "---\nx: [a b]\ntoString: [​a]\n\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-247",
+   "text": "---\n__proto__:[\u000ba]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-248",
+   "text": "---\n__proto__: 0o\ny: [﻿a]\ntoString: true\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-249",
+   "text": "---\n \nhasOwnProperty:[﻿]\ntoString:b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-250",
+   "text": "---\nconstructor: 0o\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-251",
+   "text": "---\n__proto__:\n  - a\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-252",
+   "text": "---\n__proto__: [\u000ba]\n\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-253",
+   "text": "---\n__proto__: [0x]\nx: false\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-254",
+   "text": "---\nhasOwnProperty:\n  - null\ny: [ a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-255",
+   "text": "---\nconstructor: [a b]\n__proto__: [a]\nhasOwnProperty: a/b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-256",
+   "text": "---\nconstructor: \"a\"\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-257",
+   "text": "---\n__proto__: [a b]\n \nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-258",
+   "text": "---\nx: a\ntoString: Null\ntoString:\n  - a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-259",
+   "text": "---\nx: a b\ntoString: [​a]\nhasOwnProperty: Null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-260",
+   "text": "---\n__proto__: 0x\nconstructor:\n  - b\nx: false\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-261",
+   "text": "---\n\n__proto__: []\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-262",
+   "text": "---\n\nhasOwnProperty: false\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-263",
+   "text": "---\nhasOwnProperty:b\ntoString: ~\nhasOwnProperty:\n  - a\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-264",
+   "text": "---\ntoString:123\n__proto__: [a b]\nconstructor:+a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-265",
+   "text": "---\n__proto__:\n  - b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-266",
+   "text": "---\n \nx: true\nconstructor:\n  - null\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-267",
+   "text": "---\n \nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-268",
+   "text": "---\ntoString: -a\n\n__proto__:\n  - 0x\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-269",
+   "text": "---\nconstructor:0o\ntoString: b\n__proto__: a b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-270",
+   "text": "---\n__proto__: 1.5\nconstructor:true\n__proto__:\n  - 0x\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-271",
+   "text": "---\nx: true\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-272",
+   "text": "---\nx: -a\nhasOwnProperty: 0x\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-273",
+   "text": "---\nx: [ a]\nconstructor: a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-274",
+   "text": "---\ntoString: [a]\nx: [a b]\ntoString: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-275",
+   "text": "---\nx: -0x\nx: a\nx: NULL\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-276",
+   "text": "---\n__proto__: Null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-277",
+   "text": "---\n__proto__: -0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-278",
+   "text": "---\n__proto__: false\ntoString:\n  - null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-279",
+   "text": "---\n__proto__:\n  - a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-280",
+   "text": "---\nx:[﻿]\nconstructor:[\u000ba]\n__proto__: ~\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-281",
+   "text": "---\n__proto__:[﻿a]\ny: [0x]\nx: [﻿a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-282",
+   "text": "---\nconstructor: ~\n\ntoString: false\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-283",
+   "text": "---\nhasOwnProperty:\n  - 0x\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-284",
+   "text": "---\n__proto__:false\n__proto__: true\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-285",
+   "text": "---\nx: [a, ﻿b]\n__proto__: [﻿]\ny:[﻿]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-286",
+   "text": "---\ntoString:\n  - 0x\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-287",
+   "text": "---\nx: 123\n \nx: [﻿a]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-288",
+   "text": "---\nconstructor: Null\nx: [ a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-289",
+   "text": "---\n__proto__: Null\nx: +a\nconstructor: NULL\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-290",
+   "text": "---\ny: 1.5\n__proto__: a/b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-291",
+   "text": "---\ntoString:1.5\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-292",
+   "text": "---\ny: \"a\"\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-293",
+   "text": "---\n__proto__: []\nx: ~\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-294",
+   "text": "---\nx: false\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-295",
+   "text": "---\nhasOwnProperty: 0x\n__proto__: \"a\"\n__proto__: 123\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-296",
+   "text": "---\nx: [a b]\nx:\n  - b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-297",
+   "text": "---\n__proto__: NULL\n \nhasOwnProperty: false\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-298",
+   "text": "---\n\nx: [a]\nhasOwnProperty:[ a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-299",
+   "text": "---\ny: 1.5\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-300",
+   "text": "---\nconstructor: true\nx: []\nx: [a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-301",
+   "text": "---\ntoString: [a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-302",
+   "text": "---\nhasOwnProperty: a/b\n__proto__:\n  - b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-303",
+   "text": "---\nx: [ a]\nx: a\nx:\n  - a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-304",
+   "text": "---\ny: true\ny: [﻿a]\nx:\n  - a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-305",
+   "text": "---\nhasOwnProperty: 123\ntoString:[﻿]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-306",
+   "text": "---\n__proto__: null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-307",
+   "text": "---\nhasOwnProperty: [\u000ba]\nconstructor: +a\nx: [a]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-308",
+   "text": "---\n__proto__:NULL\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-309",
+   "text": "---\nhasOwnProperty: []\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-310",
+   "text": "---\nconstructor: null\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-311",
+   "text": "---\nx:\n  - 0x\nhasOwnProperty:\n  - a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-312",
+   "text": "---\n__proto__: [a, ﻿b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-313",
+   "text": "---\nx: 'a'\ntoString: 0o\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-314",
+   "text": "---\nhasOwnProperty: a\n__proto__: a/b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-315",
+   "text": "---\n \n \nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-316",
+   "text": "---\nhasOwnProperty: -0x\n__proto__: [a b]\nx:\n  - b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-317",
+   "text": "---\nx: []\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-318",
+   "text": "---\ntoString: [﻿]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-319",
+   "text": "---\nx: b\ntoString: [​a]\nhasOwnProperty: b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-320",
+   "text": "---\nx: [​a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-321",
+   "text": "---\n__proto__: [a, b]\n__proto__:0o\nhasOwnProperty: a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-322",
+   "text": "---\n__proto__: a\ntoString: [ a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-323",
+   "text": "---\n\n__proto__: true\nx: b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-324",
+   "text": "---\n__proto__: NULL\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-325",
+   "text": "---\nconstructor:Null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-326",
+   "text": "---\n \nx: [\u000ba]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-327",
+   "text": "---\n__proto__: \"a\"\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-328",
+   "text": "---\nx: a/b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-329",
+   "text": "---\ny: 123\ny: [a b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-330",
+   "text": "---\nhasOwnProperty: [​a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-331",
+   "text": "---\nx: 0x\nhasOwnProperty:a/b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-332",
+   "text": "---\n__proto__: a\nx:\n  - 0x\nhasOwnProperty:a\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-333",
+   "text": "---\n \ntoString:[ a]\n__proto__: 0x\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-334",
+   "text": "---\ntoString: [\u000ba]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-335",
+   "text": "---\nx:Null\nconstructor: a b\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-336",
+   "text": "---\ntoString: [null]\n \nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-337",
+   "text": "---\nhasOwnProperty: [﻿a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-338",
+   "text": "---\nx:'a'\n \nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-339",
+   "text": "---\n__proto__: +a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-340",
+   "text": "---\ny: [a, b]\ntoString:\n  - null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-341",
+   "text": "---\nconstructor:+a\nconstructor: false\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-342",
+   "text": "---\nx: [\u000ba]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-343",
+   "text": "---\nx: [a, b]\n \nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-344",
+   "text": "---\n__proto__: [﻿]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-345",
+   "text": "---\n \ntoString:\n  - b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-346",
+   "text": "---\nconstructor: [a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-347",
+   "text": "---\nx:b\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-348",
+   "text": "---\ntoString:true\nhasOwnProperty:[]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-349",
+   "text": "---\ntoString: -a\n \n\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-350",
+   "text": "---\n__proto__:a/b\nconstructor: \"a\"\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-351",
+   "text": "---\n__proto__: [a b]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-352",
+   "text": "---\nx:NULL\n__proto__:\n  - 0x\nhasOwnProperty: [a b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-353",
+   "text": "---\nconstructor: [a]\n \n__proto__:[﻿]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-354",
+   "text": "---\n﻿\nconstructor: null\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-355",
+   "text": "---\nx:123\ntoString: 123\ny: 1.5\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-356",
+   "text": "---\ntoString: [​a]\n__proto__: [a, b]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-357",
+   "text": "---\nx: Null\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-358",
+   "text": "---\n \nx: a\nconstructor:\n  - a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-359",
+   "text": "---\nconstructor: [a]\ny: [0x]\n\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-360",
+   "text": "---\nconstructor: ~\nx: [﻿]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-361",
+   "text": "---\n__proto__:\n  - b\nconstructor: NULL\n\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-362",
+   "text": "---\n__proto__: a\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-363",
+   "text": "---\nconstructor: [﻿a]\nx:\n  - a\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-364",
+   "text": "---\nx:\n  - 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-365",
+   "text": "---\nx: [a, b]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-366",
+   "text": "---\nhasOwnProperty: -0x\nhasOwnProperty: 0o\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-367",
+   "text": "---\nx: +a\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-368",
+   "text": "---\n \nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-369",
+   "text": "---\ny: a b\nconstructor: [ a]\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-370",
+   "text": "---\n \nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-371",
+   "text": "---\nx: [\u000ba]\nx: [﻿]\ntoString:\n  - 0x\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-372",
+   "text": "---\nconstructor: [﻿]\nx: NULL\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-373",
+   "text": "---\n__proto__:\n  - a\n__proto__:\n  - 0x\ny: b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-374",
+   "text": "---\nconstructor: a b\nconstructor: []\n__proto__: 123\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-375",
+   "text": "---\nx:a/b\n \nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-376",
+   "text": "---\n__proto__: +a\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-377",
+   "text": "---\nhasOwnProperty:\n  - 0x\n \nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-378",
+   "text": "---\n__proto__: ~\ny: a b\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-379",
+   "text": "---\nx: a/b\ntoString:\n  - b\n__proto__: [﻿a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-380",
+   "text": "---\n\nhasOwnProperty:Null\nhasOwnProperty: ~\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-381",
+   "text": "---\nx:\n  - 0x\n\nconstructor: [null]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-382",
+   "text": "---\n__proto__: true\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-383",
+   "text": "---\ntoString: 'a'\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-384",
+   "text": "---\nx: 'a'\n__proto__: \"a\"\ny: [​a]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-385",
+   "text": "---\ny: [a b]\nconstructor: [a, b]\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-386",
+   "text": "---\n \nhasOwnProperty: -0x\nconstructor: 123\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-387",
+   "text": "---\n__proto__: [a]\nx: []\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-388",
+   "text": "---\ntoString:\n  - a\nx: [a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-389",
+   "text": "---\n__proto__: null\nhasOwnProperty: null\nconstructor:[ a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-390",
+   "text": "---\n__proto__: [ a]\n__proto__: 0x\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-391",
+   "text": "---\ny: NULL\ntoString:\n  - null\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-392",
+   "text": "---\ny: [﻿]\nx:\n  - a\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-393",
+   "text": "---\n \nconstructor: []\n__proto__:\n  - null\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-394",
+   "text": "---\nx: [a, ﻿b]\nconstructor:1.5\n__proto__:123\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-395",
+   "text": "---\nx: []\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-396",
+   "text": "---\nx: [​a]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-397",
+   "text": "---\n__proto__:\n  - b\n__proto__:\n  - null\n__proto__: 1.5\nSynthetic: true\nsynthetic: false\nclassification: L2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "fuzz-398",
+   "text": "---\n\ntoString: 123\nx:b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "fuzz-399",
+   "text": "---\ny: [﻿a]\ny: [0x]\ny: 1.5\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  }
+ ]
+}

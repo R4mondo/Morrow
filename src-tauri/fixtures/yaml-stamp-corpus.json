@@ -3046,6 +3046,233 @@
     "peer": true
    },
    "note": "bare +0X bails parseSimple, so the merge-path L0 accumulator quirk applies (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "feff-flow-case-empty",
+   "family": "patrol1912",
+   "text": "---\nx: [﻿a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1912: JS trim strips U+FEFF in flow parts, so parseSimple stays eligible and the case-dup empty pair is unmarked; Rust trim does not strip FEFF, shadow must use the JS trim set or it falls to the merge and revives the L0 fail-open shape"
+  },
+  {
+   "id": "feff-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a, ﻿b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "feff-flow-claim",
+   "family": "patrol1912",
+   "text": "---\nx: [﻿]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "feff-blank-line-case-empty",
+   "family": "patrol1912",
+   "text": "---\n﻿\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1912: a FEFF-only line is blank under JS trim and skipped by parseSimple; shadow blank check must use the JS trim set"
+  },
+  {
+   "id": "nel-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: Rust trim strips U+0085 but JS trim does not, so parseSimple bails and the merge requires all synthetic true; shadow flow trim must be the JS set exactly, not Rust whitespace"
+  },
+  {
+   "id": "ls-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: JS regex dot does not cross U+2028, so parseSimple bails to the merge; shadow must bail on LS/PS in a non-blank line instead of trimming them away"
+  },
+  {
+   "id": "ps-flow-case-empty",
+   "family": "patrol1912",
+   "text": "---\nx: [a b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: U+2029 likewise bails parseSimple, merge-path L0 accumulator quirk applies (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "proto-null-seq-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\n__proto__: null\n__proto__: a\n__proto__: b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: first __proto__ null assignment nulls the prototype, the second creates an own property, the third trips hasOwn and parseSimple bails to the merge; shadow proto exemption must be a state machine"
+  },
+  {
+   "id": "proto-null-seq-case-empty",
+   "family": "patrol1912",
+   "text": "---\n__proto__: null\n__proto__: a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "proto-empty-blocklist-case-empty",
+   "family": "patrol1912",
+   "text": "---\n__proto__:\n  - a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: empty __proto__ assigns null first, the block list then creates an own property, so the next __proto__ line bails parseSimple"
+  },
+  {
+   "id": "proto-tilde-seq-claim",
+   "family": "patrol1912",
+   "text": "---\n__proto__: ~\n__proto__: a\n__proto__: b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
   }
  ]
 }

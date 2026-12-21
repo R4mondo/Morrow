@@ -2228,13 +2228,62 @@ fn shadow_plain_scalar(text: &str, in_list: bool) -> Option<bool> {
     Some(false)
 }
 
+// patrol 1912: JS String.trim strips exactly this set (White_Space
+// plus U+FEFF). Rust trim differs both ways — it keeps FEFF and
+// strips U+0085 — and either direction breaks eligibility
+// equivalence (FEFF flow item: shadow narrower, case-dup-empty L0
+// revives; NEL flow item: shadow wider, synthetic last-wins where
+// TS merges). Every trim parseSimple does must use this set.
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\t' | '\n'
+                | '\u{b}'
+                | '\u{c}'
+                | '\r'
+                | ' '
+                | '\u{a0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+        )
+    })
+}
+
 fn shadow_parse_simple(yaml: &str) -> bool {
     let mut keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
     // the key a block list can still follow, and its items' indent
-    let mut open: Option<Option<&str>> = None;
+    let mut open: Option<(&str, Option<&str>)> = None;
+    // patrol 1852/1912: TS parseSimple assigns into a plain object.
+    // A scalar/flow __proto__ assignment goes through the prototype
+    // setter and never creates an own property, so the duplicate
+    // check (hasOwn) never fires — but a null-spelling assignment
+    // nulls the prototype, the NEXT __proto__ assignment then
+    // creates an own property, and the one after that bails. An
+    // empty __proto__ assigns null first, so a following block list
+    // creates the own property itself. Mirror that state machine
+    // exactly; a blanket exemption is looser than TS on the null
+    // sequence, treating __proto__ as a plain duplicate drops to
+    // the merge and revives the case-dup-empty L0 fail-open shape.
+    // (Do not "fix" the TS side instead: that pushes TS to the merge.)
+    let mut proto_null = false;
+    let mut proto_own = false;
     for line in yaml.split('\n') {
-        if line.trim().is_empty() {
+        if js_trim(line).is_empty() {
             continue;
+        }
+        // patrol 1912: the JS regex dot in SIMPLE_KEY/SIMPLE_ITEM
+        // does not cross U+2028/U+2029, so any non-blank line
+        // carrying one bails parseSimple; Rust trim would have
+        // stripped them from flow parts and kept eligibility.
+        if line.contains(['\u{2028}', '\u{2029}']) {
+            return false;
         }
         if open.is_some() {
             let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
@@ -2243,8 +2292,8 @@ fn shadow_parse_simple(yaml: &str) -> bool {
                 if after_dash.starts_with([' ', '\t']) {
                     let indent = &line[..indent_len];
                     match open {
-                        Some(Some(seen)) if seen != indent => return false,
-                        Some(None) => open = Some(Some(indent)),
+                        Some((_, Some(seen))) if seen != indent => return false,
+                        Some((key, None)) => open = Some((key, Some(indent))),
                         _ => {}
                     }
                     let value = after_dash
@@ -2253,6 +2302,12 @@ fn shadow_parse_simple(yaml: &str) -> bool {
                     // a list item that is null or unsure bails
                     if shadow_plain_scalar(value, false) != Some(false) {
                         return false;
+                    }
+                    // the list assignment lands on a null-prototype
+                    // object when the open key is __proto__ (its
+                    // empty assignment nulled the prototype first)
+                    if matches!(open, Some(("__proto__", _))) {
+                        proto_own = true;
                     }
                     continue;
                 }
@@ -2276,14 +2331,11 @@ fn shadow_parse_simple(yaml: &str) -> bool {
         {
             return false;
         }
-        // patrol 1852: TS parseSimple assigns into a plain object, so
-        // '__proto__' never becomes an own property and its duplicate
-        // check (hasOwn) never fires — eligibility holds however many
-        // __proto__ lines there are. Mirror that host quirk exactly;
-        // treating it as a duplicate drops to the merge path and
-        // revives the case-dup-empty L0 fail-open shape. (Do not
-        // "fix" the TS side instead: that pushes TS to the merge.)
-        if key != "__proto__" && !keys.insert(key) {
+        if key == "__proto__" {
+            if proto_own {
+                return false;
+            }
+        } else if !keys.insert(key) {
             return false;
         }
         let after = &line[colon + 1..];
@@ -2295,22 +2347,41 @@ fn shadow_parse_simple(yaml: &str) -> bool {
             return false;
         };
         if raw.is_empty() {
-            open = Some(None);
+            if key == "__proto__" {
+                if proto_null {
+                    proto_own = true;
+                } else {
+                    proto_null = true;
+                }
+            }
+            open = Some((key, None));
             continue;
         }
         if raw.len() >= 2 && raw.starts_with('[') && raw.ends_with(']') {
-            let inner = raw[1..raw.len() - 1].trim();
+            let inner = js_trim(&raw[1..raw.len() - 1]);
             if !inner.is_empty() {
                 for part in inner.split(',') {
-                    if shadow_plain_scalar(part.trim(), true) != Some(false) {
+                    if shadow_plain_scalar(js_trim(part), true) != Some(false) {
                         return false;
                     }
                 }
             }
+            if key == "__proto__" && proto_null {
+                proto_own = true;
+            }
             continue;
         }
-        if shadow_plain_scalar(raw, false).is_none() {
-            return false;
+        match shadow_plain_scalar(raw, false) {
+            None => return false,
+            Some(is_null) => {
+                if key == "__proto__" {
+                    if proto_null {
+                        proto_own = true;
+                    } else if is_null {
+                        proto_null = true;
+                    }
+                }
+            }
         }
     }
     true
@@ -2327,9 +2398,42 @@ fn shadow_grade(text: &str) -> ShadowGrade {
     let Some((yaml, body)) = shadow_split(text) else {
         return withheld;
     };
-    if yaml.trim().is_empty() {
+    if js_trim(yaml).is_empty() {
         return withheld;
     }
+    // patrol 1912: parseSimple skips JS-blank lines (a FEFF-only
+    // line included) but the event parser errors on them; when
+    // eligibility holds, blank those lines out for the parser so
+    // the values read as parseSimple read them. A FEFF-only line
+    // is blanked on the merge path too — the TS yaml parser reads
+    // it as a BOM and carries on, the event parser errors — while
+    // other JS-blank lines (NBSP, VT, LS/PS) error at the TS end
+    // on the merge path and must keep erroring here.
+    let simple = shadow_parse_simple(yaml);
+    let mut seen_content = false;
+    let normalized = yaml
+        .split('\n')
+        .map(|line| {
+            let feff_blank = line
+                .chars()
+                .all(|c| matches!(c, '\u{feff}' | ' ' | '\t' | '\r'));
+            // the TS yaml parser tolerates FEFF-blank lines only
+            // before the first mapping entry (leading BOM shape);
+            // mid-document it errors, and so must the shadow
+            let blank = feff_blank || (simple && js_trim(line).is_empty());
+            let out = if blank && (simple || !seen_content) {
+                ""
+            } else {
+                line
+            };
+            if !feff_blank && !line.trim_start_matches([' ', '\t']).starts_with('#') {
+                seen_content = true;
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let yaml = normalized.as_str();
     let mut builder = ShadowBuilder {
         anchors: std::collections::HashMap::new(),
         stack: Vec::new(),
@@ -2401,8 +2505,7 @@ fn shadow_grade(text: &str) -> ShadowGrade {
     let mut synthetic = false;
     let mut claim = false;
     // patrol 1822: parseSimple-eligible frontmatter never reaches
-    // the duplicate merge (see shadow_parse_simple)
-    let simple = shadow_parse_simple(yaml);
+    // the duplicate merge (see shadow_parse_simple; `simple` above)
     if let Some(values) = groups.get("classification") {
         if values.len() > 1 && !simple {
             // parseYaml: highest duplicate wins, and its accumulator
@@ -3005,6 +3108,35 @@ mod tests {
             );
         }
         assert!(shadow_mismatches.is_empty(), "shadow mismatches: {shadow_mismatches:#?}");
+    }
+
+    #[test]
+    fn yaml_stamp_eligibility_fuzz_shadow_matches_ts() {
+        // patrol 1912: 400 seeded generated cases (object-semantics
+        // keys x value shapes x Unicode whitespace/separators);
+        // shadow pinned == TS grading in the fixture, TS end pins
+        // the same fixture in yamlStampFuzz.test.ts
+        let fixture: Value =
+            serde_json::from_str(include_str!("../fixtures/yaml-stamp-fuzz.json")).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 400, "fuzz fixture shrank");
+        let mut mismatches = Vec::new();
+        for case in cases {
+            let id = case["id"].as_str().unwrap();
+            let grade = shadow_grade(case["text"].as_str().unwrap());
+            let want = &case["shadow"];
+            let pinned = ShadowGrade {
+                explicit: want["explicit"].as_u64().map(|rank| rank as u8),
+                synthetic: want["synthetic"].as_bool().unwrap(),
+                claim: want["claim"].as_bool().unwrap(),
+                error: want["error"].as_bool().unwrap(),
+                peer: want["peer"].as_bool().unwrap(),
+            };
+            if grade != pinned {
+                mismatches.push(format!("{id}: got {grade:?} want {pinned:?}"));
+            }
+        }
+        assert!(mismatches.is_empty(), "fuzz mismatches: {mismatches:#?}");
     }
 
     #[test]
