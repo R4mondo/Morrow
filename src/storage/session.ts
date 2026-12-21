@@ -548,7 +548,15 @@ export class WorkspaceSession {
         return shape(page?.kind, command.doc);
       }
       case 'page.create':
+        // 1352 P1: creating under a locked parent hides the new
+        // page behind the lock, same as move-under-locked
+        if (command.parentId !== null && unreadable(command.parentId))
+          return protectedFromChanges;
         return shape(command.kind ?? 'page', command.doc);
+      case 'page.setArchived':
+        // archiving a locked page rewrites its visibility metadata
+        // while its content is sealed, rename/move口径
+        return unreadable(command.id) ? protectedFromChanges : ok(null);
       case 'page.setTags':
       case 'page.setCover':
       case 'page.setProperties':
@@ -615,6 +623,16 @@ export class WorkspaceSession {
       case 'pages.insert': {
         if (command.pages.some((page) => page.encrypted))
           return fail('An encrypted page cannot be inserted with plain content.');
+        // inserting under a locked parent hides the pages behind
+        // the lock (a parent inside the inserted set itself is fine)
+        const inserted = new Set(command.pages.map((page) => page.id));
+        if (
+          command.pages.some(
+            (page) =>
+              page.parentId !== null && !inserted.has(page.parentId) && unreadable(page.parentId),
+          )
+        )
+          return protectedFromChanges;
         for (const page of command.pages) {
           const checked = shape(page.kind, command.docs[page.id]);
           if (!checked.ok) return checked;

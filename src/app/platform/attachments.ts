@@ -3,7 +3,6 @@ import type { FileId, FileMeta, PageId } from '../../core/model';
 import type { StoredFile } from '../../storage/repository';
 import { t } from '../i18n';
 import { toast } from '../ui';
-import { activeRoute } from '../router';
 import { getSession } from '../workspace';
 import { desktop } from './desktop';
 import { newId } from './files';
@@ -41,15 +40,12 @@ export function fileUrl(id: FileId): Promise<string | null> {
   return url;
 }
 
-// the page files are being added to, the one open where the person is working
-function activePageId(): PageId | null {
-  const route = activeRoute();
-  return route.name === 'page' ? route.id : null;
-}
-
 // reads and stores files, returns their metadata only once every file is safely saved. they go where the
-// setting says for the page they belong to, the open page unless another is named
-export async function storeFiles(files: File[], pageId: PageId | null = activePageId()): Promise<FileMeta[]> {
+// setting says for the page they belong to. 1352 P1: the owner is
+// a required argument — an optional pageId with a route guess
+// behind it meant the next caller to forget revived ownerless
+// plaintext storage beside an encrypted page
+export async function storeFiles(files: File[], pageId: PageId | null): Promise<FileMeta[]> {
   const withinFile = files.filter((file) => file.size <= MAX_FILE_BYTES);
   const accepted: File[] = [];
   let total = 0;

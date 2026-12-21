@@ -297,7 +297,14 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
     else return;
     event.preventDefault();
   });
-  // links meant for a new tab open in the browser, the window only ever shows morrow
+  // links meant for a new tab open in the browser, the window only ever shows morrow.
+  // 1352 P1: through openExternal (confirm + disclosure record),
+  // never a direct invoke — the same egress had two entrances and
+  // only one was gated. Dynamic import: desktop.ts imports this
+  // module for the bridge, a static import back would cycle.
+  const openExternal = (href: string) => {
+    void import('./desktop').then(({ openExternal: open }) => open(href));
+  };
   document.addEventListener(
     'click',
     (event) => {
@@ -305,7 +312,7 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
       const href = link?.getAttribute('href') ?? '';
       if (!link || link.getAttribute('target') !== '_blank' || !/^(https?:|mailto:)/i.test(href)) return;
       event.preventDefault();
-      void invoke('open_external', { url: href });
+      openExternal(href);
     },
     true,
   );
@@ -313,7 +320,7 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
   window.open = (url?: string | URL, ...rest) => {
     const href = String(url ?? '');
     if (/^(https?:|mailto:)/i.test(href)) {
-      void invoke('open_external', { url: href });
+      openExternal(href);
       return null;
     }
     return open(url, ...rest);

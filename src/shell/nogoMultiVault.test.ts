@@ -67,10 +67,14 @@ describe('S10 custom CSS trust is per vault', () => {
     expect([...store.map.values()].join(' ')).not.toContain('/cases/mine');
   });
 
-  it('loadCustomCss applies only when trusted; saving trusts', () => {
+  it('loadCustomCss applies only when trusted; saving does not trust', () => {
+    // 1352 P1: save auto-trusting let one edited character trust a
+    // foreign sheet and silently revoked Untrust; trust is now
+    // only the explicit Settings action
     const src = read('../app/customCss.ts');
     expect(src).toMatch(/customCssTrusted\(localStorage, getSession\(\)\.location\)/);
-    expect(src).toMatch(/trustCustomCss\(localStorage, getSession\(\)\.location\)/);
+    const save = src.slice(src.indexOf('export async function saveCustomCss'));
+    expect(save.slice(0, save.indexOf('\n}'))).not.toMatch(/trustCustomCss\(/);
   });
 });
 

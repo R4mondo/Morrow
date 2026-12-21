@@ -59,6 +59,7 @@ import {
   pageByTitle,
   propLabel,
   rowsOfTitle,
+  trashedRoots,
 } from './data';
 import type { FileNode, Screen } from './data';
 import { disclosureLogForSession, disclosureMarkdown, editPropSummary, exportGate, recordedExport, summaryForLog } from './disclosure';
@@ -180,6 +181,7 @@ function readChat(): ChatMessage[] {
 function CanvasScreen({
   suggestion,
   state,
+  unreadable,
   boardId,
   onBoardChange,
   onSave,
@@ -190,6 +192,7 @@ function CanvasScreen({
 }: {
   suggestion?: React.ReactNode;
   state: WorkspaceState;
+  unreadable: ReadonlySet<string>;
   boardId: string | null;
   onBoardChange: (id: string | null) => void;
   onSave: (title: string) => void;
@@ -202,12 +205,17 @@ function CanvasScreen({
   const activeId = boardId;
   const setActiveId = onBoardChange;
   const active = boards.find((b) => b.id === activeId) ?? boards[0];
-  const cardCount = (id: string) => canvasFromDoc(state.docs[id]).nodes.length;
+  // 1352 P1: a locked board's chrome must not leak its card count
+  // or offer Add card (CanvasView already self-guards the cards;
+  // the title stays, it is in the shell navigation either way)
+  const cardCount = (id: string) =>
+    unreadable.has(id) ? undefined : canvasFromDoc(state.docs[id]).nodes.length;
+  const activeLocked = active ? unreadable.has(active.id) : false;
   return (
     <section className="whoop-canvas-screen">
       <div className="whoop-canvas-head">
         <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
-        {active && (
+        {active && !activeLocked && (
           <button
             className="whoop-add-entry"
             aria-label="Add card to canvas"
@@ -233,7 +241,7 @@ function CanvasScreen({
               minInitialZoom={0.65}
               onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} />
           </Suspense>
-          {cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
+          {!activeLocked && cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
         </div>
       ) : <p className="whoop-muted">No canvases yet — create one to spread the case out.</p>}
     </section>
@@ -1290,12 +1298,10 @@ export function Shell({ webDemo }: ShellProps) {
   );
   const tree = useMemo(() => fileTree(pages), [pages]);
   // S11: trash was one-way in the shell — trashed roots list with
-  // restore (delete-forever stays out of the shell)
-  const trashedRoots = pages.filter(
-    (page) =>
-      page.trashedAt !== null &&
-      !(page.parentId && state.pages[page.parentId] && state.pages[page.parentId]!.trashedAt !== null),
-  );
+  // restore (delete-forever stays out of the shell). 1352: read
+  // from all pages via the helper; filtering livePages was dead
+  // code (it already removed every trashed page)
+  const trashRoots = trashedRoots(state);
   const restoreTrashed = (page: PageMeta) =>
     guardedEdit(() => {
       const r = run({ type: 'page.restore', id: page.id });
@@ -2161,12 +2167,12 @@ export function Shell({ webDemo }: ShellProps) {
           </div>
           </Collapse>
         )}
-        {!effCollapsed && trashedRoots.length > 0 && (
+        {!effCollapsed && trashRoots.length > 0 && (
           <>
-            <div className="whoop-files-head">{sectionHead('trash', 'Trash', trashedRoots.length)}</div>
+            <div className="whoop-files-head">{sectionHead('trash', 'Trash', trashRoots.length)}</div>
             <Collapse open={sections.trash}>
               <div className="whoop-canvases">
-                {trashedRoots.map((page) => (
+                {trashRoots.map((page) => (
                   <div key={page.id} className="whoop-canvas-row">
                     <span>{displayTitle(page)}</span>
                     <button
@@ -2337,6 +2343,7 @@ export function Shell({ webDemo }: ShellProps) {
           <CanvasScreen
             suggestion={suggestionFor('canvas')}
             state={state}
+            unreadable={getSession().unreadable}
             boardId={canvasBoardId}
             onBoardChange={setCanvasBoardId}
             onCreate={(title) => createCanvas(title)}

@@ -602,7 +602,9 @@ function carriersOf(
     ];
     const level = levels.reduce((a, b) => (LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a));
     if (level !== 'L2' && level !== 'L3') continue;
-    const text = `${snapshot.title} ${docText(snapshot.doc)} ${docAttrText(snapshot.doc)} ${JSON.stringify(snapshot.extra ?? {})} ${JSON.stringify(snapshot.properties ?? {})}`;
+    const attrOverflow = { value: false };
+    const text = `${snapshot.title} ${docText(snapshot.doc)} ${docAttrText(snapshot.doc, attrOverflow)} ${JSON.stringify(snapshot.extra ?? {})} ${JSON.stringify(snapshot.properties ?? {})}`;
+    if (attrOverflow.value) overflow = true;
     historyBudget -= text.length;
     if (historyBudget < 0) {
       overflow = true;
@@ -646,7 +648,9 @@ function carriersOf(
       return [];
     };
     const props = [...deep(page.properties), ...deep(page.extra), ...deep(page.database), page.icon ?? '', page.cover ?? '', ...page.tags].join(' ');
-    const text = `${page.title} ${docText(state.docs[page.id])} ${docAttrText(state.docs[page.id])} ${props}`;
+    const attrOverflow = { value: false };
+    const text = `${page.title} ${docText(state.docs[page.id])} ${docAttrText(state.docs[page.id], attrOverflow)} ${props}`;
+    if (attrOverflow.value) overflow = true;
     const titleWordList = normaliseWords(page.title);
     carriers.push({
       level,

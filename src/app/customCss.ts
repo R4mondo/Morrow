@@ -201,12 +201,20 @@ export async function loadCustomCss(): Promise<void> {
 
 export async function saveCustomCss(text: string): Promise<void> {
   css = text.slice(0, MAX_LENGTH);
-  try {
-    trustCustomCss(localStorage, getSession().location);
-  } catch {
-    // storage unavailable: the apply below still covers this session
-  }
-  apply(css);
+  // 1352 P1: saving is not trusting — editing one character of a
+  // foreign vault's CSS and saving used to trust the whole sheet,
+  // and a Save after Untrust silently revoked the revocation.
+  // Apply only for a vault already trusted; an untrusted save
+  // lands on disk and the explicit Trust action (which now shows,
+  // saved being non-empty) is what applies it.
+  const trusted = (() => {
+    try {
+      return customCssTrusted(localStorage, getSession().location);
+    } catch {
+      return false;
+    }
+  })();
+  if (trusted) apply(css);
   for (const listener of listeners) listener();
   await getSession().writeMeta(FILE, css);
 }

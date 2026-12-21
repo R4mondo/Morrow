@@ -110,8 +110,12 @@ describe('S11 external links confirm and record', () => {
 
 describe('S11 shell trash can restore', () => {
   it('the shell lists trashed pages with a restore action', () => {
+    // 1352: the old shape pin (trashedAt !== null in Shell) was
+    // false-green — the filter ran over livePages, which already
+    // removed trashed pages. Behavior is pinned in patrol1352
+    // against the trashedRoots helper the shell now renders from.
     const shell = read('./Shell.tsx');
-    expect(shell).toMatch(/trashedAt !== null/);
+    expect(shell).toMatch(/trashedRoots\(state\)/);
     expect(shell).toMatch(/type: 'page\.restore'/);
   });
 });

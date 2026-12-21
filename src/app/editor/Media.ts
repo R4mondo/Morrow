@@ -491,16 +491,20 @@ export function mediaNodes(files: FileMeta[]) {
 export async function insertFiles(
   editor: Editor,
   files: File[],
-  at?: number,
+  at: number | undefined,
   // S11: the owner page is named by the editor that received the
   // files, never guessed from the app route — the Whoop shell sets
   // no route, so its pasted attachments landed ownerless (plaintext
-  // beside an encrypted page's ciphertext)
-  pageId?: string | null,
+  // beside an encrypted page's ciphertext). 1352: required, so a
+  // caller cannot forget it back into existence
+  pageId: string | null,
 ): Promise<void> {
   const stored = await storeFiles(files, pageId);
   if (stored.length === 0) return;
-  if (editor.isDestroyed) {
+  // 1352 P1: storing is async — if the page locked (or the editor
+  // went read-only) meanwhile, do not dispatch into it; roll the
+  // stored files back like the destroyed-editor path
+  if (editor.isDestroyed || !editor.isEditable) {
     // NO-GO 4: the editor went away while storing — roll back, no orphans
     await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
     return;
@@ -600,7 +604,10 @@ async function pastedImage(src: string): Promise<File | null> {
     if (src.startsWith('data:')) return null;
     if (/^file:/i.test(src)) {
       const bytes = await desktop?.readPastedPicture?.(src);
-      if (!bytes) return null;
+      // 1352 P1: same cap as data: — an oversized file: picture is
+      // refused, not stored (the native read itself is unbounded;
+      // capping there is queued)
+      if (!bytes || bytes.length > MAX_FILE_BYTES) return null;
       const name = decodeURIComponent(src.split(/[\\/]/).pop() ?? '') || 'image.png';
       return new File([bytes.slice().buffer as ArrayBuffer], name, { type: mimeType(name) });
     }
@@ -615,12 +622,16 @@ async function pastedImage(src: string): Promise<File | null> {
 async function adoptPastedImages(
   editor: Editor,
   sources: string[],
-  pageId?: string | null,
+  pageId: string | null,
 ): Promise<void> {
   for (const src of sources) {
     const file = await pastedImage(src);
     const stored = file ? await storeFiles([file], pageId) : [];
-    if (!stored[0] || editor.isDestroyed) continue;
+    if (!stored[0]) continue;
+    if (editor.isDestroyed || !editor.isEditable) {
+      await getSession().deleteFiles(stored.map((f) => f.id)).catch(() => {});
+      continue;
+    }
     const { tr } = editor.state;
     tr.doc.descendants((node, pos) => {
       if (node.type.name === 'image' && !node.attrs.fileId && node.attrs.src === src)
@@ -629,7 +640,7 @@ async function adoptPastedImages(
     if (tr.docChanged) editor.view.dispatch(tr);
   }
   // a picture that stayed as a data address would fill the page's markdown with it
-  if (editor.isDestroyed) return;
+  if (editor.isDestroyed || !editor.isEditable) return;
   const { tr } = editor.state;
   tr.doc.descendants((node, pos) => {
     if (node.type.name === 'image' && !node.attrs.fileId && String(node.attrs.src ?? '').startsWith('data:'))
@@ -735,7 +746,7 @@ function copyBlocks(view: EditorView, event: ClipboardEvent, cut: boolean): bool
 // held back while morrow asks the system for the file, and goes in as text if there is none
 const MEDIA_NAME =
   /^[^\\/:*?"<>|\n]+\.(png|jpe?g|gif|webp|bmp|svg|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|pdf)$/i;
-function pasteCopiedFiles(editor: Editor, event: ClipboardEvent, pageId?: string | null): boolean {
+function pasteCopiedFiles(editor: Editor, event: ClipboardEvent, pageId: string | null): boolean {
   const data = event.clipboardData;
   const text = data?.getData('text/plain').trim() ?? '';
   const names = text.split(/\r?\n/).filter(Boolean);
@@ -761,7 +772,7 @@ export const FileDrop = Extension.create<{ pageId?: string | null }>({
   },
   addProseMirrorPlugins() {
     const editor = this.editor;
-    const pageId = this.options.pageId;
+    const pageId = this.options.pageId ?? null;
     return [
       new Plugin({
         key: new PluginKey('fileDrop'),

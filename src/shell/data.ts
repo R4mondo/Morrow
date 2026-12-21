@@ -25,6 +25,24 @@ export const livePages = (s: WorkspaceState): PageMeta[] =>
     return true;
   });
 
+// 1352 S11: trash roots are read from ALL pages — filtering
+// livePages for trashedAt was dead code, livePages already removed
+// every trashed page, so the shell Trash section never rendered.
+// A root is a trashed page with no trashed ancestor; its subtree
+// restores with it, so descendants are not listed separately.
+export const trashedRoots = (s: WorkspaceState): PageMeta[] =>
+  Object.values(s.pages).filter((p) => {
+    if (p.trashedAt === null) return false;
+    let cur = p.parentId ? s.pages[p.parentId] : undefined;
+    const seen = new Set<string>([p.id]);
+    while (cur && !seen.has(cur.id)) {
+      if (cur.trashedAt !== null) return false;
+      seen.add(cur.id);
+      cur = cur.parentId ? s.pages[cur.parentId] : undefined;
+    }
+    return true;
+  });
+
 export const pageByTitle = (s: WorkspaceState, title: string): PageMeta | undefined =>
   livePages(s).find((p) => displayTitle(p).toLowerCase() === title.toLowerCase());
 
@@ -61,7 +79,14 @@ const ATTR_TEXT_KEYS = ['alt', 'title', 'name', 'label', 'description', 'latex',
  * a carrier/retrieval blind spot: quoting it classified L1. Carriers
  * and retrieval blocks include it; export stays docText (clean read).
  */
-export function docAttrText(node: DocNode | undefined): string {
+export function docAttrText(
+  node: DocNode | undefined,
+  // 1352 G1: set when the canvas deep scan hit its depth/budget
+  // bound with material unscanned — carrier callers fail closed
+  // (L3) on it instead of silently truncating, the carriersOf
+  // overflow口径 for frontmatter
+  overflow?: { value: boolean },
+): string {
   if (!node) return '';
   const parts: string[] = [];
   const walk = (n: DocNode) => {
@@ -83,13 +108,22 @@ export function docAttrText(node: DocNode | undefined): string {
       // the scan unbounded.
       let budget = 20000;
       const deep = (value: unknown, depth: number): void => {
-        if (budget-- <= 0 || depth > 8) return;
+        if (budget-- <= 0 || depth > 8) {
+          // unscanned remainder could be quoted verbatim: signal,
+          // never silently stop (1352 G1 depth/budget fail-open)
+          if (overflow) overflow.value = true;
+          return;
+        }
         if (typeof value === 'string') {
           if (value.trim()) parts.push(revisionPlainText(value));
         } else if (Array.isArray(value)) {
           for (const item of value) deep(item, depth + 1);
         } else if (value && typeof value === 'object') {
-          for (const item of Object.values(value)) deep(item, depth + 1);
+          // wording can sit in a key name as well as a value
+          for (const [key, item] of Object.entries(value)) {
+            if (key.trim()) parts.push(revisionPlainText(key));
+            deep(item, depth + 1);
+          }
         }
       };
       for (const list of [n.attrs.nodes, n.attrs.keptNodes, n.attrs.edges, n.attrs.keptEdges])

@@ -1498,6 +1498,17 @@ fn block_item(text: &str) -> &str {
     strip_yaml_prefixes(strip_comment(text.trim()))
 }
 
+// 1352 F2: a stamp value whose flow/quote does not close on its
+// own line is a multi-line node; its continuation is not judged
+// here whether it arrives indented, dedented or never
+fn stamp_value_unclosed(value: &str) -> bool {
+    let value = value.trim();
+    (value.starts_with('[') && !value.ends_with(']'))
+        || (value.starts_with('{') && !value.ends_with('}'))
+        || ((value.starts_with('"') || value.starts_with('\''))
+            && (value.len() < 2 || !value.ends_with(&value[..1])))
+}
+
 fn peer_may_receive_page(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().collect();
     if lines.first().map(|line| line.trim()) != Some("---") {
@@ -1509,6 +1520,15 @@ fn peer_may_receive_page(text: &str) -> bool {
     // a stamp key with an empty value whose scalar sits indented on
     // the next line: `classification:\n  L3`
     let mut pending_scalar: Option<&str> = None;
+    // 1352 F2: a stamp node already judged on one line can still
+    // continue on the next — multi-line flow (`tags: [l1,` + `l3]`),
+    // plain/quoted scalar folding (`tags: l1` + `l3`, `"l1` + `l3"`),
+    // a pending scalar folding, a block item folding. The scanner
+    // judged only the first line and ignored the indented
+    // continuation, so the L3 half left as the L1 half. Any indented
+    // continuation of a judged stamp node is ambiguous: this
+    // scanner does not reassemble multi-line nodes.
+    let mut stamp_node_open = false;
     let mut parent_key: Option<String> = None;
     let mut encrypted_marker = false;
     let mut ambiguous = false;
@@ -1548,6 +1568,21 @@ fn peer_may_receive_page(text: &str) -> bool {
         }
         if trimmed == "-" || trimmed.starts_with("- ") {
             let item = block_item(&trimmed[1..]);
+            if stamp_node_open && !in_tags && !in_classification {
+                ambiguous = true;
+            }
+            stamp_node_open = false;
+            if (in_tags || in_classification) && item.is_empty() {
+                // 1352 F2: `- &a` / `- !!str` / `- # c` / `-` alone:
+                // the item node sits on the next line (`    l3`),
+                // where this scanner never looked
+                ambiguous = true;
+            } else if in_tags || in_classification {
+                stamp_node_open = true;
+                if stamp_value_unclosed(item) {
+                    ambiguous = true;
+                }
+            }
             if in_tags {
                 // 1312 F2: `- "l\\u0033"` is the tag l3 decoded; an
                 // escaped item in a tags block is not judged here
@@ -1578,10 +1613,17 @@ fn peer_may_receive_page(text: &str) -> bool {
             in_tags = false;
             in_classification = false;
             pending_scalar = None;
+            stamp_node_open = false;
             parent_key = None;
             continue;
         }
         if line.starts_with(char::is_whitespace) {
+            if stamp_node_open {
+                // indented continuation of a judged stamp node:
+                // multi-line flow / scalar folding, not judged here
+                ambiguous = true;
+                continue;
+            }
             // indented: a pending stamp scalar, or a nested mapping.
             // A nested stamp under an ordinary parent is not a page
             // stamp; one with no parent, or under a stamp, is not
@@ -1595,6 +1637,10 @@ fn peer_may_receive_page(text: &str) -> bool {
                     // the pending stamp
                 } else {
                     pending_scalar = None;
+                    stamp_node_open = true;
+                    if stamp_value_unclosed(value) {
+                        ambiguous = true;
+                    }
                     if kind == "classification" {
                         consider(value, &mut explicit);
                     } else if value.contains('\\')
@@ -1626,7 +1672,14 @@ fn peer_may_receive_page(text: &str) -> bool {
         in_tags = false;
         in_classification = false;
         pending_scalar = None;
+        let was_open = stamp_node_open;
+        stamp_node_open = false;
         let Some((key, value)) = line.split_once(':') else {
+            if was_open {
+                // a dedented non-key line after a stamp scalar is
+                // not a node this scanner can place
+                ambiguous = true;
+            }
             continue;
         };
         let key = strip_yaml_prefixes(key);
@@ -1643,6 +1696,12 @@ fn peer_may_receive_page(text: &str) -> bool {
         if is_stamp_key(&key) && value.contains('\\') {
             // an escaped stamp value ("l\u0033") is not judged here
             ambiguous = true;
+        }
+        if is_stamp_key(&key) && !value.is_empty() {
+            stamp_node_open = true;
+            if stamp_value_unclosed(value) {
+                ambiguous = true;
+            }
         }
         match key.as_str() {
             "morrow-encrypted" => {
@@ -2222,6 +2281,24 @@ mod tests {
             "---\nclassification: L1\nclassification:\n  &a\n  L3\n---\nsecret\n",
             "---\nclassification: L1\ntags: |\n  l3\n---\nsecret\n",
             "---\nclassification: L1\ntags: >\n  l3\n---\nsecret\n",
+            // 1352 F2: multi-line stamp nodes — flow, plain/quoted
+            // scalar folding, classification folding, block-item
+            // nodes on the next line. TS parses every one as l3/L3;
+            // the scanner judged only the first line
+            "---\nclassification: L1\ntags: [l1,\n  l3]\n---\nsecret\n",
+            "---\nclassification: L1\ntags: [\n  l3]\n---\nsecret\n",
+            "---\nclassification: L1\ntags: &a [l1,\n  l3]\n---\nsecret\n",
+            "---\nclassification: [L1,\n  L3]\n---\nsecret\n",
+            "---\nclassification: L1\ntags: l1\n  l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags: \"l1\n  l3\"\n---\nsecret\n",
+            "---\nclassification: L1\ntags: 'l1\n  l3'\n---\nsecret\n",
+            "---\nclassification: L1\n  L3\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - &a\n    l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - !!str\n    l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - # c\n    l3\n---\nsecret\n",
+            "---\nclassification:\n  L1\n  L3\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  [l1,\n   l3]\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - l1\n    l3\n---\nsecret\n",
         ] {
             assert!(!peer_may_receive_page(text), "served: {text:?}");
         }
@@ -2243,6 +2320,17 @@ mod tests {
         ));
         assert!(peer_may_receive_page(
             "---\ntitle: \"Quoted: title\"\nclassification: L2\nproperties:\n  classification: L3\n---\nbody\n"
+        ));
+        // 1352 F2 controls: closed flow/quoted stamps, block items
+        // and an ordinary nested mapping after a stamp still serve
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1\ntags: [l1, matter]\ntitle: x\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page(
+            "---\nclassification: \"L1\"\ntags:\n  - l1\n  - matter\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1\nproperties:\n  note: multi\n  other: line\n---\nbody\n"
         ));
     }
 

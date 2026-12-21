@@ -266,7 +266,7 @@ export const BLOCK_ITEMS: BlockItem[] = [
     keywords: 'picture photo upload',
     run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('image/*', true).then((files) => insertFiles(e, files, undefined, options.pageId));
+      void pickFiles('image/*', true).then((files) => insertFiles(e, files, undefined, options.pageId ?? null));
     },
   },
   {
@@ -277,7 +277,7 @@ export const BLOCK_ITEMS: BlockItem[] = [
     keywords: 'attachment upload pdf document',
     run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('', true).then((files) => insertFiles(e, files, undefined, options.pageId));
+      void pickFiles('', true).then((files) => insertFiles(e, files, undefined, options.pageId ?? null));
     },
   },
   {

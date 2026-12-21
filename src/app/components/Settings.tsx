@@ -772,7 +772,7 @@ function CustomCss() {
             }}
           />
           <div className="settings-actions">
-            {saved.trim() &&
+            {text.trim() &&
               (trusted ? (
                 <button
                   type="button"

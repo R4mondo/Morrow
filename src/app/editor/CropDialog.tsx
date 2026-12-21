@@ -225,7 +225,7 @@ export function CropDialog({
       if (!blob) throw new Error('encode');
       const base = stored.meta.name.replace(/\.[^.]+$/, '') || 'image';
       const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1];
-      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })], pageId);
+      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })], pageId ?? null);
       if (!meta || editor.isDestroyed) throw new Error('store');
       const live = editor.state.doc.nodeAt(pos);
       if (live?.type.name !== 'image' || live.attrs.fileId !== shownId) throw new Error('moved');

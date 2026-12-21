@@ -327,6 +327,7 @@ export class McpVaultManager {
       // CSS escapes decode in style url() (Sec\72 et is Secret)
       let value = unescape(target.trim())
         .replace(/[\t\n\r]/g, '')
+        .replace(/[\p{Cf}\u034f\ufe00-\ufe0f\u{E0100}-\u{E01EF}]/gu, '')
         .replace(/^<|>$/g, '')
         .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_whole, hex: string) =>
           String.fromCodePoint(parseInt(hex, 16)),
@@ -351,14 +352,20 @@ export class McpVaultManager {
     };
     const isHidden = (target: string) => hidden.has(normalize(target));
     // label text content: [**Secret**], [<b>Sec</b>ret],
-    // [a [b [Secret] c] d] and zero-width splits all read as the
-    // hidden name to a renderer
+    // [a [b [Secret] c] d] and invisible splits all read as the
+    // hidden name to a renderer. 1352 F1: comments and quoted->
+    // tags split the spelling without splitting the rendered text
+    // ([Sec<!-- > -->ret], [Sec<span title=">">ret</span>]), and
+    // the invisible set is a character class (format chars,
+    // combining grapheme joiner, variation selectors), not a list
+    // of the five codepoints last round happened to name
     const labelText = (text: string): string =>
       unescape(text)
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<\/?[a-zA-Z][^>"']*(?:"[^"]*"|'[^']*')[^>]*>/g, '')
         .replace(/<[^>]*>/g, '')
         .replace(/[*_`~[\]]/g, '')
-        .replace(/[\u200b\u00ad\ufeff\u2060\u180e]/g, '')
-        .replace(/[\u200c\u200d]/g, '')
+        .replace(/[\p{Cf}\u034f\ufe00-\ufe0f\u{E0100}-\u{E01EF}]/gu, '')
         .trim()
         .normalize('NFKC')
         .toLowerCase();
@@ -426,37 +433,91 @@ export class McpVaultManager {
     // (brackets inside HTML attributes/comments, quoted > in a tag,
     // meta refresh, style @import, param), withhold the whole body
     // rather than leak. Plain prose mentions are not dests and stay.
-    if (this.parserAuditLeaks(out, isHidden, URL_ATTRS))
+    if (
+      this.parserAuditLeaks(out, isHidden, (renderedText) => {
+        const plain = labelText(renderedText);
+        return [...hidden].some((name) => plain === name || plain.includes(name));
+      })
+    )
       return '[withheld: this page links to material that cannot be disclosed over MCP]';
     return out;
   }
 
-  /** parser-layer audit: does any rendered dest still name a hidden page? */
+  /**
+   * Parser-layer audit (1352 F1): does any rendered dest — or a
+   * rendered label whose dest was scrubbed to withheld — still name
+   * a hidden page? HTML is tokenized the way a browser reads it
+   * (quote-aware, `/` is an attribute separator, the FIRST of a
+   * duplicated attribute wins) and every attribute value is judged
+   * unless the attribute is text-only by HTML semantics (title/alt/
+   * aria-label/label/placeholder/name/id/class/for/value — the
+   * own-wording surface). A URL-bearing attribute nobody listed
+   * (applet code/archive, SVG animate values / set to, srcdoc)
+   * therefore fails closed instead of leaking by omission. CSS is
+   * judged by every string/url()/bare token it carries, so
+   * image-set and @import in comment/escape dress are the same
+   * construct as url(). Attribute values that decode to markup
+   * (srcdoc) are audited recursively as the document they are.
+   */
   private parserAuditLeaks(
     markdown: string,
     isHidden: (target: string) => boolean,
-    urlAttrs: RegExp,
+    hiddenLabel: (renderedText: string) => boolean,
   ): boolean {
     const md = new MarkdownIt({ html: true });
+    const unescape = md.utils.unescapeAll;
     const env: { references?: Record<string, { href: string; title: string }> } = {};
     const tokens = md.parse(markdown, env);
     for (const ref of Object.values(env.references ?? {}))
       if (isHidden(ref.href)) return true;
-    const candidatesOf = (attr: string, value: string): string[] =>
-      attr === 'srcset'
-        ? value.split(',').map((part) => part.trim().split(/\s+/)[0]!)
-        : attr === 'style'
-          ? [...value.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)].map((m) => m[1]!)
-          : urlAttrs.test(attr)
-            ? value.split(/\s+/)
-            : [];
-    // quote-aware tag scan: an attribute value may hold < or >
+    const TEXT_ATTRS = new Set([
+      'title', 'alt', 'aria-label', 'aria-description', 'label',
+      'placeholder', 'name', 'id', 'class', 'for', 'value', 'abbr',
+      'summary', 'headers', 'aria-valuetext',
+    ]);
+    const cssLeaks = (css: string): boolean => {
+      const text = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+      const candidates = [
+        ...[...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? ''),
+        ...[...text.matchAll(/url\(\s*([^'")\s]+)\s*\)/gi)].map((m) => m[1]!),
+        ...text.split(/[\s{}():;,]+/),
+      ];
+      return candidates.some((c) => c && isHidden(c));
+    };
+    const attrLeaks = (tag: string, attr: string, value: string, attrs: Map<string, string>): boolean => {
+      if (attr === 'style') return cssLeaks(value);
+      if (TEXT_ATTRS.has(attr) && !(tag === 'param' && attr === 'value')) return false;
+      // a value that decodes to markup is a nested document (srcdoc)
+      const decoded = unescape(value);
+      if (decoded.includes('<') && htmlLeaks(decoded)) return true;
+      if (tag === 'meta' && attr === 'content' && attrs.get('http-equiv')?.toLowerCase() === 'refresh') {
+        // HTML spec: after the delay and its ; or , separator the
+        // rest is the target, with or without a url= prefix
+        const target = value
+          .trim()
+          .replace(/^[\d.]+\s*[;,]?\s*/, '')
+          .replace(/^url\s*=\s*/i, '')
+          .trim()
+          .replace(/^['"]|['"]$/g, '');
+        if (target && isHidden(target)) return true;
+      }
+      const candidates =
+        attr === 'srcset'
+          ? value.split(',').map((part) => part.trim().split(/\s+/)[0]!)
+          : [value, ...value.split(/[\s;,]+/)];
+      return candidates.some((c) => c && isHidden(c));
+    };
     const htmlLeaks = (html: string): boolean => {
       let i = 0;
       while (i < html.length) {
         const open = html.indexOf('<', i);
         if (open === -1) return false;
-        const nameMatch = /^<([a-zA-Z][\w:-]*)/.exec(html.slice(open));
+        if (html.startsWith('<!--', open)) {
+          const close = html.indexOf('-->', open + 4);
+          i = close === -1 ? html.length : close + 3;
+          continue;
+        }
+        const nameMatch = /^<\/?([a-zA-Z][\w:-]*)/.exec(html.slice(open));
         if (!nameMatch) {
           i = open + 1;
           continue;
@@ -465,56 +526,81 @@ export class McpVaultManager {
         let j = open + nameMatch[0].length;
         const attrs = new Map<string, string>();
         while (j < html.length && html[j] !== '>') {
-          const attrMatch = /^\s+([a-zA-Z][\w:-]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/.exec(
-            html.slice(j),
-          );
+          // whitespace and / both separate attributes in a browser
+          // (<a /href="…"> is an href), a trailing / closes the tag
+          const sep = /^[\s/]+/.exec(html.slice(j));
+          if (sep) {
+            j += sep[0].length;
+            continue;
+          }
+          const attrMatch = /^([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/.exec(html.slice(j));
           if (!attrMatch) {
             j++;
             continue;
           }
           const raw = attrMatch[2] ?? '';
           const quoted = raw.startsWith('"') || raw.startsWith("'");
-          attrs.set(attrMatch[1]!.toLowerCase(), quoted ? raw.slice(1, -1) : raw);
+          const name = attrMatch[1]!.toLowerCase();
+          // duplicated attributes: the first one is the one a
+          // browser uses, later ones are dropped, not overriding
+          if (!attrs.has(name)) attrs.set(name, quoted ? raw.slice(1, -1) : raw);
           j += attrMatch[0].length;
         }
-        for (const [attr, value] of attrs) {
-          if (candidatesOf(attr, value).some((c) => c && isHidden(c))) return true;
-          // meta refresh and param carry their URL in content/value
-          if (tag === 'meta' && attr === 'content') {
-            const refresh = /url\s*=\s*(.+)$/i.exec(value);
-            if (refresh && isHidden(refresh[1]!.trim().replace(/^['"]|['"]$/g, ''))) return true;
-          }
-          if (tag === 'param' && attr === 'value' && isHidden(value)) return true;
-        }
+        for (const [attr, value] of attrs)
+          if (attrLeaks(tag, attr, value, attrs)) return true;
         i = j + 1;
-        if (tag === 'style') {
+        if (tag === 'style' && !html.startsWith('</', open)) {
           const close = html.toLowerCase().indexOf('</style', i);
           const css = close === -1 ? html.slice(i) : html.slice(i, close);
-          const urls = [
-            ...[...css.matchAll(/@import\s+(?:url\(\s*)?['"]([^'"]+)['"]/gi)].map((m) => m[1]!),
-            ...[...css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)].map((m) => m[1]!),
-          ];
-          if (urls.some((url) => isHidden(url))) return true;
+          if (cssLeaks(css)) return true;
           i = close === -1 ? html.length : close;
         }
       }
       return false;
     };
     type Token = (typeof tokens)[number];
-    const walk = (list: Token[]): boolean => {
+    // rendered label text of the link/image being walked: a label
+    // that reads as the hidden name while its dest was scrubbed to
+    // withheld is the target's title leaking through the label
+    // (a label pointing at an open page is own wording and stays)
+    const walk = (list: Token[], labelStack: string[][]): boolean => {
       for (const token of list) {
-        if (token.type === 'link_open' && isHidden(String(token.attrGet('href') ?? ''))) return true;
-        if (token.type === 'image' && isHidden(String(token.attrGet('src') ?? ''))) return true;
         if (
-          (token.type === 'html_inline' || token.type === 'html_block') &&
+          (token.type === 'text' || token.type === 'code_inline') &&
+          labelStack.length
+        )
+          labelStack[labelStack.length - 1]![1] += token.content;
+        if (token.type === 'link_open') {
+          const href = String(token.attrGet('href') ?? '');
+          if (isHidden(href)) return true;
+          labelStack.push([href, '']);
+        } else if (token.type === 'link_close') {
+          const [href, text] = labelStack.pop() ?? ['', ''];
+          if (href === 'withheld' && hiddenLabel(text!)) return true;
+        } else if (token.type === 'image') {
+          const src = String(token.attrGet('src') ?? '');
+          if (isHidden(src)) return true;
+          const alt = (token.children ?? []).map((child) => child.content).join('');
+          if (src === 'withheld' && hiddenLabel(alt)) return true;
+          if (labelStack.length) labelStack[labelStack.length - 1]![1] += alt;
+        } else if (
+          (token.type === 'html_inline' ||
+            token.type === 'html_block' ||
+            // markdown-it does not recognize every browser tag
+            // (<a /href="…"> tokenizes as text); the markdown
+            // source still leaves, and a browser reading it as
+            // HTML follows the href — audit tag-shaped text too
+            // (code spans/fences are their own token types)
+            (token.type === 'text' && token.content.includes('<'))) &&
           htmlLeaks(token.content)
         )
           return true;
-        if (token.children && walk(token.children)) return true;
+        if (token.children && token.type !== 'image' && walk(token.children, labelStack))
+          return true;
       }
       return false;
     };
-    return walk(tokens);
+    return walk(tokens, []);
   }
 
   /**
