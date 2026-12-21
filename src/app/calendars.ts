@@ -5,6 +5,7 @@ import { MAX_ICS_BYTES, parseIcs, parseIcsDetailed } from '../core/ics';
 import type { CalendarEvent } from '../core/ics';
 import { desktop } from './platform/desktop';
 import { newId } from './platform/files';
+import { recordedImport } from './platform/recordedSave';
 
 export interface ExternalCalendar {
   id: string;
@@ -88,39 +89,49 @@ function calendarName(text: string, fallback: string): string {
 export async function importCalendarFile(file: File): Promise<number> {
   // size gate before the file is read into memory (NO-GO 3)
   if (file.size > MAX_ICS_BYTES) throw new Error('That calendar file is too large to import.');
-  await loadCalendars();
-  const text = await file.text();
-  const { events, truncated, total } = parseIcsDetailed(text);
-  if (truncated)
-    throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
-  const name = calendarName(text, file.name.replace(/\.ics$/i, ''));
-  await save([...calendars, { id: newId(), name, url: null, events, updatedAt: Date.now() }]);
-  return events.length;
+  let count = 0;
+  await recordedImport('calendar (.ics) import', async () => {
+    await loadCalendars();
+    const text = await file.text();
+    const { events, truncated, total } = parseIcsDetailed(text);
+    if (truncated)
+      throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
+    const name = calendarName(text, file.name.replace(/\.ics$/i, ''));
+    await save([...calendars, { id: newId(), name, url: null, events, updatedAt: Date.now() }]);
+    count = events.length;
+    return `${count} events`;
+  });
+  return count;
 }
 
 export async function followCalendar(url: string): Promise<number> {
-  await loadCalendars();
-  if (!desktop?.fetchCalendar) throw new Error('Not available.');
-  const text = await desktop.fetchCalendar(url.trim());
-  // byte length, not UTF-16 code units (re-review 3a); the fetch
-  // itself is desktop-side, this gate bounds what is kept/parsed
-  if (new TextEncoder().encode(text).length > MAX_ICS_BYTES)
-    throw new Error('That calendar is too large to import.');
-  const { events, truncated, total } = parseIcsDetailed(text);
-  if (truncated)
-    throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
-  const fallback = (() => {
-    try {
-      return new URL(url.replace(/^webcal:/i, 'https:')).hostname;
-    } catch {
-      return 'Calendar';
-    }
-  })();
-  await save([
-    ...calendars,
-    { id: newId(), name: calendarName(text, fallback), url: url.trim(), events, updatedAt: Date.now() },
-  ]);
-  return events.length;
+  let count = 0;
+  await recordedImport('calendar subscription import', async () => {
+    await loadCalendars();
+    if (!desktop?.fetchCalendar) throw new Error('Not available.');
+    const text = await desktop.fetchCalendar(url.trim());
+    // byte length, not UTF-16 code units (re-review 3a); the fetch
+    // itself is desktop-side, this gate bounds what is kept/parsed
+    if (new TextEncoder().encode(text).length > MAX_ICS_BYTES)
+      throw new Error('That calendar is too large to import.');
+    const { events, truncated, total } = parseIcsDetailed(text);
+    if (truncated)
+      throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
+    const fallback = (() => {
+      try {
+        return new URL(url.replace(/^webcal:/i, 'https:')).hostname;
+      } catch {
+        return 'Calendar';
+      }
+    })();
+    await save([
+      ...calendars,
+      { id: newId(), name: calendarName(text, fallback), url: url.trim(), events, updatedAt: Date.now() },
+    ]);
+    count = events.length;
+    return `${count} events`;
+  });
+  return count;
 }
 
 export function removeCalendar(id: string): Promise<void> {

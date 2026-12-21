@@ -18,6 +18,27 @@ import { pathKey, safeFileName } from './vault/paths';
 
 export const BACKUP_FORMAT = 'morrow-backup';
 
+// patrol 1012: exports had no aggregate budget — a whole-vault zip,
+// site, backup (base64, ~4/3 the bytes) or single-page html built the
+// entire payload in memory however large the vault. One cap, the same
+// 500 MB the import side already enforces; callers check sizes before
+// loading bytes, and zip assembly re-checks actual entry bytes.
+export const MAX_EXPORT_TOTAL_BYTES = 500 * 1024 * 1024;
+
+/** true only when every size is a real non-negative number and the sum fits */
+export function exportTotalWithinBudget(
+  sizes: Iterable<number>,
+  cap: number = MAX_EXPORT_TOTAL_BYTES,
+): boolean {
+  let total = 0;
+  for (const size of sizes) {
+    if (!Number.isFinite(size) || size < 0) return false;
+    total += size;
+    if (total > cap) return false;
+  }
+  return true;
+}
+
 export interface BackupFile extends FileMeta {
   // base64 encoded bytes
   data: string;

@@ -962,6 +962,9 @@ export interface RightPanelTabsProps {
   disclosureEntries?: DisclosureEntry[];
   chainOk?: boolean | null;
   onOpenDisclosure?: () => void;
+  /** copy egress is disclosure-recorded by the host (patrol 1012);
+   *  absent a host handler the copy does not happen (fail-closed) */
+  onCopyText?: (text: string, label: string) => Promise<boolean>;
   /** seeds the first Notes tab (e.g. Tribunal Notes text from the vault) */
   notesText?: string;
   onSaveNote?: (text: string, tab: RpTab) => void;
@@ -1308,6 +1311,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onOpenDoc={onOpenDoc}
             onDraft={(draft) => setState((s) => updateTab(s, active.id, { draft }))}
             onSubmit={(q) => void submitAsk(active, q)}
+            onCopyText={props.onCopyText}
           />
         )}
         {active.kind === 'browser' && (
@@ -1449,6 +1453,7 @@ function AiTabView({
   onOpenDoc,
   onDraft,
   onSubmit,
+  onCopyText,
 }: {
   tab: RpTab;
   messages: RpChatMessage[];
@@ -1470,6 +1475,7 @@ function AiTabView({
   onOpenDoc?: (pageId: string) => void;
   onDraft: (draft: string) => void;
   onSubmit: (question: string) => void;
+  onCopyText?: (text: string, label: string) => Promise<boolean>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1550,12 +1556,16 @@ function AiTabView({
   );
 
   const copyAnswer = (text: string, index: number) => {
-    try {
-      void navigator.clipboard?.writeText(text);
-      setCopiedAt(index);
-    } catch {
-      // clipboard unavailable: the answer is still selectable on screen
-    }
+    // patrol 1012: the answer leaves via the clipboard, so the host
+    // records it two-phase; only a recorded copy shows as copied
+    if (!onCopyText) return;
+    void onCopyText(text, 'ai answer to clipboard')
+      .then((copied) => {
+        if (copied) setCopiedAt(index);
+      })
+      .catch(() => {
+        // clipboard unavailable: the answer is still selectable on screen
+      });
   };
 
   return (

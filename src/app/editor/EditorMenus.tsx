@@ -75,6 +75,7 @@ import { colourSwatch } from '../components/TagColorMenu';
 import { t } from '../i18n';
 import type { MenuEntry } from '../components/Menu';
 import { copyImageFile, downloadFile } from '../platform/attachments';
+import { recordedCopy } from '../platform/recordedSave';
 import { copyText, desktop, openExternal } from '../platform/desktop';
 import { attachSelection } from '../assistant/selection';
 import { setPreferences, usePreferences } from '../platform/preferences';
@@ -735,7 +736,7 @@ export function LinkMenu({ editor }: { editor: Editor }) {
               icon={Copy}
               onClick={() => {
                 dismissLink(editor);
-                void copyText(href).then((copied) =>
+                void recordedCopy('link to clipboard', () => copyText(href)).then((copied) =>
                   copied
                     ? toast(t('editor.linkCopied'), { durationMs: 2000 })
                     : toast(t('editor.couldNotCopy'), { tone: 'error' }),
@@ -901,7 +902,7 @@ function copyBlockLink(editor: Editor, pos: number, pageTitle: string, synced = 
   }
   // a synced block is the same link shown in full, ![[Page#^id]], which obsidian also shows
   const link = `${synced ? '!' : ''}[[${pageTitle.replace(/[[\]|#^]/g, ' ').trim()}#${anchor}]]`;
-  void copyText(link).then((copied) =>
+  void recordedCopy('block link to clipboard', () => copyText(link)).then((copied) =>
     copied
       ? toast(synced ? t('editor.synced.copied') : t('editor.blockLinkCopied'))
       : toast(t('editor.couldNotCopy'), { tone: 'error' }),

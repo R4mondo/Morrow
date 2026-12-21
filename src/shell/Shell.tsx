@@ -36,6 +36,7 @@ import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model
 import { getSession, getState, run, useSaveStatus, useWorkspace } from '../app/workspace';
 import { commitEditors, pageEditor } from '../app/editor/commits';
 import { newId, saveFile } from '../app/platform/files';
+import { recordedCopy } from '../app/platform/recordedSave';
 import {
   DEFAULT_DEMO_DATE,
   REAL_TODAY,
@@ -2349,6 +2350,12 @@ export function Shell({ webDemo }: ShellProps) {
           remindersSource="rules"
           onReminder={(scr) => goScreen(scr)}
           disclosureEntries={entries} chainOk={chainOk}
+          onCopyText={(text, label) =>
+            recordedCopy(label, async () => {
+              await navigator.clipboard.writeText(text);
+              return true;
+            })
+          }
           onOpenDisclosure={() => goScreen('disclosure')}
           notesText={docText(state.docs[pageByTitle(state, 'Tribunal Notes')?.id ?? ''])}
           onSaveNote={(text) => guardedEdit(() => {
@@ -2395,7 +2402,11 @@ export function Shell({ webDemo }: ShellProps) {
             else if (action.startsWith('move-to:')) void moveExhibits([page.id], action.slice('move-to:'.length));
             else if (action === 'move-to-root') guardedEdit(() => { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', logSummary(page, `Moved "${displayTitle(page)}" to vault root`, (level) => `Moved a page to vault root (title withheld at level ${level})`)); });
             else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) guardedEdit(() => { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', logSummary(page, `Trashed "${displayTitle(page)}"`, (level) => `Trashed a page (title withheld at level ${level})`)); }); }
-            else if (action === 'copy-citation') void navigator.clipboard?.writeText(displayTitle(page));
+            else if (action === 'copy-citation')
+              void recordedCopy('citation title to clipboard', async () => {
+                await navigator.clipboard.writeText(displayTitle(page));
+                return true;
+              });
           }} />
       )}
     </div>

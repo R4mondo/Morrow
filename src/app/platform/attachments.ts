@@ -6,7 +6,7 @@ import { activeRoute } from '../router';
 import { getSession } from '../workspace';
 import { desktop } from './desktop';
 import { newId } from './files';
-import { recordedEgress, recordedSaveFile } from './recordedSave';
+import { recordedEgress, recordedImport, recordedSaveFile } from './recordedSave';
 import { getPreferences } from './preferences';
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -50,27 +50,40 @@ export async function storeFiles(files: File[], pageId: PageId | null = activePa
   }
   if (accepted.length < files.length) toast(t('toasts.filesTooLarge'), { tone: 'error' });
   if (accepted.length === 0) return [];
-  // sequential reads: a batch never holds every file's bytes in flight
-  // beyond the aggregate cap above
-  const stored: StoredFile[] = [];
-  for (const file of accepted) {
-    stored.push({
-      meta: {
-        id: newId(),
-        name: file.name || 'file',
-        type: file.type || 'application/octet-stream',
-        size: file.size,
-        createdAt: Date.now(),
-      },
-      data: await file.arrayBuffer(),
+  // patrol 0952-11: every attachment batch that enters the vault
+  // (drop/paste/pick/cover/property/share-capture) is recorded,
+  // intent first; counts and bytes only, never filenames
+  let metas: FileMeta[] = [];
+  try {
+    await recordedImport('attachment store', async () => {
+      // sequential reads: a batch never holds every file's bytes in flight
+      // beyond the aggregate cap above
+      const stored: StoredFile[] = [];
+      for (const file of accepted) {
+        stored.push({
+          meta: {
+            id: newId(),
+            name: file.name || 'file',
+            type: file.type || 'application/octet-stream',
+            size: file.size,
+            createdAt: Date.now(),
+          },
+          data: await file.arrayBuffer(),
+        });
+      }
+      const result = await getSession().addFiles(stored, {
+        pageId,
+        layout: getPreferences().attachmentFolder,
+      });
+      if (!result.ok) throw new Error(result.error);
+      metas = result.value;
+      return `${metas.length} attachments, ${total} bytes`;
     });
-  }
-  const result = await getSession().addFiles(stored, { pageId, layout: getPreferences().attachmentFolder });
-  if (!result.ok) {
-    toast(result.error, { tone: 'error' });
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error), { tone: 'error' });
     return [];
   }
-  return result.value;
+  return metas;
 }
 
 export async function downloadFile(id: FileId): Promise<void> {

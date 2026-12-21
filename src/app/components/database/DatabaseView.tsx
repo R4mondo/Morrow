@@ -67,7 +67,7 @@ import type {
 } from '../../../core/model';
 import { fileUrl } from '../../platform/attachments';
 import { newId, pickFiles } from '../../platform/files';
-import { recordedSaveFile } from '../../platform/recordedSave';
+import { recordedImport, recordedSaveFile } from '../../platform/recordedSave';
 import { MAX_ICS_BYTES, eventsToIcs, parseIcsDetailed } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
@@ -447,6 +447,7 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
     toast('That calendar file is too large to import.', { tone: 'error' });
     return;
   }
+  await recordedImport('database calendar (.ics) import', async () => {
   const { events, total } = parseIcsDetailed(await file.text());
   for (const event of events.slice(0, 2000)) {
     const id = createRow(dbId, { [propId]: event.date }, event.title || event.date);
@@ -469,6 +470,8 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
       ? `${t('database.importedIcs', { count: imported })} Only the first 2000 of ${total} events were imported.`
       : t('database.importedIcs', { count: imported }),
   );
+  return `${imported} rows`;
+  });
   } catch (error) {
     // re-review 3c: a mid-import failure is declared, rows already
     // created stay (they are ordinary rows the user can delete)

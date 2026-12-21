@@ -19,6 +19,16 @@ export interface DocxOptions {
   titleOf: (id: string) => string | null;
 }
 
+// patrol 1012: doc attrs are untrusted numbers/strings (imported or
+// hand-edited docs) — a float/NaN start or picture size used to land
+// verbatim in the XML and Word refused the file. Every numeric
+// interpolation goes through intIn; escape also strips the XML-invalid
+// U+FFFE/U+FFFF and lone surrogates, not just control characters.
+const intIn = (value: unknown, min: number, max: number, fallback: number): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+};
+
 const escape = (text: string) =>
   text
     .replace(/&/g, '&amp;')
@@ -27,7 +37,8 @@ const escape = (text: string) =>
     .replace(/"/g, '&quot;')
     // characters xml can't hold at all
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 
 const HIGHLIGHTS: Record<string, string> = {
   yellow: 'yellow',
@@ -144,9 +155,11 @@ export function docToDocx(doc: DocNode, options: DocxOptions): Record<string, Ui
         : '';
     }
     const index = pictures.push({ name: `image${pictures.length + 1}.${found.extension}`, picture: found });
-    const shown = typeof node.attrs?.width === 'number' ? node.attrs.width : found.width;
-    const width = Math.max(1, Math.min(shown, MAX_PICTURE_WIDTH));
-    const height = Math.max(1, Math.round((found.height * width) / Math.max(1, found.width)));
+    const width = intIn(node.attrs?.width ?? found.width, 1, MAX_PICTURE_WIDTH, MAX_PICTURE_WIDTH);
+    const height =
+      Number.isFinite(found.width) && found.width > 0 && Number.isFinite(found.height) && found.height > 0
+        ? intIn((found.height * width) / found.width, 1, 10_000, width)
+        : width;
     const cx = width * EMU_PER_PIXEL;
     const cy = height * EMU_PER_PIXEL;
     const alt = escape(String(node.attrs?.alt ?? ''));
@@ -168,7 +181,7 @@ export function docToDocx(doc: DocNode, options: DocxOptions): Record<string, Ui
     let numId = inherited ?? 1;
     if (node.type === 'orderedList' && inherited === undefined) {
       numId = 3 + numberedLists.length;
-      numberedLists.push(typeof node.attrs?.start === 'number' ? Math.max(0, node.attrs.start) : 1);
+      numberedLists.push(intIn(node.attrs?.start, 0, 1_000_000, 1));
     }
     return (node.content ?? [])
       .map((item) => {
@@ -232,7 +245,7 @@ export function docToDocx(doc: DocNode, options: DocxOptions): Record<string, Ui
       case 'paragraph':
         return paragraph(inline(node.content), undefined, align(node));
       case 'heading': {
-        const level = Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1)));
+        const level = intIn(node.attrs?.level, 1, 6, 1);
         return paragraph(inline(node.content), `Heading${level}`, align(node));
       }
       case 'bulletList':
