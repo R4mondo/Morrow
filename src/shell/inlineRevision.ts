@@ -235,13 +235,18 @@ export function outlineHeadings(
           : node.type === 'linkMention'
             ? firstText(node.attrs?.title, node.attrs?.href)
             : node.type === 'dateMention'
-              ? firstText(
-                  typeof node.attrs?.date === 'string' &&
-                    typeof node.attrs?.time === 'string' &&
-                    node.attrs.time
-                    ? `${node.attrs.date} ${node.attrs.time}`
-                    : node.attrs?.date,
-                )
+              ? // patrol 1512 P2: the DOM chip renders String(date)
+                // whatever it is ([object Object], digits, null);
+                // dropping a non-string date here shifted every
+                // later outline jump by one heading
+                (() => {
+                  const date = node.attrs?.date;
+                  const base = typeof date === 'string' ? date : String(date ?? '');
+                  const time = node.attrs?.time;
+                  const text =
+                    typeof time === 'string' && time.trim() ? `${base} ${time}` : base;
+                  return text.trim() ? text : '@';
+                })()
               : undefined;
     const own = typeof rendered === 'string' ? rendered : '';
     return own + (node.content ?? []).map(inlineText).join('');

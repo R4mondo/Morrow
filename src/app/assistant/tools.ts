@@ -433,7 +433,11 @@ export function runTool(call: ToolCall, ctx: ToolEgressContext): ToolOutcome {
   // above-level material verbatim raises the result, and remotely
   // the whole result is withheld at that level
   const checked = (content: string, base: DataLevel): ToolOutcome => {
-    const level = contentLevel(state, base, content, ctx.history ?? [], unreadable);
+    // patrol 1512 P1: null history (load failed) must reach
+    // contentLevel as null -> L3; `?? []` turned it into an empty
+    // history and the carrier scan silently passed. A runtime
+    // undefined (forged ctx) is null too, never empty.
+    const level = contentLevel(state, base, content, ctx.history ?? null, unreadable);
     return ctx.remote && !remoteAllowed(level, state)
       ? withheld(level)
       : { kind: 'result', content, level };

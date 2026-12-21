@@ -72,12 +72,19 @@ export function useCalendars(): ExternalCalendar[] {
   );
 }
 
+// patrol 1512 C1: writes are queued in call order — a follow/remove
+// landing while a refresh save is in flight publishes the newer
+// table, and its write must land after (not race) the refresh's
+let saveQueue: Promise<void> = Promise.resolve();
 async function save(next: ExternalCalendar[]): Promise<void> {
   await loadCalendars();
   publish(next);
-  await desktop?.vault?.apply([
-    { op: 'write', path: FILE, text: `${JSON.stringify({ calendars: next }, null, 2)}\n` },
-  ]);
+  const text = `${JSON.stringify({ calendars: next }, null, 2)}\n`;
+  const write = saveQueue.then(async () => {
+    await desktop?.vault?.apply([{ op: 'write', path: FILE, text }]);
+  });
+  saveQueue = write.catch(() => {});
+  await write;
 }
 
 // the name a calendar gives itself, or the file's or address's own
@@ -143,16 +150,23 @@ export function removeCalendar(id: string): Promise<void> {
 // two callers used to double-fetch and double-log the same refresh.
 let refreshInFlight: Promise<void> | null = null;
 let refreshFlightForced = false;
+// ids the last completed pass actually refreshed: a chained forced
+// pass skips them instead of re-fetching (and re-recording) what
+// was refreshed seconds earlier in the same chain (patrol 1512 P2)
+let lastRefreshedIds = new Set<string>();
 export function refreshCalendars(force = false): Promise<void> {
+  return startRefresh(force, undefined);
+}
+function startRefresh(force: boolean, skipIds: Set<string> | undefined): Promise<void> {
   // patrol 1412 P2: a force refresh joining a non-force flight
   // silently skipped calendars that were not due — chain a forced
   // pass after the current flight instead
   if (refreshInFlight && force && !refreshFlightForced) {
-    return refreshInFlight.then(() => refreshCalendars(true));
+    return refreshInFlight.then(() => startRefresh(true, lastRefreshedIds));
   }
   if (!refreshInFlight) {
     refreshFlightForced = force;
-    refreshInFlight = refreshCalendarsOnce(force).finally(() => {
+    refreshInFlight = refreshCalendarsOnce(force, skipIds).finally(() => {
       refreshInFlight = null;
       refreshFlightForced = false;
     });
@@ -160,11 +174,18 @@ export function refreshCalendars(force = false): Promise<void> {
   return refreshInFlight;
 }
 
-async function refreshCalendarsOnce(force: boolean): Promise<void> {
+async function refreshCalendarsOnce(
+  force: boolean,
+  skipIds: Set<string> | undefined,
+): Promise<void> {
   await loadCalendars();
+  lastRefreshedIds = new Set();
   if (!desktop?.fetchCalendar) return;
   const due = calendars.some(
-    (calendar) => calendar.url && (force || Date.now() - calendar.updatedAt >= REFRESH_MS),
+    (calendar) =>
+      calendar.url &&
+      !skipIds?.has(calendar.id) &&
+      (force || Date.now() - calendar.updatedAt >= REFRESH_MS),
   );
   if (!due) return;
   // E2: the hourly auto-refresh is a network fetch + import with no
@@ -175,24 +196,42 @@ async function refreshCalendarsOnce(force: boolean): Promise<void> {
       let refreshed = 0;
       let attempted = 0;
       let total = 0;
-      const next = await Promise.all(
+      // patrol 1512 C1: collect results by id and merge into the
+      // CURRENT table at save time — mapping the entry snapshot
+      // and saving it whole silently rolled back every follow /
+      // import / remove that landed during the fetch
+      const updates = new Map<string, { url: string; events: CalendarEvent[]; updatedAt: number }>();
+      await Promise.all(
         calendars.map(async (calendar) => {
-          if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS))
-            return calendar;
+          if (
+            !calendar.url ||
+            skipIds?.has(calendar.id) ||
+            (!force && Date.now() - calendar.updatedAt < REFRESH_MS)
+          )
+            return;
           attempted++;
           try {
             const fetched = await desktop!.fetchCalendar!(calendar.url);
-            if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return calendar;
+            if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return;
             const events = parseIcs(fetched);
             refreshed++;
             total += events.length;
-            return { ...calendar, events, updatedAt: Date.now() };
+            updates.set(calendar.id, { url: calendar.url, events, updatedAt: Date.now() });
           } catch {
-            return calendar;
+            // unreachable calendar keeps what it had
           }
         }),
       );
-      if (refreshed > 0) await save(next);
+      lastRefreshedIds = new Set(updates.keys());
+      if (refreshed > 0)
+        await save(
+          calendars.map((calendar) => {
+            const update = updates.get(calendar.id);
+            return update && calendar.url === update.url
+              ? { ...calendar, events: update.events, updatedAt: update.updatedAt }
+              : calendar;
+          }),
+        );
       // patrol 1152 P2: fetches happened even when every one failed;
       // null read as "nothing imported" and hid the network egress
       return refreshed > 0

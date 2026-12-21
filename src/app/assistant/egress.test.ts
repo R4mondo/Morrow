@@ -85,9 +85,13 @@ describe('assistant egress gate (P0-1)', () => {
     expect(out).not.toContain('Memo');
   });
 
-  it('default context fails closed: no ctx means remote', () => {
-    const out = runTool({ id: 't', name: 'read_page', input: { page: 'Secret' } }, { remote: true, history: null });
-    expect(content(out)).not.toContain('secretfact');
+  it('history null (load failed) fails closed even for an L1 page (patrol 1512)', () => {
+    // Public is L1 and clean: only the null history can withhold it.
+    // (The previous shape read the L3 Secret page, which withheld on
+    // its own classification and never exercised the history path.)
+    const out = runTool({ id: 't', name: 'read_page', input: { page: 'Public' } }, { remote: true, history: null });
+    expect(content(out)).not.toContain('publicfact');
+    expect(content(call('read_page', { page: 'Public' }))).toContain('publicfact');
   });
 
   it('locality is decided by endpoint, never provider name', () => {
