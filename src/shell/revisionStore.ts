@@ -32,6 +32,13 @@ export interface PendingRevision {
    *  vault already holds the typed final text, Reject writes the
    *  original back. Absent in legacy sidecars = 'ai'. */
   origin?: 'ai' | 'user';
+  /** S8 (0422 P1-1): hashText() of the vault plain text while this
+   *  revision is pending (AI: the original; typing: latest typed
+   *  final). Resolve compares the live vault against it — typing or
+   *  an external edit under a pending revision conflicts instead of
+   *  being silently overwritten by Accept/Reject. Absent in legacy
+   *  sidecars: resolve falls back to original/final of the marked. */
+  vaultHash?: string;
 }
 
 export interface DocRevisionState {
@@ -79,6 +86,7 @@ function sanePending(value: unknown): PendingRevision | null {
     to: p.to,
     suggestedAt: p.suggestedAt,
     ...(p.origin === 'user' || p.origin === 'ai' ? { origin: p.origin } : {}),
+    ...(typeof p.vaultHash === 'string' ? { vaultHash: p.vaultHash } : {}),
   };
 }
 

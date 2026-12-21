@@ -122,6 +122,9 @@ export function planAiSuggestion(args: {
           to: candidate.to,
           suggestedAt: args.ts,
           origin: 'ai',
+          // S8: vault baseline resolve checks against — typing
+          // under this pending conflicts instead of being deleted
+          vaultHash: hashText(args.readDocText()),
         },
         tracking: state.tracking,
       },

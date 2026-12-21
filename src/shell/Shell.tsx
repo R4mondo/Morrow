@@ -83,7 +83,7 @@ import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { acceptAllRevisions, acceptRevision, applyPlainTextChangeToDoc, authorLabel, parseRevisions, rejectAllRevisions, rejectRevision } from './trackchanges';
 import { anchorSpecs, headingJumpIndex, outlineHeadings, stackMarginTops, wordCount } from './inlineRevision';
-import { applyRevisionDecision, applyTypingToState } from './typingRevision';
+import { applyRevisionDecision, applyTypingToState, revisionResolveConflict } from './typingRevision';
 import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
 import { REVISIONS_FILE, RevisionStore } from './revisionStore';
@@ -377,7 +377,15 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
   /** Make the vault document read `targetPlain` (accept: final text,
    *  reject: original text) behind the disclosure gate; no-op when it
    *  already does. Logs revision.accepted/rejected only on success. */
-  onResolveText: (targetPlain: string, kind: string, idsSuffix: string) => Promise<{ status: string; reason?: string }>;
+  onResolveText: (
+    targetPlain: string,
+    kind: string,
+    idsSuffix: string,
+    // S8: true when the live vault text moved under the pending
+    // revision (typing/external edit) — resolve must conflict,
+    // never write the decided text over it
+    conflict: (currentPlain: string) => boolean,
+  ) => Promise<{ status: string; reason?: string }>;
   /** demo-closure: editor commits (prev/next plain text) land here so
    *  typing becomes a tracked user revision while Track is on */
   registerTyping: (handler: ((prev: string, next: string) => void) | null) => void;
@@ -541,7 +549,9 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
       // swallows/truncates it on write-back.
       const target = next;
       const ids = pending.revisionIds.length ? ` [${pending.revisionIds.join(', ')}]` : '';
-      const result = await onResolveText(target, kind, ids);
+      const result = await onResolveText(target, kind, ids, (currentPlain) =>
+        revisionResolveConflict(base, currentPlain, target),
+      );
       if (result.status === 'applied') {
         persist({ marked: null, pending: null, tracking: base.tracking });
         setNotice('');
@@ -2340,7 +2350,7 @@ export function Shell({ webDemo }: ShellProps) {
               if (r.ok) record('classification.downgraded', logSummary(open, `Document: "${displayTitle(open)}" manually downgraded from L3 to ${claim} (imported claim)`, (level) => `Document manually downgraded from L3 to ${claim} (title withheld at level ${level})`));
             })}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
-            onResolveText={async (targetPlain, kind, ids) => {
+            onResolveText={async (targetPlain, kind, ids, conflict) => {
               // wave9: flush the editor's 250ms-debounced commit first —
               // deciding against the pre-keystroke vault doc and writing
               // it back made the editor's external-doc sync wipe the
@@ -2358,6 +2368,12 @@ export function Shell({ webDemo }: ShellProps) {
               const latest = getState();
               const doc = latest.docs[open.id];
               const currentPlain = docText(doc);
+              if (conflict(currentPlain)) {
+                const reason =
+                  'The document changed while this revision was pending, so it was not applied over your later edits. It remains pending — undo the later edits or decide again once the text matches.';
+                recordAs('system', 'revision.blocked', logSummary(open, `Revision blocked in "${displayTitle(open)}": ${reason}`, (level) => `Revision blocked (title withheld at level ${level}): ${reason}`));
+                return { status: 'conflict', reason };
+              }
               if (currentPlain === targetPlain) {
                 // AI reject / user-typing accept: vault already reads
                 // as decided; log the decision, write nothing

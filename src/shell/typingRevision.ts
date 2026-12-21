@@ -12,7 +12,7 @@
 // - AI revision pending: typing does not create/overwrite (single
 //   slot); the generic edit disclosure line still records the edit.
 
-import { plainText, revisionFromTextChange } from './trackchanges';
+import { parseRevisions, plainText, revisionFromTextChange } from './trackchanges';
 import type { RevisionEvent } from './trackchanges';
 import { hashText } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
@@ -33,6 +33,12 @@ export function applyTypingToState(
   if (state.pending && state.pending.origin !== 'user') return { state, event: null };
 
   const coalescing = Boolean(state.pending && state.marked);
+  // S8 (0422 P1-1H): coalescing re-diffs from the original, so an
+  // external edit that landed between commits (prev no longer the
+  // pending final text) would be absorbed into "my revision" and
+  // rolled back by Reject. Refuse to coalesce; the pending stays
+  // as-is and resolve will conflict against the moved vault.
+  if (coalescing && prevText !== plainText(state.marked!, 'final')) return { state, event: null };
   const base = coalescing ? plainText(state.marked!, 'original') : prevText;
   if (base === nextText) {
     // typed back to the original: nothing left to decide
@@ -57,6 +63,9 @@ export function applyTypingToState(
         to: rev.inserted ?? '',
         suggestedAt: coalescing ? state.pending!.suggestedAt : opts.ts,
         origin: 'user',
+        // vault holds the typed final text; each coalesced commit
+        // moves the baseline resolve will check against
+        vaultHash: hashText(nextText),
       },
       tracking: state.tracking,
     },
@@ -90,5 +99,49 @@ export function applyRevisionDecision(
   if (pendingIds.every((id) => event.revisionIds.includes(id))) {
     return { action: 'resolve', target: next };
   }
-  return { action: 'persist', state: { ...state, marked: next } };
+  // S8 (0422 P1-2): a partial decision must recompute the pending
+  // record from the revisions still in the marked text — persisting
+  // the old record beside new markup desynced the sidecar, reopen
+  // coherence dropped both, and the remaining revisions vanished
+  // silently while the disclosure log claimed they were decided.
+  const remaining = parseRevisions(next).filter((rev) => pendingIds.includes(rev.id));
+  if (remaining.length === 0) return { action: 'ignore' };
+  return {
+    action: 'persist',
+    state: {
+      ...state,
+      marked: next,
+      pending: {
+        ...state.pending!,
+        revisionIds: remaining.map((rev) => rev.id),
+        baseHash: hashText(plainText(next, 'original')),
+        from: remaining.map((rev) => rev.deleted ?? '').join(''),
+        to: remaining.map((rev) => rev.inserted ?? '').join(''),
+      },
+    },
+  };
+}
+
+/**
+ * S8 (0422 P1-1): may resolve write over the live vault text?
+ * The vault must still read exactly as it did while the revision
+ * was pending (pending.vaultHash), or already read as the decided
+ * target. Anything else — typing during an AI pending, keystrokes
+ * flushed at resolve time, an external sync edit — conflicts:
+ * writing the decided text over it would silently delete it.
+ * Legacy sidecars without vaultHash fall back to the marked
+ * text's original/final readings.
+ */
+export function revisionResolveConflict(
+  state: DocRevisionState,
+  currentPlain: string,
+  target: string,
+): boolean {
+  if (!state.pending || currentPlain === target) return false;
+  if (state.pending.vaultHash) return hashText(currentPlain) !== state.pending.vaultHash;
+  if (!state.marked) return true;
+  return (
+    currentPlain !== plainText(state.marked, 'original') &&
+    currentPlain !== plainText(state.marked, 'final')
+  );
 }

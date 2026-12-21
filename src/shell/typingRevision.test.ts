@@ -225,10 +225,12 @@ describe('R1 regression: decision layer never re-reads decided clean text (2026-
       ...out.state,
       pending: { ...out.state.pending!, revisionIds: [id, 'other'] },
     };
-    expect(applyRevisionDecision(twoPending, acc.text, acc.event!)).toEqual({
-      action: 'persist',
-      state: { ...twoPending, marked: acc.text },
-    });
+    // S8: 'other' has no revision in the marked text, so nothing
+    // remains to persist — the old persist kept the stale pending
+    // record beside decided markup and reopen dropped both (0422
+    // P1-2). A real remaining revision persists recomputed
+    // (nogoRevisionConcurrency).
+    expect(applyRevisionDecision(twoPending, acc.text, acc.event!)).toEqual({ action: 'ignore' });
     expect(applyRevisionDecision(fresh, acc.text, acc.event!)).toEqual({ action: 'ignore' });
   });
 });
