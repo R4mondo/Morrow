@@ -184,7 +184,10 @@ describe('wave57 automations on retained rows: encoded guards hold, rest registe
     expect(props('open-row').finished).toBeDefined();
   });
 
-  it('unencoded: rollup formula materialises a locked row retained amount onto a readable row', async () => {
+  it('rollup formula no longer materialises a locked row retained amount (0612 P0-2)', async () => {
+    // superseded pin: the related lookup now excludes encrypted/
+    // unreadable/effectively-trashed rows, so the retained amount
+    // cannot land on a readable row and ride publish/export out
     await open(
       [
         db(),
@@ -194,7 +197,7 @@ describe('wave57 automations on retained rows: encoded guards hold, rest registe
       ['locked'],
     );
     expect(done('open-row').ok).toBe(true);
-    expect(props('open-row').score).toBe(888002);
+    expect(props('open-row').score).toBe(0);
   });
 
   it('arrival at the watched value does not fire (wave36 family, unlock instance included)', async () => {

@@ -769,6 +769,15 @@ export function tableIntoDatabase(
     if (column === titleColumn) return null;
     const name = rawName.trim() || `Column ${column + 1}`;
     const existing = properties.find((prop) => prop.name.toLowerCase() === name.toLowerCase());
+    // 0612 P0-1: never fill a reserved column (classification/synthetic
+    // stamps) from imported rows
+    if (
+      existing &&
+      ['title', 'icon', 'kind', 'tags', 'tag', 'database', 'cover', 'aliases', 'classification', 'synthetic'].includes(
+        name.toLowerCase(),
+      )
+    )
+      return null;
     // a formula works its value out, and a column of nothing adds nothing
     if (existing) return existing.type === 'formula' ? null : existing;
     const values = rows.map((row) => row[column] ?? '');

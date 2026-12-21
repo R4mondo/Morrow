@@ -74,6 +74,7 @@ export function adoptRows(
 ): Adoption {
   const next = structuredClone(database);
   for (const key of addKeys) {
+    if (reservedPropertyName(key)) continue;
     if (next.properties.some((prop) => prop.name.toLowerCase() === key.toLowerCase())) continue;
     const values = rows.map((row) => row.extra[findKey(row.extra, key) ?? key]);
     const type = inferFrontmatterType(values);
@@ -100,6 +101,7 @@ export function releaseRow(
 ): Record<string, unknown> {
   const extra = { ...page.extra };
   for (const prop of database.properties) {
+    if (reservedPropertyName(prop.name)) continue;
     const value = writeProperty(prop, page.properties[prop.id]);
     if (value !== undefined && findKey(extra, prop.name) === undefined) extra[prop.name] = value;
   }

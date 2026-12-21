@@ -115,6 +115,9 @@ export function managedFrontmatter(
   if (FILE_KINDS.has(page.kind)) out.set('kind', page.kind);
   if (page.tags.length > 0) out.set('tags', [...page.tags]);
   for (const prop of parentDatabase?.properties ?? []) {
+    // 0612 P0-1 defence in depth: a reserved column never writes back
+    // over the row's own classification/synthetic stamp
+    if (reservedPropertyName(prop.name)) continue;
     const value = writeProperty(prop, page.properties[prop.id]);
     if (value !== undefined) out.set(prop.name, value);
   }

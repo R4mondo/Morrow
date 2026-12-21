@@ -5,6 +5,7 @@ import { backRelationUpdates, reconcileBackRelations, relationRenameUpdates } fr
 import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
+import { isEffectivelyTrashed } from '../core/tree';
 import { displayTitle } from '../core/model';
 import type { PageId, PageMeta, WorkspaceState } from '../core/model';
 import type { Result } from '../core/result';
@@ -26,6 +27,15 @@ export function setSession(next: WorkspaceSession): void {
       ? rowsOf(state, databaseId)
       : Object.values(state.pages).filter((page) => page.trashedAt === null);
     return candidates
+      // 0612 P0-2: rollup must not pull values out of concealed rows
+      // (encrypted/unreadable/effectively trashed) into live pages or
+      // published HTML — same exclusion as site/backup row filters
+      .filter(
+        (page) =>
+          !page.encrypted &&
+          !next.unreadable.has(page.id) &&
+          !isEffectivelyTrashed(state.pages, page.id),
+      )
       .filter((page) => wanted.has(displayTitle(page).toLowerCase()))
       .map((page) => {
         const parent = page.parentId ? state.pages[page.parentId] : undefined;

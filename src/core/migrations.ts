@@ -294,8 +294,24 @@ function normalizeWidths(raw: Record<string, unknown>): Record<string, number> {
 
 export function normalizeDatabase(raw: unknown): DatabaseDef | null {
   if (!isRecord(raw)) return null;
+  const properties = records(raw.properties).flatMap((prop) => normalizeProp(prop) ?? []);
+  // 0612 P0-1: a synced/handwritten schema could carry classification/
+  // synthetic (or another managed) columns; write-back put the column
+  // value into frontmatter over the row's own stamp. Rename like
+  // databaseFromTable does, so values stay addressable, stamps stay.
+  const taken = new Set(properties.map((prop) => prop.name.toLowerCase()));
+  for (const prop of properties) {
+    const key = prop.name.trim().toLowerCase();
+    if (!MANAGED_KEYS.has(prop.name.trim()) && key !== 'aliases' && key !== 'classification' && key !== 'synthetic')
+      continue;
+    taken.delete(key);
+    let name = `${prop.name.trim() || 'Column'} 2`;
+    for (let n = 3; taken.has(name.toLowerCase()); n++) name = `${prop.name.trim() || 'Column'} ${n}`;
+    prop.name = name;
+    taken.add(name.toLowerCase());
+  }
   return {
-    properties: records(raw.properties).flatMap((prop) => normalizeProp(prop) ?? []),
+    properties,
     views: records(raw.views).flatMap((view) => normalizeView(view) ?? []),
     ...(Array.isArray(raw.automations) && raw.automations.length
       ? { automations: normalizeAutomations(raw.automations) }
