@@ -984,6 +984,12 @@ export function applyPlainTextChangeToDoc(
         n.content?.forEach(walkBlock);
       };
       walkBlock(block);
+      // demo-path 2026-12-21: a non-text block (fileAttachment on
+      // every imported exhibit page, image, rule) emits no line in
+      // docText, so it must contribute zero lines here — the phantom
+      // '' made flatIsBase false and every whole-paragraph decision
+      // on such a page refused forever.
+      if (parts.length === 0) return [];
       return plainText(parts.join('')).replace(/\n{3,}/g, '\n\n').trim().split('\n');
     };
     const blocks = doc.content ?? [];
@@ -1022,17 +1028,36 @@ export function applyPlainTextChangeToDoc(
         tail++;
       const removedEnd = baseLines.length - tail;
       const insertedLines = nextLines.slice(head, nextLines.length - tail);
-      // line index -> block index at each block boundary
-      const boundary = new Map<number, number>();
+      // Line index -> block index range at each block boundary. A
+      // zero-line block (attachment/image/rule) shares its boundary
+      // with its neighbours, so one index cannot name both sides:
+      // the splice keeps zero-line blocks at either edge of the
+      // removed span (start edge: splice after them; end edge:
+      // splice before them) and refuses when one sits strictly
+      // inside the span, where plain text cannot say whether the
+      // decision meant to drop it.
+      const firstAt = new Map<number, number>();
+      const lastAt = new Map<number, number>();
       let at = 0;
       perBlock.forEach((lines, i) => {
-        boundary.set(at, i);
+        if (!firstAt.has(at)) firstAt.set(at, i);
+        lastAt.set(at, i);
         at += lines.length;
       });
-      boundary.set(at, blocks.length);
-      const fromBlock = emptyBase ? 0 : boundary.get(head);
-      const toBlock = emptyBase ? blocks.length : boundary.get(removedEnd);
-      if (fromBlock !== undefined && toBlock !== undefined) {
+      if (!firstAt.has(at)) firstAt.set(at, blocks.length);
+      lastAt.set(at, blocks.length);
+      const fromBlock = emptyBase ? 0 : lastAt.get(head);
+      // pure insertion: one splice point, after any zero-line blocks
+      const toBlock = emptyBase
+        ? blocks.length
+        : head === removedEnd
+          ? fromBlock
+          : firstAt.get(removedEnd);
+      const dropsZeroLineBlock =
+        fromBlock !== undefined &&
+        toBlock !== undefined &&
+        perBlock.slice(fromBlock, toBlock).some((lines) => lines.length === 0);
+      if (fromBlock !== undefined && toBlock !== undefined && !dropsZeroLineBlock) {
         const clone: DocNode = JSON.parse(JSON.stringify(doc)) as DocNode;
         const kept = clone.content ?? [];
         const insertedBlocks: DocNode[] = insertedLines.map((line) => ({
