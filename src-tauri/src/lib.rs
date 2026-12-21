@@ -347,21 +347,32 @@ fn clipboard_files() -> Vec<String> {
         .collect()
 }
 
+// 1352r: metadata size then fs::read was a TOCTOU — a file swapped
+// or grown between the check and the read came back unbounded. The
+// read itself is capped at cap+1 bytes and refused past the cap.
+fn read_capped(path: &Path, cap: usize) -> Res<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > cap {
+        return Err("Too large.".into());
+    }
+    Ok(bytes)
+}
+
 // one of those files, read only while it is still on the clipboard, so the page can't read any other file
 #[tauri::command]
 fn read_clipboard_file(path: String) -> Res<Response> {
     if !clipboard_files().contains(&path) {
         return Err("Not on the clipboard.".into());
     }
-    let size = std::fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > 100 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    Ok(Response::new(
-        std::fs::read(&path).map_err(|error| error.to_string())?,
-    ))
+    Ok(Response::new(read_capped(
+        Path::new(&path),
+        100 * 1024 * 1024,
+    )?))
 }
 
 // text and html together, so pictures copied with the words reach other apps too. this comes just after
@@ -422,15 +433,7 @@ fn read_pasted_file(src: &str) -> Res<Response> {
     if !picture {
         return Err("Not a picture.".into());
     }
-    let size = std::fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size as usize > MAX_PASTED_IMAGE_BYTES {
-        return Err("Too large.".into());
-    }
-    Ok(Response::new(
-        std::fs::read(&path).map_err(|error| error.to_string())?,
-    ))
+    Ok(Response::new(read_capped(&path, MAX_PASTED_IMAGE_BYTES)?))
 }
 
 #[tauri::command]
@@ -1404,6 +1407,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_capped_refuses_past_the_cap() {
+        let dir = std::env::temp_dir().join(format!("morrow-capped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("picture.png");
+        std::fs::write(&file, vec![7u8; 64]).unwrap();
+        assert_eq!(read_capped(&file, 64).unwrap().len(), 64);
+        assert!(read_capped(&file, 63).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_file_bytes_android_sends_as_json() {

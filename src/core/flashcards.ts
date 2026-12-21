@@ -186,16 +186,20 @@ export function readReviewLog(raw: unknown): ReviewLog {
 // the notes accumulated forever. An entry whose card no longer
 // exists and whose due date is long past (180 days) is dead; live
 // cards and recently-due entries (a page trashed or locked for a
-// while) keep their progress.
+// while) keep their progress. 1352r: collectCards cannot see
+// encrypted/unreadable pages, so while any page is concealed a
+// non-live entry cannot be proven dead — a card locked away for
+// over 180 days kept losing its progress. Concealed keeps all.
 export function pruneReviewLog(
   log: ReviewLog,
   liveCardIds: ReadonlySet<string>,
   today: Date,
+  concealed = false,
 ): ReviewLog {
   const cutoff = dateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 180));
   const pruned: ReviewLog = {};
   for (const [id, entry] of Object.entries(log))
-    if (liveCardIds.has(id) || entry.due >= cutoff) pruned[id] = entry;
+    if (concealed || liveCardIds.has(id) || entry.due >= cutoff) pruned[id] = entry;
   return pruned;
 }
 

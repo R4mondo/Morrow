@@ -435,12 +435,24 @@ export function openExternal(url: string): void {
   if (!/^(https?:|mailto:)/i.test(url)) return;
   if (typeof window !== 'undefined' && !window.confirm(`Open this link outside Morrow?\n\n${url}`))
     return;
+  // 1352r: popup blockers only honour window.open inside the click
+  // gesture, and the disclosure record is async — claim a blank tab
+  // now (no URL leaves yet) and navigate it only after the record
+  // lands; a refused record closes it. Desktop and mailto keep the
+  // direct path (no tab to claim).
+  const tab =
+    !desktop && /^https?:/i.test(url) && typeof window !== 'undefined'
+      ? window.open('', '_blank')
+      : null;
+  if (tab) tab.opener = null;
   void (async () => {
     const { recordedEgress } = await import('./recordedSave');
-    await recordedEgress(externalLinkLabel(url), async () => {
+    const opened = await recordedEgress(externalLinkLabel(url), async () => {
       if (desktop) await desktop.openExternal(url);
+      else if (tab) tab.location.href = url;
       else window.open(url, '_blank', 'noopener,noreferrer');
       return true;
     });
+    if (!opened) tab?.close();
   })();
 }

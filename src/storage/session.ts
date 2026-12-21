@@ -514,8 +514,9 @@ export class WorkspaceSession {
   // never duplicated or inserted with a plain doc, which would strand plain content with no key.
   // wave22: frontmatter-backed meta writes (tags, cover, properties, fields, database def, a
   // non-canvas icon) are guarded too — the vault skips rendering a locked page, so they reported
-  // success and silently reverted on reload. Rename/move/favourite/archive/restore persist via
-  // the filename and registry and stay allowed. setKind is limited to the supported
+  // success and silently reverted on reload. Restore persists via
+  // the registry and stays allowed; rename/move/favourite/archive
+  // refuse while sealed (S11/1352/1352r). setKind is limited to the supported
   // page <-> database conversions: crossing to or from canvas renames the file extension and
   // renders over the other format, which strands ciphertext as a broken .canvas. A doc whose
   // shape does not match the page kind (markdown on a canvas, canvas node on a text page) would
@@ -554,8 +555,11 @@ export class WorkspaceSession {
           return protectedFromChanges;
         return shape(command.kind ?? 'page', command.doc);
       case 'page.setArchived':
-        // archiving a locked page rewrites its visibility metadata
-        // while its content is sealed, rename/move口径
+      case 'page.setFavorite':
+        // archiving/favouriting a locked page rewrites its visibility
+        // metadata while its content is sealed, rename/move口径
+        // (1352r: favourite persisted via the registry and stayed
+        // allowed under wave22; the archive precedent closed it)
         return unreadable(command.id) ? protectedFromChanges : ok(null);
       case 'page.setTags':
       case 'page.setCover':
@@ -645,6 +649,11 @@ export class WorkspaceSession {
   }
 
   execute(command: Command): Result<WorkspaceState> {
+    // 1352r: opening a locked page must not stamp lastOpenedAt into
+    // the registry — automatic, so a silent no-op, never an error
+    // toast on the lock screen
+    if (command.type === 'page.markOpened' && this.unreadable.has(command.id))
+      return ok(this.state);
     const guarded = this.guard(command, this.state);
     if (!guarded.ok) return guarded;
     const result = applyCommand(this.state, command);
@@ -662,6 +671,7 @@ export class WorkspaceSession {
     let draft = this.state;
     const all = { pages: new Set<PageId>(), docs: new Set<PageId>(), removed: new Set<PageId>() };
     for (const command of commands) {
+      if (command.type === 'page.markOpened' && this.unreadable.has(command.id)) continue;
       const guarded = this.guard(command, draft);
       if (!guarded.ok) return guarded;
       const result = applyCommand(draft, command);

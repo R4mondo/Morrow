@@ -30,14 +30,18 @@ export async function loadReviews(): Promise<void> {
 
 export function gradeCard(card: Card, grade: Grade): void {
   // S12: each grade also prunes progress for long-deleted cards
-  const live = new Set(
-    collectCards(getState(), getSession().unreadable).map((entry) => entry.id),
-  );
+  const unreadable = getSession().unreadable;
+  const live = new Set(collectCards(getState(), unreadable).map((entry) => entry.id));
   live.add(card.id);
+  // 1352r: an encrypted/unreadable page's cards are invisible to
+  // collectCards, so their progress cannot be proven dead
+  const concealed =
+    unreadable.size > 0 || Object.values(getState().pages).some((page) => page.encrypted);
   log = pruneReviewLog(
     { ...log, [card.id]: schedule(log[card.id], grade, new Date()) },
     live,
     new Date(),
+    concealed,
   );
   emit();
   if (saving) clearTimeout(saving);
