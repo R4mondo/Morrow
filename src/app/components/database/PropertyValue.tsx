@@ -1,5 +1,5 @@
 import { DateField } from '../MonthPicker';
-import { concealLockedRows, rowsOf } from '../../../core/database';
+import { rowsOf } from '../../../core/database';
 import { Check, ExternalLink, FileText, Image as ImageIcon, Plus, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fileName, formatValue, formulaResult } from '../../../core/database';
@@ -824,9 +824,10 @@ function RelationPicker({
   // a relation to one database offers its rows, a relation to any page searches them all
   const found = (
     prop.relation
-      ? // 1312 P1: locked rows are concealed here too, not only in
-        // DatabaseView — title neither listed nor searchable
-        concealLockedRows(rowsOf(state, prop.relation), getSession().unreadable)
+      ? // 1312 P1 + 1332 P2: locked rows are skipped here, not
+        // masked — a conceal-masked row listed as selectable
+        // "Untitled" and toggle wrote that into the relation
+        rowsOf(state, prop.relation).filter((page) => !getSession().unreadable.has(page.id))
           .filter(
             (page) => !query.trim() || displayTitle(page).toLowerCase().includes(query.trim().toLowerCase()),
           )

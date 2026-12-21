@@ -1,7 +1,7 @@
 import { CalendarDays } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { CUSTOM_CSS_KEY } from '../customCss';
+import { readCustomCssCopy } from '../customCss';
 import { desktop } from '../platform/desktop';
 import { getPreferences, resolvedTheme } from '../platform/preferences';
 import { isSubmitEnter } from '../../shell/ime';
@@ -23,7 +23,7 @@ function applyLook(): string {
     style.id = 'morrow-custom-css';
     document.head.append(style);
   }
-  style.textContent = localStorage.getItem(CUSTOM_CSS_KEY) ?? '';
+  style.textContent = readCustomCssCopy(localStorage);
   return prefs.font;
 }
 

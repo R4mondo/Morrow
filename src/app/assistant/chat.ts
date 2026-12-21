@@ -12,6 +12,7 @@ import { displayTitle } from '../../core/model';
 import type { Snapshot } from '../../core/model';
 import { questionLevel, vaultIsSynthetic } from '../../shell/ai';
 import { disclosureLogForSession } from '../../shell/disclosure';
+import { vaultScope } from '../../shell/vaultSettings';
 import { commitEditors } from '../editor/commits';
 import { desktop } from '../platform/desktop';
 import { getPreferences } from '../platform/preferences';
@@ -97,15 +98,18 @@ interface Saved {
 function saveKey(): string | null {
   try {
     const location = getSession().location;
-    // S10: no legacy global fallback — an unlocated vault gets its
-    // own scope, and the old unscoped conversation (which could
-    // belong to any vault) is removed, never restored into this one
+    // S10: no legacy global fallback — the old unscoped conversation
+    // (which could belong to any vault) is removed, never restored
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch {
       // storage unavailable: nothing to remove
     }
-    return `${SAVE_KEY}:${location ?? 'unlocated'}`;
+    // patrol 1322 P1: unlocated vaults share one scope and the key
+    // carried the raw path; hash the scope like vaultSettings, and
+    // an unlocated chat does not persist across vaults at all
+    if (!location) return null;
+    return `${SAVE_KEY}:${vaultScope(location)}`;
   } catch {
     return null;
   }

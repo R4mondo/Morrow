@@ -46,7 +46,7 @@ describe('formula notifications', () => {
       },
       docs: {},
     } as never;
-    const alerts = dueAlerts(state, new Date(2026, 10, 20));
+    const alerts = dueAlerts(state, new Date(2026, 10, 20), new Set());
     expect(alerts.map((alert) => [alert.pageId, alert.body, alert.key])).toEqual([
       ['a', 'Due: Overdue', 'a:f:2026-11-20'],
     ]);

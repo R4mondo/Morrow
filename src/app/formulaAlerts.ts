@@ -27,7 +27,7 @@ export function dueAlerts(
   now: Date,
   // 1312 P1: a locked row's retained title/value never reaches a
   // desktop notification; unreadable rows are skipped whole
-  unreadable: ReadonlySet<PageId> = new Set(),
+  unreadable: ReadonlySet<PageId>,
 ): Array<{ key: string; pageId: string; title: string; body: string }> {
   const out: Array<{ key: string; pageId: string; title: string; body: string }> = [];
   const day = dateKey(now);

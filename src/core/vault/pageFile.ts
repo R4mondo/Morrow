@@ -67,7 +67,16 @@ export function readPageText(text: string): ReadPage {
   const kind = FILE_KINDS.has(data.kind as PageKind) ? (data.kind as PageKind) : null;
   const extra: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data))
-    if (!MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype')
+    // patrol 1232 P2: tag/tags case variants union into tags above;
+    // leaving TAG in extra wrote it back beside managed tags and
+    // resurrected a deleted l3 tag on reopen
+    if (
+      !MANAGED_KEYS.has(key) &&
+      !['tag', 'tags'].includes(key.toLowerCase()) &&
+      key !== '__proto__' &&
+      key !== 'constructor' &&
+      key !== 'prototype'
+    )
       extra[key] = value;
   const aliases = (
     Array.isArray(data.aliases) ? data.aliases : typeof data.aliases === 'string' ? [data.aliases] : []

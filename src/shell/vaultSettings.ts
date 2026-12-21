@@ -27,6 +27,9 @@ export function vaultScope(location: string | null): string {
   return `v${(hash >>> 0).toString(36)}`;
 }
 
+/** the shared scope every unlocated (web/memory) vault hashes to */
+export const UNLOCATED_SCOPE = vaultScope(null);
+
 export const aiModeKey = (scope: string): string => `whoop-ai-mode:${scope}`;
 export const demoClockKey = (scope: string): string => `whoop-demo-today:${scope}`;
 
@@ -37,7 +40,11 @@ export function readAiModeFor(
 ): AiMode {
   try {
     const stored = storage?.getItem(aiModeKey(scope));
-    if (stored === 'local' || stored === 'demo') return stored;
+    // patrol 1322 P1: unlocated vaults share one scope, so a stored
+    // Demo choice must not carry into a real unlocated vault; a
+    // stored Local is safe to honour everywhere
+    if (stored === 'local') return stored;
+    if (stored === 'demo' && (synthetic || scope !== UNLOCATED_SCOPE)) return stored;
   } catch {
     // storage unavailable: fall through to the vault-kind default
   }
@@ -52,7 +59,8 @@ export function readDemoClockFor(
   try {
     const stored = storage?.getItem(demoClockKey(scope));
     if (stored === REAL_TODAY) return '';
-    if (stored) return stored;
+    // same unlocated sharing: a pinned demo date stays in the demo
+    if (stored && (synthetic || scope !== UNLOCATED_SCOPE)) return stored;
   } catch {
     // storage unavailable: fall through to the vault-kind default
   }

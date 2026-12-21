@@ -6,7 +6,7 @@ import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
-import { McpVaultManager } from './vault';
+import { McpVaultManager, resolveVaultPath } from './vault';
 import { registerMcpTools } from './tools';
 import { registerMcpResources } from './resources';
 import { registerMcpPrompts } from './prompts';
@@ -94,7 +94,19 @@ function createServerInstance(vault: McpVaultManager): McpServer {
 async function main(): Promise<void> {
   const { vaultPath, port } = parseArgs(process.argv.slice(2));
 
-  const enabled = await isMcpConfigEnabled(vaultPath);
+  // patrol 1232 P1: resolve first — checking the switch against an
+  // unresolved path missed the vault veto, and open() then scanned
+  // the vault and wrote its registry before any handler refused
+  let resolved: string;
+  try {
+    resolved = await resolveVaultPath(vaultPath);
+  } catch (error) {
+    process.stderr.write(
+      `[Morrow MCP] Failed to open vault: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exit(1);
+  }
+  const enabled = await isMcpConfigEnabled(resolved);
   if (!enabled) {
     process.stderr.write(
       '[Morrow MCP] MCP is disabled in Morrow settings (Settings > Assistant). Please enable the MCP switch in Morrow to connect.\n',
@@ -104,7 +116,7 @@ async function main(): Promise<void> {
 
   let vault: McpVaultManager;
   try {
-    vault = await McpVaultManager.open(vaultPath);
+    vault = await McpVaultManager.open(resolved);
     process.stderr.write(`[Morrow MCP] Opened vault at: ${vault.vaultPath}\n`);
   } catch (error) {
     process.stderr.write(

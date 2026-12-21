@@ -6,6 +6,30 @@ import { getSession } from './workspace';
 const FILE = 'style.css';
 // a copy kept in the browser's storage for the quick capture box, which has no vault open to read it from
 export const CUSTOM_CSS_KEY = 'morrow.customCss';
+// patrol 1322 P2: the QuickCapture copy is scope-tagged and the
+// main window stamps the current scope before its async load, so a
+// previous vault's CSS cannot style the capture box in between
+export const CUSTOM_CSS_SCOPE_KEY = 'morrow.customCssScope';
+
+/** the copy only counts for the vault scope the main window stamped */
+export function readCustomCssCopy(storage: {
+  getItem(key: string): string | null;
+}): string {
+  try {
+    const raw: unknown = JSON.parse(storage.getItem(CUSTOM_CSS_KEY) ?? 'null');
+    const scope = storage.getItem(CUSTOM_CSS_SCOPE_KEY);
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      (raw as { scope?: unknown }).scope === scope &&
+      typeof (raw as { css?: unknown }).css === 'string'
+    )
+      return (raw as { css: string }).css;
+  } catch {
+    // legacy plain copy or broken JSON: fail closed, no styling
+  }
+  return '';
+}
 const MAX_LENGTH = 200_000;
 let css = '';
 const listeners = new Set<() => void>();
@@ -92,6 +116,9 @@ function trustedScopes(storage: CssTrustStorage): string[] {
 }
 
 export function customCssTrusted(storage: CssTrustStorage, location: string | null): boolean {
+  // patrol 1322 P1: unlocated vaults share one scope; trust given
+  // in one must not auto-apply CSS in another
+  if (!location) return false;
   return trustedScopes(storage).includes(vaultScope(location));
 }
 
@@ -114,6 +141,7 @@ export function untrustCustomCss(storage: CssTrustStorage, location: string | nu
 }
 
 export function trustCustomCss(storage: CssTrustStorage, location: string | null): void {
+  if (!location) return; // unlocated trust would leak across vaults
   try {
     const scopes = trustedScopes(storage);
     const scope = vaultScope(location);
@@ -134,7 +162,11 @@ function apply(rawText: string): void {
   }
   element.textContent = text;
   try {
-    if (text) localStorage.setItem(CUSTOM_CSS_KEY, text);
+    if (text)
+      localStorage.setItem(
+        CUSTOM_CSS_KEY,
+        JSON.stringify({ scope: vaultScope(getSession().location), css: text }),
+      );
     else localStorage.removeItem(CUSTOM_CSS_KEY);
   } catch {
     // too large for the storage, the box keeps the app's own look
@@ -142,6 +174,14 @@ function apply(rawText: string): void {
 }
 
 export async function loadCustomCss(): Promise<void> {
+  // patrol 1322 P2: stamp this vault's scope and drop the previous
+  // vault's QuickCapture copy synchronously, before the async read
+  try {
+    localStorage.setItem(CUSTOM_CSS_SCOPE_KEY, vaultScope(getSession().location));
+    localStorage.removeItem(CUSTOM_CSS_KEY);
+  } catch {
+    // storage unavailable: the copy simply never verifies
+  }
   try {
     css = ((await getSession().readMeta(FILE)) ?? '').slice(0, MAX_LENGTH);
   } catch {

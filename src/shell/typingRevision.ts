@@ -96,16 +96,33 @@ export function applyRevisionDecision(
 ): RevisionDecisionOutcome {
   const pendingIds = state.pending?.revisionIds ?? [];
   if (pendingIds.length === 0) return { action: 'ignore' };
-  if (pendingIds.every((id) => event.revisionIds.includes(id))) {
-    return { action: 'resolve', target: next };
-  }
   // S8 (0422 P1-2): a partial decision must recompute the pending
   // record from the revisions still in the marked text — persisting
   // the old record beside new markup desynced the sidecar, reopen
   // coherence dropped both, and the remaining revisions vanished
   // silently while the disclosure log claimed they were decided.
-  const remaining = parseRevisions(next).filter((rev) => pendingIds.includes(rev.id));
-  if (remaining.length === 0) return { action: 'ignore' };
+  // patrol 1322 P2: remaining is every undecided revision in the
+  // marked text, not only pendingIds — a revision outside the
+  // pending record persisted beside a record that disowned it, and
+  // reopen coherence dropped both
+  // synthetic-id revisions are literal marker wording in decided
+  // text (R1), never remaining pending material; nor is explicit
+  // marker wording that only appears in the decided text itself
+  // (typed literally, escaped in the marked text) — remaining must
+  // have been a revision of the pre-decision marked text
+  const markedIds = new Set(
+    parseRevisions(state.marked ?? '')
+      .filter((rev) => !rev.idSynthetic)
+      .map((rev) => rev.id),
+  );
+  const remaining = parseRevisions(next).filter(
+    (rev) => !rev.idSynthetic && markedIds.has(rev.id) && !event.revisionIds.includes(rev.id),
+  );
+  if (remaining.length === 0) {
+    return pendingIds.every((id) => event.revisionIds.includes(id))
+      ? { action: 'resolve', target: next }
+      : { action: 'ignore' };
+  }
   return {
     action: 'persist',
     state: {

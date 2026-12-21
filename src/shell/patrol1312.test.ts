@@ -118,12 +118,14 @@ describe('P1 (1312): locked rows concealed at every rowsOf出口', () => {
     expect(JSON.stringify(alerts)).not.toContain('Locked Row');
   });
 
-  it('relation picker and formula sample read concealed rows', () => {
+  it('relation picker and formula sample skip locked rows', () => {
+    // 1332 P2: skip, not conceal-mask (masked rows listed as
+    // selectable Untitled; masked sample previewed empty values)
     expect(read('../app/components/database/PropertyValue.tsx')).toMatch(
-      /concealLockedRows\(rowsOf\(state, prop\.relation\), getSession\(\)\.unreadable\)/,
+      /rowsOf\(state, prop\.relation\)\.filter\(\(page\) => !getSession\(\)\.unreadable\.has\(page\.id\)\)/,
     );
     expect(read('../app/components/database/PropertySettings.tsx')).toMatch(
-      /concealLockedRows\(rowsOf\(state, dbId\), getSession\(\)\.unreadable\)/,
+      /rowsOf\(state, dbId\)\.find\(\(row\) => !getSession\(\)\.unreadable\.has\(row\.id\)\)/,
     );
     // the alert check wires the session unreadable set through
     expect(read('../app/formulaAlerts.ts')).toMatch(/dueAlerts\(state, new Date\(\), getSession\(\)\.unreadable\)/);

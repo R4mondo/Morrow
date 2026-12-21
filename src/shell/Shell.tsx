@@ -571,10 +571,35 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
     // by the resolve path after the vault write lands (R1: decided-ness
     // judged by pending coverage, never by re-parsing decided text).
     if (!state || resolving.current) return;
-    const outcome = applyRevisionDecision(state, next, event);
-    if (outcome.action === 'resolve') void resolve(outcome.target, state, event.kind);
+    // patrol 1322 P2: flush uncommitted keystrokes BEFORE judging —
+    // they coalesce into the pending revision, and deciding against
+    // the pre-flush base made resolve report a false conflict. If
+    // the flush moved the marked text, recompute the same decision
+    // on the fresh text.
+    commitEditors();
+    const fresh = stateRef.current ?? state;
+    let decidedNext = next;
+    let decidedEvent = event;
+    if (fresh.marked && fresh.marked !== state.marked) {
+      const recomputed =
+        event.kind === 'revision.accepted-all'
+          ? acceptAllRevisions(fresh.marked)
+          : event.kind === 'revision.rejected-all'
+            ? rejectAllRevisions(fresh.marked)
+            : event.kind === 'revision.accepted' && event.revisionIds[0]
+              ? acceptRevision(fresh.marked, event.revisionIds[0])
+              : event.kind === 'revision.rejected' && event.revisionIds[0]
+                ? rejectRevision(fresh.marked, event.revisionIds[0])
+                : null;
+      if (recomputed?.event) {
+        decidedNext = recomputed.text;
+        decidedEvent = recomputed.event;
+      }
+    }
+    const outcome = applyRevisionDecision(fresh, decidedNext, decidedEvent);
+    if (outcome.action === 'resolve') void resolve(outcome.target, fresh, decidedEvent.kind);
     else if (outcome.action === 'persist') {
-      logEvent(event);
+      logEvent(decidedEvent);
       persist(outcome.state);
     }
     setOpenRev(null);
@@ -1041,6 +1066,16 @@ export function Shell({ webDemo }: ShellProps) {
   const [demoClock, setDemoClock] = useState(() =>
     readDemoClockFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault),
   );
+  // patrol 1322 P2: aiMode was mount-once — importing a real page
+  // into the synthetic vault flipped the stamp but left Demo
+  // (cloud) mode running on real material. The demo clock stays:
+  // it only changes board maths, and unpinning it mid-session
+  // rewrites the chronology under the user's own demo edits.
+  const wasSynthetic = useRef(syntheticVault);
+  useEffect(() => {
+    if (wasSynthetic.current && !syntheticVault) setAiMode('local');
+    wasSynthetic.current = syntheticVault;
+  }, [syntheticVault]);
   const [railWidth, setRailWidth] = useState(readRailWidth);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try {

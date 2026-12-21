@@ -66,13 +66,18 @@ export function buildGraph(
     return chain.length ? chain[chain.length - 1]!.id : id;
   };
   for (const page of pages) {
+    // patrol 1312 P2: group named the root ancestor even when that
+    // root (or the page itself) is concealed — hierarchy the edges
+    // already withhold. Concealed-rooted nodes group under themselves.
+    const root = rootOf(page.id);
+    const rootPage = state.pages[root];
     nodes.set(page.id, {
       id: page.id,
       label: displayTitle(page),
       kind: 'page',
       pageId: page.id,
       degree: 0,
-      group: rootOf(page.id),
+      group: concealed(page) || (rootPage && concealed(rootPage)) ? page.id : root,
     });
   }
   for (const page of pages) {

@@ -50,7 +50,11 @@ export function setSession(next: WorkspaceSession): void {
       }
       return best;
     };
-    const ceiling = requester ? rank(requester) : 3;
+    // patrol 1252 E2 symmetric side: the ceiling is the requester
+    // row's OWN level — its container's stamp hides the row, it does
+    // not raise what the row may pull in (an L1 row in an L3
+    // container pulled L3 values that a later downgrade exposed)
+    const ceiling = requester ? Number(effectiveLevel(requester, state).slice(1)) : 3;
     return (
       candidates
         // 0612 P0-2: rollup must not pull values out of concealed rows

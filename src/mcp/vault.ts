@@ -1444,7 +1444,7 @@ export class McpVaultManager {
   }
 }
 
-async function resolveVaultPath(customPath?: string): Promise<string> {
+export async function resolveVaultPath(customPath?: string): Promise<string> {
   if (customPath) {
     const resolved = path.resolve(customPath);
     const exists = await stat(resolved)
