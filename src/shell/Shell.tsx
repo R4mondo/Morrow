@@ -38,7 +38,7 @@ import { commitEditors, pageEditor } from '../app/editor/commits';
 import { newId, saveFile } from '../app/platform/files';
 import { recordedCopy } from '../app/platform/recordedSave';
 import { useVaultName } from '../app/platform/vault';
-import { aiModeKey, demoClockKey, readAiModeFor, readDemoClockFor, vaultScope } from './vaultSettings';
+import { aiModeKey, demoClockKey, legacyVaultScope, readAiModeFor, readDemoClockFor, vaultScope } from './vaultSettings';
 import {
   REAL_TODAY,
   SCREENS,
@@ -737,10 +737,27 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
   useEffect(() => {
     const onSel = () => {
       const sel = document.getSelection();
-      const anchor = sel?.anchorNode;
-      const inEditor = anchor instanceof Node
-        && document.querySelector('.whoop-doc-wrap .ProseMirror')?.contains(anchor);
-      setSelCount(!sel || sel.isCollapsed || !inEditor ? 0 : wordCount(sel.toString()));
+      const editor = document.querySelector('.whoop-doc-wrap .ProseMirror');
+      if (!sel || sel.isCollapsed || !editor || sel.rangeCount === 0) {
+        setSelCount(0);
+        return;
+      }
+      // patrol 1712: clip the range to the editor — a selection
+      // dragged into the margin notes counted their text too, and
+      // could report more selected words than the document holds
+      const range = sel.getRangeAt(0);
+      if (!range.intersectsNode(editor)) {
+        setSelCount(0);
+        return;
+      }
+      const clipped = range.cloneRange();
+      const bounds = document.createRange();
+      bounds.selectNodeContents(editor);
+      if (clipped.compareBoundaryPoints(Range.START_TO_START, bounds) < 0)
+        clipped.setStart(bounds.startContainer, bounds.startOffset);
+      if (clipped.compareBoundaryPoints(Range.END_TO_END, bounds) > 0)
+        clipped.setEnd(bounds.endContainer, bounds.endOffset);
+      setSelCount(wordCount(clipped.toString()));
     };
     document.addEventListener('selectionchange', onSel);
     return () => document.removeEventListener('selectionchange', onSel);
@@ -1051,10 +1068,11 @@ export function Shell({ webDemo }: ShellProps) {
   // are per-vault choices that default safe outside a synthetic vault
   const syntheticVault = vaultIsSynthetic(state);
   const scope = vaultScope(getSession().location);
+  const legacyScope = legacyVaultScope(getSession().location);
   const folderVaultName = useVaultName(getSession().location);
   const vaultLabel = folderVaultName || (syntheticVault ? 'Aldermere v. Vostrel' : 'Case vault');
   const [aiMode, setAiMode] = useState<AiMode>(() =>
-    readAiModeFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault),
+    readAiModeFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault, legacyScope),
   );
   const [chat, setChat] = useState<ChatMessage[]>(readChat);
   // chat lives in memory only (see readChat): no localStorage copy of
@@ -1084,7 +1102,7 @@ export function Shell({ webDemo }: ShellProps) {
   const [historyAt, setHistoryAt] = useState(0);
   const [asking, setAsking] = useState(false);
   const [demoClock, setDemoClock] = useState(() =>
-    readDemoClockFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault),
+    readDemoClockFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault, legacyScope),
   );
   // patrol 1322 P2: aiMode was mount-once — importing a real page
   // into the synthetic vault flipped the stamp but left Demo

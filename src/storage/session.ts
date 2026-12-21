@@ -855,6 +855,27 @@ export class WorkspaceSession {
         cover: snapshot.cover,
         now: Date.now(),
       });
+    if (!result.ok) return result;
+    // patrol 1712: tags come back with the version, like properties
+    // and cover — but classification stamps (l0-l3) never travel
+    // with a restore: the snapshot's stamp could downgrade a level
+    // raised since, and dropping the current stamp could do the
+    // same. Ordinary tags restore, current stamps stay exactly.
+    // A version kept before tags were recorded leaves them alone.
+    if (Array.isArray(snapshot.tags)) {
+      const stamp = /^#?l[0-3]$/i;
+      const currentTags = this.state.pages[snapshot.pageId]?.tags ?? [];
+      const restoredTags = [
+        ...snapshot.tags.filter((tag) => typeof tag === 'string' && !stamp.test(tag.trim())),
+        ...currentTags.filter((tag) => stamp.test(tag.trim())),
+      ];
+      result = this.execute({
+        type: 'page.setTags',
+        id: snapshot.pageId,
+        tags: restoredTags,
+        now: Date.now(),
+      });
+    }
     return result;
   }
 

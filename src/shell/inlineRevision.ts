@@ -273,7 +273,9 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
  *  previously read as "1 words". */
 export function wordCount(text: string): number {
   const cjk = text.match(CJK)?.length ?? 0;
-  const rest = text.replace(CJK, ' ').trim();
+  // patrol 1712: CJK punctuation separates latin words too
+  // (Aldermere，Vostrel is two words, not one token)
+  const rest = text.replace(CJK, ' ').replace(/[，。、；：！？…·「」『』（）【】]/g, ' ').trim();
   const words = rest
     ? rest.split(/\s+/).filter((t) => /[\p{L}\p{N}]/u.test(t)).length
     : 0;

@@ -12,7 +12,7 @@ import { displayTitle } from '../../core/model';
 import type { Snapshot } from '../../core/model';
 import { questionLevel, vaultIsSynthetic } from '../../shell/ai';
 import { disclosureLogForSession } from '../../shell/disclosure';
-import { vaultScope } from '../../shell/vaultSettings';
+import { legacyVaultScope, vaultScope } from '../../shell/vaultSettings';
 import { commitEditors } from '../editor/commits';
 import { desktop } from '../platform/desktop';
 import { getPreferences } from '../platform/preferences';
@@ -115,12 +115,30 @@ function saveKey(): string | null {
   }
 }
 
+// patrol 1712: the pre-widening 32-bit scope's key, read-only
+// migration fallback; writes and clears cover both keys so a
+// cleared conversation cannot resurrect from the legacy copy
+function legacySaveKey(): string | null {
+  try {
+    const location = getSession().location;
+    if (!location) return null;
+    return `${SAVE_KEY}:${legacyVaultScope(location)}`;
+  } catch {
+    return null;
+  }
+}
+
 function restore(): Saved {
   const empty: Saved = { items: [], history: [], owed: [], endpoint: null, historyLevel: null };
   const key = saveKey();
   if (!key) return empty;
   try {
-    const raw = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<Saved> | null;
+    const legacyKey = legacySaveKey();
+    const raw = JSON.parse(
+      localStorage.getItem(key) ??
+        (legacyKey ? localStorage.getItem(legacyKey) : null) ??
+        'null',
+    ) as Partial<Saved> | null;
     if (!raw || !Array.isArray(raw.items)) return empty;
     const items = raw.items
       .filter((item): item is ChatItem => typeof item?.id === 'string' && typeof item.kind === 'string')
@@ -165,6 +183,8 @@ function save(): void {
   try {
     if (state.items.length === 0 && history.length === 0) {
       localStorage.removeItem(key);
+      const legacyKey = legacySaveKey();
+      if (legacyKey) localStorage.removeItem(legacyKey);
       return;
     }
     // functions, like a proposal's apply, are left out by json

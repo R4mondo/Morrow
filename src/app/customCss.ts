@@ -1,6 +1,6 @@
 // your own styles for the app, kept in the vault as .morrow/style.css so they travel with your notes
 import { useSyncExternalStore } from 'react';
-import { vaultScope } from '../shell/vaultSettings';
+import { legacyVaultScope, vaultScope } from '../shell/vaultSettings';
 import { getSession } from './workspace';
 
 const FILE = 'style.css';
@@ -119,15 +119,22 @@ export function customCssTrusted(storage: CssTrustStorage, location: string | nu
   // patrol 1322 P1: unlocated vaults share one scope; trust given
   // in one must not auto-apply CSS in another
   if (!location) return false;
-  return trustedScopes(storage).includes(vaultScope(location));
+  // patrol 1712: dual-recognize the pre-widening 32-bit scope
+  const scopes = trustedScopes(storage);
+  return scopes.includes(vaultScope(location)) || scopes.includes(legacyVaultScope(location));
 }
 
 export function untrustCustomCss(storage: CssTrustStorage, location: string | null): void {
   try {
+    // revocation removes both scopes, or the legacy entry would
+    // resurrect trust the user just withdrew (patrol 1712)
     const scope = vaultScope(location);
+    const legacy = legacyVaultScope(location);
     storage.setItem(
       TRUST_KEY,
-      JSON.stringify(trustedScopes(storage).filter((entry) => entry !== scope)),
+      JSON.stringify(
+        trustedScopes(storage).filter((entry) => entry !== scope && entry !== legacy),
+      ),
     );
   } catch {
     // storage unavailable: nothing persisted to revoke
