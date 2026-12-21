@@ -191,11 +191,59 @@ export function stackMarginTops(
 export function headingJumpIndex(domTexts: string[], outlineIndex: number): number {
   let seen = -1;
   for (let i = 0; i < domTexts.length; i++) {
-    if (!domTexts[i]) continue;
+    if (!domTexts[i]?.trim()) continue;
     seen++;
     if (seen === outlineIndex) return i;
   }
   return -1;
+}
+
+interface OutlineNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: OutlineNode[];
+  text?: string;
+}
+
+/**
+ * Patrol 1122 P2 (kimi26): outline and DOM from one source. The
+ * outline used to collect only top-level headings and only their
+ * text nodes, while the DOM jump counted every rendered h1-h6 —
+ * a heading nested in a callout/blockquote, or made only of a page
+ * link / inline math, shifted every later outline item by one.
+ * Walk the whole doc tree in document order (the order the editor
+ * renders), take inline text plus the label/target/latex a
+ * non-text node renders as, and drop headings with no visible
+ * text — exactly the set headingJumpIndex counts in the DOM.
+ */
+export function outlineHeadings(
+  doc: OutlineNode | undefined,
+): { level: number; text: string }[] {
+  const out: { level: number; text: string }[] = [];
+  const inlineText = (node: OutlineNode): string => {
+    if (node.text) return node.text;
+    const rendered =
+      node.type === 'pageLink'
+        ? (node.attrs?.label ?? node.attrs?.target)
+        : node.type === 'inlineMath'
+          ? node.attrs?.latex
+          : undefined;
+    const own = typeof rendered === 'string' ? rendered : '';
+    return own + (node.content ?? []).map(inlineText).join('');
+  };
+  const walk = (node: OutlineNode) => {
+    if (node.type === 'heading') {
+      const text = (node.content ?? []).map(inlineText).join('').trim();
+      if (text) {
+        const level = Number(node.attrs?.level ?? 1);
+        out.push({ level: Number.isFinite(level) ? Math.min(6, Math.max(1, Math.floor(level))) : 1, text });
+      }
+      return;
+    }
+    node.content?.forEach(walk);
+  };
+  if (doc) walk(doc);
+  return out;
 }
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;

@@ -82,7 +82,7 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { acceptAllRevisions, acceptRevision, applyPlainTextChangeToDoc, authorLabel, parseRevisions, rejectAllRevisions, rejectRevision } from './trackchanges';
-import { anchorSpecs, headingJumpIndex, stackMarginTops, wordCount } from './inlineRevision';
+import { anchorSpecs, headingJumpIndex, outlineHeadings, stackMarginTops, wordCount } from './inlineRevision';
 import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
@@ -674,7 +674,9 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
       if (id) setOpenRev((prev) => (prev === id ? null : id));
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenRev(null);
+      // patrol 1122: Esc cancelling IME composition (or already
+      // handled) must not also close the popover — EditorMenus口径
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) setOpenRev(null);
     };
     window.addEventListener('keydown', onKey);
     const wrap = document.querySelector('.whoop-doc-wrap');
@@ -2314,13 +2316,7 @@ export function Shell({ webDemo }: ShellProps) {
             }}
           />
           <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} text={docText(state.docs[open.id])}
-            headings={(state.docs[open.id]?.content ?? [])
-              .filter((n) => n.type === 'heading')
-              .map((n) => ({
-                level: Number(n.attrs?.level ?? 1),
-                text: (n.content ?? []).map((c) => c.text ?? '').join(''),
-              }))
-              .filter((h) => h.text)}
+            headings={outlineHeadings(state.docs[open.id])}
             registerTyping={registerTyping}
             onDowngrade={(claim) => guardedEdit(() => {
               // D2: rewrite every classification bag quarantine touched
