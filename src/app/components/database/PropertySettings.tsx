@@ -1,6 +1,6 @@
 import { EyeOff, GripVertical, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { formatValue, formulaResult, rowsOf } from '../../../core/database';
+import { concealLockedRows, formatValue, formulaResult, rowsOf } from '../../../core/database';
 import { FORMULA_NAMES } from '../../../core/formula';
 import { COLORS, displayTitle, PROP_TYPES } from '../../../core/model';
 import type { ColorName, DatabaseDef, PageId, PropDef, PropType, ViewDef } from '../../../core/model';
@@ -463,7 +463,9 @@ const FORMULA_EXAMPLES = [
 function FormulaField({ dbId, prop, database }: { dbId: PageId; prop: PropDef; database: DatabaseDef }) {
   const [draft, setDraft] = useState(prop.formula ?? '');
   const state = useWorkspace();
-  const sample = rowsOf(state, dbId)[0];
+  // 1312 P1: the sample row's values preview the formula; a locked
+  // first row must not oracle its retained values here
+  const sample = concealLockedRows(rowsOf(state, dbId), getSession().unreadable)[0];
   const preview = sample ? formulaResult(sample, { ...prop, formula: draft }, database) : null;
   const save = () => {
     if (draft !== (prop.formula ?? ''))

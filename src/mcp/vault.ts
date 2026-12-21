@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it';
 import { appDataDir, isMcpConfigEnabled } from './config';
 import { assembledLevel, effectiveLevel, vaultIsSynthetic } from '../shell/ai';
 import type { DataLevel } from '../shell/ai';
@@ -83,6 +84,102 @@ export const mcpWithheldText = (level: DataLevel): string =>
   `Withheld: that material is classified ${level} and cannot be read or changed over MCP. ` +
   'L3 never leaves this machine and real L2 stays local too; ' +
   'work from lower-classified pages, or classify the page in Morrow first.';
+
+
+// F1 (1312): bracket-balancing scan for [label](dest), [label][ref]
+// and [label] shortcut constructs. A regex only ever balances one
+// nesting level, so [a [b [Secret] c] d](Secret.md) kept its dest;
+// this scanner walks escapes and code spans and matches brackets at
+// any depth, then judges the decoded dest / label text it was given.
+function scrubBracketLinks(
+  markdown: string,
+  isHidden: (target: string) => boolean,
+  label: (text: string) => string,
+  labelText: (text: string) => string,
+  hidden: Set<string>,
+): string {
+  let out = '';
+  let i = 0;
+  const n = markdown.length;
+  // index just past the bracket matching the one at `open`, or -1
+  const matchBracket = (open: number): number => {
+    let depth = 0;
+    for (let j = open; j < n; j++) {
+      const ch = markdown[j]!;
+      if (ch === '\\') j++;
+      else if (ch === '`') {
+        const ticks = /^`+/.exec(markdown.slice(j))![0];
+        const close = markdown.indexOf(ticks, j + ticks.length);
+        if (close !== -1) j = close + ticks.length - 1;
+      } else if (ch === '[') depth++;
+      else if (ch === ']' && --depth === 0) return j + 1;
+    }
+    return -1;
+  };
+  const matchParen = (open: number): number => {
+    let depth = 0;
+    for (let j = open; j < n; j++) {
+      const ch = markdown[j]!;
+      if (ch === '\\') j++;
+      else if (ch === '<' && depth === 1) {
+        const close = markdown.indexOf('>', j);
+        if (close !== -1) j = close;
+      } else if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0) return j + 1;
+    }
+    return -1;
+  };
+  while (i < n) {
+    const bang = markdown[i] === '!' && markdown[i + 1] === '[';
+    if (markdown[i] !== '[' && !bang) {
+      out += markdown[i++];
+      continue;
+    }
+    const open = bang ? i + 1 : i;
+    // wiki links were scrubbed already; leave [[...]] whole
+    if (markdown[open + 1] === '[') {
+      out += markdown.slice(i, open + 2);
+      i = open + 2;
+      continue;
+    }
+    const close = matchBracket(open);
+    if (close === -1) {
+      out += markdown[i++];
+      continue;
+    }
+    const text = markdown.slice(open + 1, close - 1);
+    const prefix = bang ? '!' : '';
+    if (markdown[close] === '(') {
+      const end = matchParen(close);
+      if (end !== -1) {
+        const inner = markdown.slice(close + 1, end - 1).trim();
+        const dest = inner.startsWith('<')
+          ? inner.slice(0, inner.indexOf('>') + 1)
+          : inner.split(/\s+/)[0]!;
+        out += isHidden(dest) ? `${prefix}[${label(text)}](withheld)` : markdown.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    if (markdown[close] === '[') {
+      const refEnd = matchBracket(close);
+      if (refEnd !== -1) {
+        const ref = markdown.slice(close + 1, refEnd - 1);
+        out +=
+          label(text) === 'withheld'
+            ? `${prefix}[withheld][${ref}]`
+            : markdown.slice(i, refEnd);
+        i = refEnd;
+        continue;
+      }
+    }
+    // shortcut reference: [Secret] names the hidden page in plain sight
+    const plain = labelText(text);
+    out += plain !== '' && hidden.has(plain) ? `${prefix}[withheld]` : markdown.slice(i, close);
+    i = close;
+  }
+  return out;
+}
 
 export class McpVaultManager {
   private state: WorkspaceState = { pages: {}, docs: {} };
@@ -178,14 +275,17 @@ export class McpVaultManager {
    * page's own wording at its own level.
    */
   public scrubHiddenLinks(markdown: string): string {
-    // E1 (1232) + F1 (1252): judge a link by its normalized target,
-    // not by regex variants of the hidden name — %-encoding (UTF-8
-    // bytes), paths, backslashes, query/fragment, .markdown, quoted
-    // or parenthesised titles, reference definitions (dest on the
-    // next line included), bare/entity hrefs and NFD spellings all
-    // normalize to the same name before comparison. A label whose
-    // text content (emphasis/entities stripped) is or contains the
-    // hidden name is withheld with the target.
+    // E1 (1232) + F1 (1252) + F1 (1312): judge a link by its decoded
+    // target and its label's text content, never by spelling variants
+    // of the hidden name. Decoding is the renderer's own
+    // (markdown-it unescapeAll: every named/numeric entity and
+    // backslash escape), labels are read as text (HTML tags,
+    // emphasis, brackets and zero-width splits removed), and inline
+    // links are found by bracket balancing, so nesting depth does
+    // not matter. %-encoding, paths, backslashes, query/fragment,
+    // .markdown, titles, reference definitions (dest on the next
+    // line, indented or not), autolinks and every URL-bearing HTML
+    // attribute normalize to the same name before comparison.
     const hidden = new Set<string>();
     for (const page of livePages(this.state.pages)) {
       if (this.isVisible(page)) continue;
@@ -197,17 +297,13 @@ export class McpVaultManager {
         if (name.trim()) hidden.add(name.trim().normalize('NFC').toLowerCase());
     }
     if (hidden.size === 0) return markdown;
-    // HTML entities decode before judging: Secret&#46;md is
-    // Secret.md to every renderer, and Sec&#114;et is the label
-    const decodeEntities = (value: string): string =>
-      value
-        .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-        .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
-        .replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) =>
-          ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[name as 'amp']!,
-        );
+    const unescape = new MarkdownIt().utils.unescapeAll;
     const normalize = (target: string): string => {
-      let value = decodeEntities(target.trim()).replace(/^<|>$/g, '').replace(/\\/g, '/');
+      // browsers strip tab/LF/CR out of URLs before resolving them
+      let value = unescape(target.trim())
+        .replace(/[\t\n\r]/g, '')
+        .replace(/^<|>$/g, '')
+        .replace(/\\/g, '/');
       for (let round = 0; round < 3; round++) {
         try {
           const decoded = decodeURIComponent(value);
@@ -223,12 +319,14 @@ export class McpVaultManager {
       return value.trim().normalize('NFC').toLowerCase();
     };
     const isHidden = (target: string) => hidden.has(normalize(target));
-    // label text content: [**Secret**], [Sec&#114;et] and
-    // [a [Secret] b] all read as the hidden name to a renderer
+    // label text content: [**Secret**], [<b>Sec</b>ret],
+    // [a [b [Secret] c] d] and zero-width splits all read as the
+    // hidden name to a renderer
     const labelText = (text: string): string =>
-      decodeEntities(text)
-        .replace(/[*_`~]/g, '')
-        .replace(/[[\]]/g, '')
+      unescape(text)
+        .replace(/<[^>]*>/g, '')
+        .replace(/[*_`~[\]]/g, '')
+        .replace(/[\u200b\u00ad\ufeff]/g, '')
         .trim()
         .normalize('NFC')
         .toLowerCase();
@@ -242,46 +340,49 @@ export class McpVaultManager {
       isHidden(inner.split('|')[0]!) ? `${bang}[[withheld]]` : whole,
     );
     // reference definitions: [r1]: target "title" — CommonMark also
-    // allows the destination on the following indented line
+    // allows the destination on the following line, indented or not
     out = out.replace(
-      /^([ ]{0,3})\[([^\]]+)\]:[ \t]*(?:\n[ \t]+)?(<[^>\s]+>|\S+)([^\n]*)$/gm,
+      /^([ ]{0,3})\[([^\]]+)\]:[ \t]*(?:\n[ \t]*)?(<[^>\s]+>|\S+)([^\n]*)$/gm,
       (whole, indent: string, ref: string, dest: string) =>
         isHidden(dest) ? `${indent}[${label(ref)}]: withheld` : whole,
     );
-    // inline links/images, any title quoting, one paren level inside,
-    // one bracket level inside the label ([a [Secret] b](...))
-    out = out.replace(
-      /(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g,
-      (whole, bang: string, text: string, inner: string) => {
-        const trimmed = inner.trim();
-        const dest = trimmed.startsWith('<')
-          ? trimmed.slice(0, trimmed.indexOf('>') + 1)
-          : trimmed.split(/\s+/)[0]!;
-        return isHidden(dest) ? `${bang}[${label(text)}](withheld)` : whole;
-      },
-    );
-    // reference usages whose label reads as the hidden name
-    out = out.replace(
-      /(!?)\[([^\]]+)\]\[([^\]]*)\]/g,
-      (whole, bang: string, text: string, ref: string) =>
-        label(text) === 'withheld' ? `${bang}[withheld][${ref}]` : whole,
-    );
-    // shortcut references: [Secret] with its definition scrubbed
-    // above still names the hidden page in plain sight
-    out = out.replace(/(!?)\[([^[\]]+)\](?![[(])/g, (whole, bang: string, text: string) =>
-      labelText(text) !== '' && hidden.has(labelText(text)) ? `${bang}[withheld]` : whole,
-    );
-    // autolinks and html href/src pointing at a hidden page file
+    // inline links/images, reference usages and shortcuts, found by
+    // scanning with bracket/paren balancing (escapes and code spans
+    // skipped) instead of a one-level regex
+    out = scrubBracketLinks(out, isHidden, label, labelText, hidden);
+    // autolinks pointing at a hidden page file; the decoded target
+    // decides, so an entity dot cannot dodge a literal-dot test
     out = out.replace(/<([^<>\s]+)>/g, (whole, dest: string) =>
-      /[/.]/.test(dest) && isHidden(dest) ? '<withheld>' : whole,
+      isHidden(dest) ? '<withheld>' : whole,
     );
-    out = out.replace(
-      /\b(href|src)(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
-      (whole, attr: string, eq: string, raw: string) => {
-        const dest = raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : raw;
-        return isHidden(dest) ? `${attr}${eq}"withheld"` : whole;
-      },
-    );
+    // every URL-bearing HTML attribute (href/src/srcset/poster/
+    // action/formaction/cite/background/data/ping/manifest/longdesc/
+    // icon/codebase/dynsrc/lowsrc/profile/xlink:href), srcset
+    // candidates judged one by one, style url(...) included
+    const URL_ATTRS =
+      /^(?:href|src|srcset|poster|action|formaction|cite|background|data|ping|manifest|longdesc|icon|codebase|dynsrc|lowsrc|profile|xlink:href)$/i;
+    out = out.replace(/<([a-zA-Z][^<>]*?)>/g, (whole, inner: string) => {
+      let changed = false;
+      const rewritten = inner.replace(
+        /([a-zA-Z][\w:-]*)(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/g,
+        (attrWhole: string, attr: string, eq: string, raw: string) => {
+          const quoted = raw.startsWith('"') || raw.startsWith("'");
+          const value = quoted ? raw.slice(1, -1) : raw;
+          const candidates =
+            attr.toLowerCase() === 'srcset'
+              ? value.split(',').map((part) => part.trim().split(/\s+/)[0]!)
+              : attr.toLowerCase() === 'style'
+                ? [...value.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)].map((m) => m[1]!)
+                : URL_ATTRS.test(attr)
+                  ? value.split(/\s+/)
+                  : [];
+          if (!candidates.some((candidate) => candidate && isHidden(candidate))) return attrWhole;
+          changed = true;
+          return `${attr}${eq}"withheld"`;
+        },
+      );
+      return changed ? `<${rewritten}>` : whole;
+    });
     return out;
   }
 

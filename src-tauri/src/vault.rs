@@ -1459,13 +1459,24 @@ fn strip_comment(value: &str) -> &str {
     }
 }
 
-// a block-list item with any anchor/tag prefix removed: `- &a l3`
-// and `- !!str l3` are the tag l3 to a YAML parser
-fn block_item(text: &str) -> &str {
-    let mut rest = strip_comment(text.trim());
+// 1312 F2: anchor/tag prefixes are not part of the node they prefix
+// — `&a classification: L3`, `!!str "ta\\u0067s": [l3]`,
+// `- &a "l\\u0033"` and `tags: &a` + block items are all stamp
+// constructs to a YAML parser. Strip `&anchor` / `!tag` / `!!tag`
+// prefix tokens before judging any key, value or block item, so the
+// scanner judges the node itself instead of a stranger. A value that
+// is only prefixes (`tags: &a`) judges as empty, and its block items
+// are read as the tags they are.
+fn strip_yaml_prefixes(text: &str) -> &str {
+    let mut rest = text.trim();
     loop {
         let Some((first, tail)) = rest.split_once(char::is_whitespace) else {
-            return rest;
+            // a lone prefix token is an empty node with a name/tag
+            return if rest.starts_with('&') || rest.starts_with('!') {
+                ""
+            } else {
+                rest
+            };
         };
         if first.starts_with('&') || first.starts_with('!') {
             rest = tail.trim_start();
@@ -1473,6 +1484,12 @@ fn block_item(text: &str) -> &str {
             return rest;
         }
     }
+}
+
+// a block-list item with any anchor/tag prefix removed: `- &a l3`
+// and `- !!str l3` are the tag l3 to a YAML parser
+fn block_item(text: &str) -> &str {
+    strip_yaml_prefixes(strip_comment(text.trim()))
 }
 
 fn peer_may_receive_page(text: &str) -> bool {
@@ -1526,7 +1543,11 @@ fn peer_may_receive_page(text: &str) -> bool {
         if trimmed == "-" || trimmed.starts_with("- ") {
             let item = block_item(&trimmed[1..]);
             if in_tags {
-                if is_level_tag(item) {
+                // 1312 F2: `- "l\\u0033"` is the tag l3 decoded; an
+                // escaped item in a tags block is not judged here
+                if item.contains('\\') {
+                    ambiguous = true;
+                } else if is_level_tag(item) {
                     consider(item, &mut explicit);
                 }
             } else if in_classification {
@@ -1537,9 +1558,8 @@ fn peer_may_receive_page(text: &str) -> bool {
         }
         // an explicit key (`? classification`) is not judged here
         if trimmed == "?" || trimmed.starts_with("? ") {
-            if is_stamp_key(&stamp_key(trimmed[1..].trim()))
-                || escaped_quoted_key(trimmed[1..].trim())
-            {
+            let named = strip_yaml_prefixes(trimmed[1..].trim());
+            if is_stamp_key(&stamp_key(named)) || escaped_quoted_key(named) {
                 ambiguous = true;
             }
             in_tags = false;
@@ -1554,13 +1574,16 @@ fn peer_may_receive_page(text: &str) -> bool {
             // stamp; one with no parent, or under a stamp, is not
             // judged exactly and withholds
             if let Some(kind) = pending_scalar.take() {
-                let value = strip_comment(trimmed);
+                let value = strip_yaml_prefixes(strip_comment(trimmed));
                 if kind == "classification" {
                     consider(value, &mut explicit);
+                } else if value.contains('\\') {
+                    ambiguous = true;
                 } else if is_level_tag(value) {
                     consider(value, &mut explicit);
                 }
             } else if let Some((key, _)) = trimmed.split_once(':') {
+                let key = strip_yaml_prefixes(key);
                 if escaped_quoted_key(key) {
                     ambiguous = true;
                 } else if is_stamp_key(&stamp_key(key))
@@ -1579,6 +1602,7 @@ fn peer_may_receive_page(text: &str) -> bool {
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
+        let key = strip_yaml_prefixes(key);
         if escaped_quoted_key(key) {
             ambiguous = true;
         }
@@ -1588,7 +1612,7 @@ fn peer_may_receive_page(text: &str) -> bool {
             ambiguous = true;
         }
         parent_key = Some(key.clone());
-        let value = strip_comment(value.trim());
+        let value = strip_yaml_prefixes(strip_comment(value.trim()));
         if is_stamp_key(&key) && value.contains('\\') {
             // an escaped stamp value ("l\u0033") is not judged here
             ambiguous = true;
@@ -2136,6 +2160,18 @@ mod tests {
             "---\n\"classific\\x61tion\": L3\nclassification: L1\n---\nsecret\n",
             "---\n\"ta\\u0067s\": [l3]\nclassification: L1\n---\nsecret\n",
             "---\nclassification: L1\ntags: [\"l\\u0033\"]\n---\nsecret\n",
+            // 1312 F2: anchor/tag-prefixed keys (plain and escaped),
+            // escaped tags block items, anchor/tag-only tags values
+            // whose block items carry the level
+            "---\n&a \"classific\\u0061tion\": L3\nclassification: L1\n---\nsecret\n",
+            "---\n!!str \"classific\\u0061tion\": L3\nclassification: L1\n---\nsecret\n",
+            "---\n? &a \"classific\\u0061tion\"\n: L3\nclassification: L1\n---\nsecret\n",
+            "---\n&a classification: L3\nclassification: L1\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - \"l\\u0033\"\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  - &a \"l\\u0033\"\n---\nsecret\n",
+            "---\nclassification: L1\ntags: &a\n  - l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags: !!seq\n  - l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  \"l\\u0033\"\n---\nsecret\n",
         ] {
             assert!(!peer_may_receive_page(text), "served: {text:?}");
         }

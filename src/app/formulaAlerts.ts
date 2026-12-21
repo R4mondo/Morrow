@@ -4,9 +4,9 @@ import { dateKey } from '../core/daily';
 import { formatValue, formulaResult, rowsOf } from '../core/database';
 import { displayTitle } from '../core/model';
 import type { FormulaValue } from '../core/formula';
-import type { PropDef, WorkspaceState } from '../core/model';
+import type { PageId, PropDef, WorkspaceState } from '../core/model';
 import { desktop } from './platform/desktop';
-import { getState } from './workspace';
+import { getSession, getState } from './workspace';
 
 const KEY = 'morrow.formulaAlerts';
 const CHECK_EVERY_MS = 5 * 60 * 1000;
@@ -25,6 +25,9 @@ export function alertMatches(prop: PropDef, value: FormulaValue): boolean {
 export function dueAlerts(
   state: WorkspaceState,
   now: Date,
+  // 1312 P1: a locked row's retained title/value never reaches a
+  // desktop notification; unreadable rows are skipped whole
+  unreadable: ReadonlySet<PageId> = new Set(),
 ): Array<{ key: string; pageId: string; title: string; body: string }> {
   const out: Array<{ key: string; pageId: string; title: string; body: string }> = [];
   const day = dateKey(now);
@@ -33,7 +36,7 @@ export function dueAlerts(
     const watched = page.database.properties.filter((prop) => prop.type === 'formula' && prop.notify);
     if (!watched.length) continue;
     for (const row of rowsOf(state, page.id)) {
-      if (row.trashedAt !== null || row.archivedAt !== null) continue;
+      if (row.trashedAt !== null || row.archivedAt !== null || unreadable.has(row.id)) continue;
       for (const prop of watched) {
         const { value } = formulaResult(row, prop, page.database);
         if (!alertMatches(prop, value)) continue;
@@ -66,7 +69,7 @@ function check(): void {
     return;
   }
   const already = told();
-  const fresh = dueAlerts(state, new Date()).filter((alert) => !already.includes(alert.key));
+  const fresh = dueAlerts(state, new Date(), getSession().unreadable).filter((alert) => !already.includes(alert.key));
   if (!fresh.length) return;
   for (const alert of fresh) desktop?.notify?.(alert.title, alert.body, alert.pageId);
   try {

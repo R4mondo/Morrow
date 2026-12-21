@@ -145,8 +145,9 @@ describe('wave55 database table rows: UI unencoded (registered), publish leak fi
       /\.filter\(\(row\) => !row\.encrypted && !getSession\(\)\.unreadable\.has\(row\.id\)\)/,
     );
     expect(read('src/core/bases.ts')).toMatch(/!page\.encrypted &&\s+!context\.unreadable\?\.has\(page\.id\)/);
-    // formulaAlerts: trashed/archived skipped, encrypted/unreadable
-    // retained rows still notify the owner (registered with wave47①)
+    // formulaAlerts: trashed/archived skipped; 1312 P1 closed the
+    // locked-row bypass — with the session unreadable set passed
+    // (as check() now does) a locked row no longer notifies
     const alertDb: DatabaseDef = {
       properties: [
         {
@@ -173,9 +174,8 @@ describe('wave55 database table rows: UI unencoded (registered), publish leak fi
       ),
       docs: {},
     };
-    expect(dueAlerts(alertState, new Date(2026, 11, 19)).map((a) => a.pageId).sort()).toEqual([
-      'acme',
-      'vault',
-    ]);
+    expect(
+      dueAlerts(alertState, new Date(2026, 11, 19), new Set(['vault'])).map((a) => a.pageId),
+    ).toEqual(['acme']);
   });
 });
