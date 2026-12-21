@@ -5,6 +5,7 @@ import { backRelationUpdates, reconcileBackRelations, relationRenameUpdates } fr
 import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
+import { effectiveLevel } from '../shell/ai';
 import { isEffectivelyTrashed } from '../core/tree';
 import { displayTitle } from '../core/model';
 import type { PageId, PageMeta, WorkspaceState } from '../core/model';
@@ -19,28 +20,39 @@ let session: WorkspaceSession | null = null;
 export function setSession(next: WorkspaceSession): void {
   session = next;
   // a formula's rollup() finds a relation's rows in the workspace open now
-  setRelatedLookup((titles, databaseId) => {
+  setRelatedLookup((titles, databaseId, requester) => {
     const state = next.getState();
     const wanted = new Set(titles.map((title) => title.trim().toLowerCase()).filter(Boolean));
     if (wanted.size === 0) return [];
     const candidates = databaseId
       ? rowsOf(state, databaseId)
       : Object.values(state.pages).filter((page) => page.trashedAt === null);
-    return candidates
-      // 0612 P0-2: rollup must not pull values out of concealed rows
-      // (encrypted/unreadable/effectively trashed) into live pages or
-      // published HTML — same exclusion as site/backup row filters
-      .filter(
-        (page) =>
-          !page.encrypted &&
-          !next.unreadable.has(page.id) &&
-          !isEffectivelyTrashed(state.pages, page.id),
-      )
-      .filter((page) => wanted.has(displayTitle(page).toLowerCase()))
-      .map((page) => {
-        const parent = page.parentId ? state.pages[page.parentId] : undefined;
-        return { page, database: parent?.kind === 'database' ? (parent.database ?? null) : null };
-      });
+    // patrol 1152 B4: a rollup result lands in the requesting row,
+    // so candidates classified above that row are out — an L3 row's
+    // value must not materialise into an L1 row. The row's own level
+    // decides (the database container is usually unmarked; counting
+    // it would raise every row to L3 and per-row stamps would mean
+    // nothing).
+    const rank = (page: PageMeta) => Number(effectiveLevel(page, state).slice(1));
+    const ceiling = requester ? rank(requester) : 3;
+    return (
+      candidates
+        // 0612 P0-2: rollup must not pull values out of concealed rows
+        // (encrypted/unreadable/effectively trashed) into live pages or
+        // published HTML — same exclusion as site/backup row filters
+        .filter(
+          (page) =>
+            !page.encrypted &&
+            !next.unreadable.has(page.id) &&
+            !isEffectivelyTrashed(state.pages, page.id) &&
+            rank(page) <= ceiling,
+        )
+        .filter((page) => wanted.has(displayTitle(page).toLowerCase()))
+        .map((page) => {
+          const parent = page.parentId ? state.pages[page.parentId] : undefined;
+          return { page, database: parent?.kind === 'database' ? (parent.database ?? null) : null };
+        })
+    );
   });
 }
 

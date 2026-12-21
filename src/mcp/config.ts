@@ -39,12 +39,15 @@ export async function isMcpConfigEnabled(customVaultPath?: string): Promise<bool
     return process.env.MORROW_MCP_ENABLED === '1' || process.env.MORROW_MCP_ENABLED === 'true';
   }
 
-  // Default to enabled during automated unit test suites when not explicitly overridden
-  if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
-    return true;
-  }
-
-  const enabled = (await readEnabled(path.join(appDataDir(), 'mcp.json'))) ?? false;
+  // patrol 1152 B2: no test-mode bypass (NODE_ENV=test/VITEST used
+  // to switch MCP on past the app switch and the vault veto; tests
+  // set MORROW_MCP_ENABLED explicitly), and a relative appData path
+  // (HOME/APPDATA unset, XDG_CONFIG_HOME relative) resolves against
+  // cwd, where a planted .config/Morrow/mcp.json self-enabled the
+  // server. Only an absolute app-data folder may switch it on.
+  const appData = appDataDir();
+  if (!path.isAbsolute(appData)) return false;
+  const enabled = (await readEnabled(path.join(appData, 'mcp.json'))) ?? false;
   if (!enabled) return false;
 
   // Vault-level veto only: enabled:false in <vault>/.morrow/mcp.json

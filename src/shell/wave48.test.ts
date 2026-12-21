@@ -76,9 +76,10 @@ describe('wave48 aggregation excludes unreadable and encrypted pages', () => {
 
   it('MCP search_pages excludes encrypted and unreadable pages like the assistant', () => {
     // S1: exclusion is the visibility verdict (encrypted/unreadable
-    // plus classification), defined once in isVisible
+    // plus classification), defined once in isVisible; patrol 1152
+    // B1 widened it to the whole ancestor chain (current, not page)
     const vault = read('src/mcp/vault.ts');
-    expect(vault).toMatch(/!page\.encrypted && !this\.unreadable\.has\(page\.id\)/);
+    expect(vault).toMatch(/current\.encrypted \|\|\s+this\.unreadable\.has\(current\.id\)/);
     expect(vault).toMatch(/exclude: \(page\) => !this\.isVisible\(page\)/);
   });
 

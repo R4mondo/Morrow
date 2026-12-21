@@ -79,7 +79,16 @@ export function readPageText(text: string): ReadPage {
     icon,
     cover: validCover(data.cover),
     kind,
-    tags: readTags(data.tags ?? data.tag),
+    // patrol 1152 B5: tag/tags (and case variants) union — picking
+    // one dropped an l3 tag sitting in the other and the page read
+    // back at the lower level on a fresh open
+    tags: [
+      ...new Set(
+        Object.entries(data)
+          .filter(([key]) => ['tags', 'tag'].includes(key.toLowerCase()))
+          .flatMap(([, value]) => readTags(value)),
+      ),
+    ],
     database: kind === 'database' ? normalizeDatabase(data.database) : null,
     data,
     extra,

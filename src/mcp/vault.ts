@@ -142,7 +142,22 @@ export class McpVaultManager {
   }
 
   public isVisible(page: PageMeta): boolean {
-    return !page.encrypted && !this.unreadable.has(page.id) && this.levelAllowed(this.levelOf(page));
+    // patrol 1152 B1: ancestors count too — an L1 child of an L3
+    // parent leaked the parent's title through its file path and
+    // search path even though its own body was clean. A page is
+    // visible only when its whole chain is.
+    const seen = new Set<string>();
+    let current: PageMeta | undefined = page;
+    while (current) {
+      if (seen.has(current.id)) return false;
+      seen.add(current.id);
+      if (current.encrypted || this.unreadable.has(current.id) || !this.levelAllowed(this.levelOf(current)))
+        return false;
+      if (!current.parentId) return true;
+      current = this.state.pages[current.parentId];
+      if (!current) return false;
+    }
+    return true;
   }
 
   /** visible live pages, for resources/prompts that enumerate */
@@ -173,18 +188,75 @@ export class McpVaultManager {
       ].filter(Boolean);
       for (const name of names) {
         const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // patrol 1152 B1: whitespace-padded wiki targets and markdown
+        // link targets (plain, angle-bracketed, %-encoded, pathed)
+        // leaked the hidden title past the exact [[Name]] scrub
         out = out.replace(
-          new RegExp(`(!?)\\[\\[${escaped}(?:#[^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`, 'gi'),
+          new RegExp(`(!?)\\[\\[\\s*${escaped}\\s*(?:#[^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`, 'gi'),
           '$1[[withheld]]',
+        );
+        const encoded = name
+          .split('')
+          .map((char) =>
+            /[A-Za-z0-9\-._~]/.test(char)
+              ? char
+              : `(?:${char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|%${char
+                  .codePointAt(0)!
+                  .toString(16)
+                  .toUpperCase()
+                  .padStart(2, '0')})`,
+          )
+          .join('');
+        out = out.replace(
+          new RegExp(
+            `(!?)\\[([^\\]]*)\\]\\(\\s*<?(?:[^)\\s]*/)?${encoded}(?:\\.(?:md|canvas))?(?:#[^)\\s]*)?>?(?:\\s+"[^"]*")?\\s*\\)`,
+            'gi',
+          ),
+          '$1[$2](withheld)',
         );
       }
     }
     return out;
   }
 
+  /**
+   * Patrol 1152 B1: search snippets are doc text with the link
+   * brackets already stripped, so a hidden title survives there as
+   * plain words. Snippets scrub the plain names too (readPage prose
+   * mentions stay the visible page's own wording).
+   */
+  public scrubHiddenTitles(text: string): string {
+    let out = this.scrubHiddenLinks(text);
+    for (const page of livePages(this.state.pages)) {
+      if (this.isVisible(page)) continue;
+      const names = [
+        displayTitle(page),
+        ...(Array.isArray(page.extra?.aliases) ? page.extra.aliases.map(String) : []),
+      ].filter((name) => name.trim().length > 0);
+      for (const name of names) {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        out = out.replace(new RegExp(escaped, 'gi'), 'withheld');
+      }
+    }
+    return out;
+  }
+
   private assertLevel(page: PageMeta): PageMeta {
-    const level = this.levelOf(page);
-    if (!this.levelAllowed(level)) throw new Error(mcpWithheldText(level));
+    // patrol 1152 B1: the whole ancestor chain, not just the page —
+    // creating/editing under a visible child of a hidden parent
+    // returned the hidden title in the resulting path
+    const levels: DataLevel[] = [];
+    const seen = new Set<string>();
+    let current: PageMeta | undefined = page;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      levels.push(this.levelOf(current));
+      if (!current.parentId) break;
+      current = this.state.pages[current.parentId];
+      if (!current) levels.push('L3');
+    }
+    const level = highestMcpLevel(levels);
+    if (!this.levelAllowed(level) || !this.isVisible(page)) throw new Error(mcpWithheldText(level));
     return page;
   }
 
@@ -385,8 +457,10 @@ export class McpVaultManager {
   // page is private and protected, never reported as empty or rewritten
   private guarded(page: PageMeta): PageMeta {
     if (page.encrypted || this.unreadable.has(page.id)) {
+      // patrol 1152 P2-2: no title in the error — an id caller must
+      // not learn a locked page's name from the refusal
       throw new Error(
-        `"${displayTitle(page)}" is locked. Its content could not be read, ` +
+        'That page is locked. Its content could not be read, ' +
           'so it is protected from changes and cannot be read or changed over MCP.',
       );
     }
@@ -399,12 +473,12 @@ export class McpVaultManager {
     this.guarded(page);
     if (page.kind === 'canvas') {
       throw new Error(
-        `"${displayTitle(page)}" is a canvas and cannot be changed over MCP; ` +
+        'That page is a canvas and cannot be changed over MCP; ' +
           'edit a text page it references by that page’s name.',
       );
     }
     if (page.kind === 'database') {
-      throw new Error(`"${displayTitle(page)}" is a database, only its row pages can be changed over MCP.`);
+      throw new Error('That page is a database, only its row pages can be changed over MCP.');
     }
     // S1: an external caller that may not read a page may not
     // replace, append to or trash it sight unseen either
@@ -484,15 +558,20 @@ export class McpVaultManager {
           ),
         ),
       )
-      .map((result) => ({
-        ...result,
-        snippets: result.snippets.map((s) => ({
+      .map((result) => {
+        const scrub = (s: { before: string; match: string; after: string }) => ({
           ...s,
-          before: this.scrubHiddenLinks(s.before),
-          match: this.scrubHiddenLinks(s.match),
-          after: this.scrubHiddenLinks(s.after),
-        })),
-      }));
+          before: this.scrubHiddenTitles(s.before),
+          match: this.scrubHiddenTitles(s.match),
+          after: this.scrubHiddenTitles(s.after),
+        });
+        return {
+          ...result,
+          snippet: result.snippet ? scrub(result.snippet) : result.snippet,
+          snippets: result.snippets.map(scrub),
+          firstMatch: result.firstMatch ? this.scrubHiddenTitles(result.firstMatch) : result.firstMatch,
+        };
+      });
   }
 
   public listTags(): TagSummary[] {
@@ -514,7 +593,9 @@ export class McpVaultManager {
     const graph = buildGraph(this.state, { ...DEFAULT_GRAPH_OPTIONS, ...options });
     const visible = new Set(this.visiblePages().map((page) => page.id));
     const keptPages = new Set(
-      graph.nodes.filter((node) => node.kind === 'page' && node.pageId && visible.has(node.pageId)).map((n) => n.id),
+      graph.nodes
+        .filter((node) => node.kind === 'page' && node.pageId && visible.has(node.pageId))
+        .map((n) => n.id),
     );
     const links = graph.links.filter(
       (link) =>
@@ -1019,8 +1100,9 @@ async function resolveVaultPath(customPath?: string): Promise<string> {
     currentDir = parentDir;
   }
 
-  // Try to read Morrow desktop vault list
-  {
+  // Try to read Morrow desktop vault list (absolute appData only —
+  // a relative one resolves against cwd, patrol 1152 B2)
+  if (path.isAbsolute(appDataDir())) {
     const vaultsJson = path.join(appDataDir(), 'vaults.json');
     try {
       const data = JSON.parse(await readFile(vaultsJson, 'utf8')) as {
@@ -1048,7 +1130,6 @@ async function resolveVaultPath(customPath?: string): Promise<string> {
   // happened to launch in (home, /) as a vault scanned and wrote
   // registry files there and exposed its tree to the caller.
   throw new Error(
-    'No Morrow vault found. Pass --vault <path> (or set MORROW_VAULT), ' +
-      'or launch inside a vault folder.',
+    'No Morrow vault found. Pass --vault <path> (or set MORROW_VAULT), ' + 'or launch inside a vault folder.',
   );
 }

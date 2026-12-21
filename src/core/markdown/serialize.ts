@@ -494,8 +494,7 @@ export function wikiLink(node: DocNode, options: SerializeOptions, inTable = fal
   // safe export: a concealed/missing target never falls back to the
   // stored label, which may be the concealed page's old title
   const target =
-    resolved ??
-    (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
+    resolved ?? (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
   const anchor =
     typeof node.attrs?.anchor === 'string'
       ? `#${options.safeExport ? inertAttr(node.attrs.anchor) : node.attrs.anchor}`
@@ -564,7 +563,7 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
     if (node.type === 'inlineMath') {
       closeTo(0);
       const latex = String(node.attrs?.latex ?? '').trim();
-      if (options.safeExport && latex.includes('$')) {
+      if (options.safeExport && (latex.includes('$') || /\n[ \t]*\n/.test(latex))) {
         // D3/E1: same fence-break as block math, inline — degrade via
         // codeSpan, whose fence outruns any backtick run inside and
         // pads edge backticks so they cannot merge with the fence
@@ -624,8 +623,12 @@ function sameMark(a: DocMark, b: DocMark): boolean {
 }
 
 function codeSpan(text: string): string {
-  const fence = '`'.repeat(longestRun(text, '`') + 1);
-  const padded = text.startsWith('`') || text.endsWith('`') ? ` ${text} ` : text;
+  // patrol 1152 B3: a blank line ends the paragraph and with it the
+  // code span, reviving whatever markup followed as live markdown
+  // (an img in degraded inlineMath). Collapse blank lines to a space.
+  const collapsed = text.replace(/\r?\n[ \t]*(\r?\n[ \t]*)+/g, ' ');
+  const fence = '`'.repeat(longestRun(collapsed, '`') + 1);
+  const padded = collapsed.startsWith('`') || collapsed.endsWith('`') ? ` ${collapsed} ` : collapsed;
   return `${fence}${padded}${fence}`;
 }
 

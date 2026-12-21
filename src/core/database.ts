@@ -284,6 +284,9 @@ export function valueOf(page: PageMeta, propId: string, database?: DatabaseDef):
 export type RelatedLookup = (
   titles: string[],
   database: string | undefined,
+  // patrol 1152 B4: the row asking — a rollup must not pull values
+  // from a row classified above the row the result lands in
+  requester?: PageMeta,
 ) => Array<{
   page: PageMeta;
   database: DatabaseDef | null;
@@ -361,7 +364,7 @@ export function formulaResult(
     if (!relation) throw new Error(`There is no relation called ${relationName}`);
     const raw = page.properties[relation.id];
     const titles = (Array.isArray(raw) ? raw : raw ? [String(raw)] : []).map(String);
-    const related = relatedLookup ? relatedLookup(titles, relation.relation) : [];
+    const related = relatedLookup ? relatedLookup(titles, relation.relation, page) : [];
     const wanted = targetName.trim().toLowerCase();
     const values = related.map(({ page: other, database: otherDatabase }): FormulaValue => {
       if (!wanted || ['title', 'name'].includes(wanted)) return displayTitle(other);
@@ -829,7 +832,17 @@ export function databaseFromTable(header: string[], rows: string[][], newId: () 
   // frontmatter keys are case sensitive, so Tags is a property while tags stays morrow's own
   // wave6: classification/synthetic columns would overwrite the row
   // page's own stamp on vault write-back (managed wins extra)
-  const reserved = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'aliases', 'classification', 'synthetic']);
+  const reserved = new Set([
+    'title',
+    'icon',
+    'kind',
+    'tags',
+    'tag',
+    'database',
+    'aliases',
+    'classification',
+    'synthetic',
+  ]);
   const used = new Set<string>();
   const properties: PropDef[] = [];
   header.slice(1).forEach((rawName, offset) => {

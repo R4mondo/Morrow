@@ -191,17 +191,25 @@ describe('wave59 MCP stale state attacks', () => {
   });
 
   it('S1: prepare() reloads the read surface; sync reads alone stay as of last reload', async () => {
-    await withDir(async (dir) => {
-      await put(dir, 'Note.md', '---\nclassification: L1\n---\noriginal\n');
-      const manager = await McpVaultManager.open(dir);
-      await put(dir, 'Note.md', '---\nclassification: L1\n---\nchanged outside\n');
-      await put(dir, 'New.md', '---\nclassification: L1\n---\nbrand new\n');
-      // the manager's sync reads are a snapshot; every MCP handler
-      // calls prepare() first (s1Gate.test.ts covers the handlers)
-      expect(manager.readPage('Note').markdown).toContain('original');
-      await manager.prepare();
-      expect(manager.readPage('Note').markdown).toContain('changed outside');
-      expect(manager.listPages().map((page) => page.title)).toContain('New');
-    });
+    // patrol 1152 B2: no NODE_ENV=test bypass; opt in explicitly
+    const saved = process.env.MORROW_MCP_ENABLED;
+    process.env.MORROW_MCP_ENABLED = 'true';
+    try {
+      await withDir(async (dir) => {
+        await put(dir, 'Note.md', '---\nclassification: L1\n---\noriginal\n');
+        const manager = await McpVaultManager.open(dir);
+        await put(dir, 'Note.md', '---\nclassification: L1\n---\nchanged outside\n');
+        await put(dir, 'New.md', '---\nclassification: L1\n---\nbrand new\n');
+        // the manager's sync reads are a snapshot; every MCP handler
+        // calls prepare() first (s1Gate.test.ts covers the handlers)
+        expect(manager.readPage('Note').markdown).toContain('original');
+        await manager.prepare();
+        expect(manager.readPage('Note').markdown).toContain('changed outside');
+        expect(manager.listPages().map((page) => page.title)).toContain('New');
+      });
+    } finally {
+      if (saved === undefined) delete process.env.MORROW_MCP_ENABLED;
+      else process.env.MORROW_MCP_ENABLED = saved;
+    }
   });
 });
