@@ -47,6 +47,7 @@ const GATED = [
   'openLink',
   'copyImage',
   'manifest',
+  'syncIgnored',
   'identity',
   'rename',
   'readSynced',

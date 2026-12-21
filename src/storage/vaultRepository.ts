@@ -1094,13 +1094,13 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async allSnapshots(): Promise<Snapshot[]> {
-    // patrol 1412 B2: listing failure with the history dir present
-    // is unreadable history (throw, carrier fails closed); only a
-    // genuinely absent dir is an empty history
-    const files = await this.bridge.listFiles(HISTORY_DIR).catch(async (error: unknown) => {
-      if (await this.bridge.exists(HISTORY_DIR).catch(() => true)) throw error;
-      return [];
-    });
+    // patrol 1412 B2 + 1552 residual: the bridge contract is now
+    // "only a genuinely missing dir lists as []" (1452), so a
+    // listing failure is unreadable history and rethrows as-is —
+    // the old exists() check could not tell missing from
+    // unreachable (.morrow a plain file: list throws, exists says
+    // false) and swallowed the error back into an empty set
+    const files = await this.bridge.listFiles(HISTORY_DIR);
     const all: Snapshot[] = [];
     for (const file of files) {
       const id = basename(stripExtension(file.path));

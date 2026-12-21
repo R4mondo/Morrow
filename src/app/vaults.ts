@@ -33,7 +33,12 @@ export async function switchVault(dir: string, options: { copyLegacy?: boolean }
     // session still tries after this refuses instead of landing in
     // whichever vault the shell resolves against (vaultGate)
     sealVaultIo();
-    const result = await vault.select(dir);
+    const result = await vault.select(dir).catch((error: unknown) => {
+      // patrol 1552 P2: an IPC-level reject must not leave the
+      // seal stuck on a vault that never switched
+      unsealVaultIo();
+      throw error;
+    });
     if (!result.ok) {
       unsealVaultIo();
       toast(result.error ?? t('toasts.folderCouldNotOpen'), { tone: 'error' });

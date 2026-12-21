@@ -3,6 +3,7 @@ import { foldersToTidy, planPull } from '../core/sync';
 import { guardIncomingSyncFile, guardSyncDelete } from '../core/syncGate';
 import { commitEditors } from './editor/commits';
 import { desktop } from './platform/desktop';
+import { sealVaultIo, unsealVaultIo } from './platform/vaultGate';
 import type { SyncStatus } from './platform/desktop';
 import { recordedImport } from './platform/recordedSave';
 import { t, tp } from './i18n';
@@ -301,9 +302,28 @@ export async function copyVaultFrom(peerId: string, dir: string): Promise<{ ok: 
   if (!hello.vaultId) return { ok: false, error: t('toasts.peerNoVault', { name: hello.name }) };
   const prepared = await vault.prepareCopy(dir, hello.vaultId);
   if (!prepared.ok) return prepared;
+  // patrol 1552 P2: the other select+reload point gets the same
+  // guard as switchVault — stop the turn, flush, seal IO before
+  // select, unseal if the switch does not happen
+  await import('./assistant/chat')
+    .then(({ stopTurnAndWait }) => stopTurnAndWait())
+    .catch(() => {});
+  try {
+    await commitEditors();
+    await getSession().flush();
+  } catch {
+    // no workspace open yet
+  }
   sessionStorage.setItem('morrow.syncAfterOpen', peerId);
-  const selected = await vault.select(dir);
-  if (!selected.ok) return { ok: false, error: selected.error ?? t('toasts.folderNotOpened') };
+  sealVaultIo();
+  const selected = await vault.select(dir).catch((error: unknown) => {
+    unsealVaultIo();
+    throw error;
+  });
+  if (!selected.ok) {
+    unsealVaultIo();
+    return { ok: false, error: selected.error ?? t('toasts.folderNotOpened') };
+  }
   window.location.reload();
   return { ok: true };
 }
