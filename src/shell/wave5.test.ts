@@ -47,7 +47,7 @@ describe('wave5 AI context assembly', () => {
         pub: doc(`Procedural note hearing listed London. ${SECRET}`),
       },
     };
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'procedural note hearing listed London', mode: 'demo',
       log: memoryLog(), config: cloud, fetchImpl: noFetch,
     });
@@ -62,7 +62,7 @@ describe('wave5 AI context assembly', () => {
       },
       docs: { secret: doc('Unrelated body text.'), pub: doc('The hearing is listed in London.') },
     };
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'hearing listed London', mode: 'demo', log: memoryLog(), config: cloud,
       fetchImpl: noFetch,
       quote: { text: 'hearing listed', pageId: 'pub', sourceTitle: SECRET },

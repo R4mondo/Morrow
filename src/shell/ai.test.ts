@@ -93,7 +93,7 @@ describe('ai layer guardrails', () => {
 
   it('blocks L3 + cloud before any fetch, still writes both disclosure lines', async () => {
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(),
       question: 'What is the settlement reserve figure?',
       mode: 'demo',
@@ -112,7 +112,7 @@ describe('ai layer guardrails', () => {
 
   it('refuses with no source instead of inventing, and logs it', async () => {
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(),
       question: 'What did the expert say about quantum meruit xyzzy?',
       mode: 'demo',
@@ -127,7 +127,7 @@ describe('ai layer guardrails', () => {
 
   it('local mode with Ollama down fails honestly and keeps the sources', async () => {
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(),
       question: 'What is the settlement reserve figure?',
       mode: 'local',
@@ -148,7 +148,7 @@ describe('ai layer guardrails', () => {
   it('local mode answers through the Ollama endpoint when it responds', async () => {
     const log = memoryLog();
     let url = '';
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(),
       question: 'What is the settlement reserve figure?',
       mode: 'local',
@@ -176,7 +176,7 @@ describe('ai layer guardrails', () => {
     };
     expect(vaultIsSynthetic(synthetic)).toBe(true);
     expect(cloudBlocked('demo', retrieve(synthetic, 'invoice amount'))).toHaveLength(0);
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: synthetic,
       question: 'What is invoice INV-1 for?',
       mode: 'demo',
@@ -223,7 +223,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     expect(effectiveLevel(state.pages.template!, state)).toBe('L3');
     expect(effectiveLevel(state.pages.secret!, state)).toBe('L3');
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What is the settlement reserve figure?', mode: 'demo', log, config: cloud, fetchImpl: noFetch,
     });
     expect(result.status).toBe('blocked');
@@ -277,7 +277,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
       docs: { ...base.docs, board: doc('settlement reserve figure is GBP 410,000') },
     };
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state,
       question: 'What does the hearing listing say?',
       quote: { text: 'settlement reserve figure is GBP 410,000', pageId: 'board', sourceTitle: 'Issue Map' },
@@ -292,7 +292,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     expect(quoteLevel(realState(), { text: 'x', pageId: 'gone' })).toBe('L3');
     expect(quoteLevel(realState(), { text: 'x', pageId: 'pub' })).toBe('L1');
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(),
       question: 'What does the hearing listing say?',
       quote: { text: 'some pasted passage about the hearing' },
@@ -314,7 +314,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     expect(questionLevel(zh, '请解释和解储备金数额为四十一万英镑这句话')).toBe('L3');
     expect(questionLevel(zh, '听证会什么时候开')).toBe('L1');
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state,
       question: 'Explain: the settlement reserve figure is GBP 410,000 and must not leave chambers — hearing?',
       mode: 'demo', log, config: cloud, fetchImpl: noFetch,
@@ -328,7 +328,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
       docs: { memo: doc('Counsel memo on settlement strategy and quantum.') },
     };
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What does the counsel memo say on quantum?', mode: 'demo', log, config: cloud, fetchImpl: noFetch,
     });
     expect(result.status).toBe('blocked');
@@ -342,7 +342,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
     };
     let redirect: unknown;
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What is invoice INV-1 for?', mode: 'demo', log, config: cloud,
       fetchImpl: async (_u, init) => { redirect = init.redirect; return answerFetch(); },
     });
@@ -353,7 +353,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
 
   it('demo with no endpoint is a local extract even for L3, and never fetches', async () => {
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(), question: 'What is the settlement reserve figure?', mode: 'demo', log,
       config: readAiConfig({}), fetchImpl: noFetch,
     });
@@ -363,7 +363,7 @@ describe('synthetic tightening + quote/question classification (GLM P0/P1-1)', (
 
   it('local mode refuses a non-loopback Ollama endpoint for L3 (gateway guard)', async () => {
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state: realState(), question: 'What is the settlement reserve figure?', mode: 'local', log,
       config: { ...readAiConfig({}), ollamaEndpoint: 'http://192.168.1.10:11434' }, fetchImpl: noFetch,
     });
@@ -386,7 +386,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
       },
     };
     let messages: Array<{ role: string; content: string }> = [];
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What does invoice INV-9 say?', mode: 'demo', log: memoryLog(), config: cloud,
       fetchImpl: async (_u, init) => {
         messages = (JSON.parse(String(init.body)) as { messages: typeof messages }).messages;
@@ -432,7 +432,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
       docs: { inv: doc('Invoice INV-1 is for GBP 500,000.') },
     };
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What is invoice INV-1 for?', mode: 'demo', log, config: cloud,
       fetchImpl: async () =>
         new Response(JSON.stringify({ choices: [{ message: { content: 'GBP 500,000 [1], confirmed by [9].' } }] }), { status: 200 }),
@@ -476,7 +476,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
         secret: doc('합의 준비금은 사십일만 파운드이며 외부로 나가면 안 된다'),
       },
     };
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'invoice hearing 합의 준비금은 사십일만 파운드이며', mode: 'demo',
       log: memoryLog(), config: cloud, fetchImpl: noFetch,
     });
@@ -494,7 +494,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
         template: doc('Template invoice wording for demonstration.'),
       },
     };
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What template invoice wording is there?', mode: 'demo',
       log: memoryLog(), config: cloud, fetchImpl: noFetch,
     });
@@ -517,7 +517,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
       },
     };
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What invoice INV-9 wording is there?', mode: 'demo',
       log, config: readAiConfig({}), fetchImpl: noFetch,
     });
@@ -527,7 +527,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
 
   it('disclosure summary withholds L2/L3 question and quote text, quotes L1', async () => {
     const log = memoryLog();
-    await askAi({ unreadable: new Set(),
+    await askAi({ history: [], unreadable: new Set(),
       state: realState(), question: 'What is the settlement reserve figure?', mode: 'demo',
       log, config: cloud, fetchImpl: noFetch,
     });
@@ -538,7 +538,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
     expect(ask.summary).not.toContain('settlement reserve figure?');
 
     const log2 = memoryLog();
-    await askAi({ unreadable: new Set(),
+    await askAi({ history: [], unreadable: new Set(),
       state: realState(), question: 'Where is the hearing listed?', mode: 'demo',
       log: log2, config: readAiConfig({}), fetchImpl: noFetch,
     });
@@ -557,7 +557,7 @@ describe('prompt delimitation, citation binding, non-Latin classification (P1-B/
       },
     };
     const log = memoryLog();
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state, question: 'What is invoice INV-1 for?',
       quote: { text: 'settlement reserve figure is GBP 410,000', pageId: 'board', sourceTitle: 'Issue Map' },
       mode: 'demo', log, config: cloud, fetchImpl: noFetch,
@@ -592,7 +592,7 @@ describe.skipIf(!existsSync(VAULT))('Aldermere vault, Day 4 ask round-trip', () 
     const before = (await log.entries()).length;
 
     // Demo, no endpoint configured in this environment: labelled fallback
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state,
       question: 'Which email directed payment of INV-1041 to a new bank account?',
       mode: 'demo',
@@ -649,7 +649,7 @@ describe('questionLevel carrier completeness (W-08 / B-12 residual)', () => {
     // ordinary questions are not upgraded by one shared title word
     expect(questionLevel(state, 'When is the hearing listed?')).toBe('L1');
     expect(questionLevel(state, 'What is the settlement timetable?')).toBe('L1');
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state,
       question: 'Project Nightingale Settlement Mandate — when is the hearing listed?',
       mode: 'demo', log: memoryLog(), config: cloud, fetchImpl: noFetch,

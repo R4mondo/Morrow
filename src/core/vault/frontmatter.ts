@@ -1,4 +1,4 @@
-import { parse, parseDocument, stringify } from 'yaml';
+import { isMap, parseDocument, stringify } from 'yaml';
 import { isRecord } from '../doc';
 
 // frontmatter keys morrow reads and writes, every other key is kept exactly as it was
@@ -137,6 +137,68 @@ export interface SplitFile {
   error: string | null;
 }
 
+/**
+ * S2: duplicate keys are last-wins in YAML (uniqueKeys:false keeps
+ * Obsidian files readable), which let `classification: L3` followed by
+ * `classification: L0` silently downgrade a page, and the same trick
+ * flip `synthetic: false` to true or drop an l3 tag. Security stamps
+ * therefore resolve fail-closed across every duplicate (any spelling):
+ * classification keeps the highest level (unparseable = L3), synthetic
+ * is true only when every duplicate says so, tags union, and a
+ * duplicated quarantine claim is dropped. Ordinary keys keep last-wins.
+ */
+function parseYaml(yaml: string): unknown {
+  const document = parseDocument(yaml, { uniqueKeys: false });
+  if (document.errors.length > 0) throw document.errors[0];
+  const data: unknown = document.toJS({ maxAliasCount: 100 });
+  if (!isRecord(data) || !isMap(document.contents)) return data;
+  const groups = new Map<string, unknown[]>();
+  for (const pair of document.contents.items) {
+    const key = (pair.key as { value?: unknown } | null)?.value;
+    if (typeof key !== 'string') continue;
+    const name = key.toLowerCase();
+    if (!['classification', 'synthetic', 'importedclassificationclaim', 'tags', 'tag'].includes(name))
+      continue;
+    const value = (pair.value as { toJSON?: () => unknown } | null)?.toJSON?.();
+    groups.set(name, [...(groups.get(name) ?? []), value]);
+  }
+  const dropKeys = (name: string) => {
+    for (const key of Object.keys(data)) if (key.toLowerCase() === name) delete data[key];
+  };
+  const classification = groups.get('classification');
+  if (classification && classification.length > 1) {
+    const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+    let highest = 'L0';
+    for (const value of classification)
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const level = String(item ?? '').trim().toUpperCase();
+        if (!level) continue;
+        if (!(level in rank)) highest = 'L3';
+        else if (rank[level]! > rank[highest]!) highest = level;
+      }
+    dropKeys('classification');
+    data.classification = highest;
+  }
+  const synthetic = groups.get('synthetic');
+  if (synthetic && synthetic.length > 1) {
+    const allTrue = synthetic.every(
+      (value) => value === true || String(value ?? '').trim().toLowerCase() === 'true',
+    );
+    dropKeys('synthetic');
+    data.synthetic = allTrue;
+  }
+  const claim = groups.get('importedclassificationclaim');
+  if (claim && claim.length > 1) dropKeys('importedclassificationclaim');
+  for (const name of ['tags', 'tag']) {
+    const values = groups.get(name);
+    if (!values || values.length < 2) continue;
+    const union = [...new Set(values.flatMap((value) => (Array.isArray(value) ? value : [value])))];
+    dropKeys(name);
+    data[name] = union;
+  }
+  return data;
+}
+
 const OPEN = /^---[ \t]*\r?\n/;
 const CLOSE = /\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
@@ -153,7 +215,7 @@ export function splitFrontmatter(text: string): SplitFile {
   const head = source.slice(0, source.length - body.length);
   if (!yaml.trim()) return { data: {}, head, yaml, body, error: null };
   try {
-    const data: unknown = parseSimple(yaml) ?? parse(yaml, { maxAliasCount: 100, uniqueKeys: false });
+    const data: unknown = parseSimple(yaml) ?? parseYaml(yaml);
     if (data === null || data === undefined) return { data: {}, head, yaml, body, error: null };
     if (!isRecord(data))
       return {

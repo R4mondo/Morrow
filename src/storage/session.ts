@@ -1,5 +1,5 @@
 import { backRelationUpdates } from '../core/backRelations';
-import { applyCommand, clearSynthetic } from '../core/commands';
+import { applyCommand, clearSynthetic, guardExternalStamps } from '../core/commands';
 import type { Command } from '../core/commands';
 import { filesPropIds } from '../core/database';
 import { isDocEmpty } from '../core/doc';
@@ -8,7 +8,7 @@ import { emptyWorkspace, validCover } from '../core/model';
 import type { DocNode, FileId, FileMeta, PageId, Snapshot, WorkspaceState } from '../core/model';
 import { fail, ok } from '../core/result';
 import type { Result } from '../core/result';
-import { descendantsOf, livePages } from '../core/tree';
+import { descendantsOf, isEffectivelyTrashed, livePages } from '../core/tree';
 import { openRepository } from './repository';
 import type { ExternalPatch, FilePlace, StoredFile, WorkspaceRepository } from './repository';
 import { SaveQueue } from './saveQueue';
@@ -231,8 +231,11 @@ export class WorkspaceSession {
       const docChanged =
         patch.docs[page.id] !== undefined &&
         JSON.stringify(patch.docs[page.id]) !== JSON.stringify(this.state.docs[page.id]);
+      // S2: external stamps never downgrade silently (frontmatter-only
+      // rewrites and mid-session arrivals included); see commands.ts
+      const guarded = guardExternalStamps(before, page);
       pages[page.id] =
-        before && (docChanged || before.title !== page.title) ? clearSynthetic(page) : page;
+        before && (docChanged || before.title !== page.title) ? clearSynthetic(guarded) : guarded;
       if (patch.docs[page.id]) docs[page.id] = patch.docs[page.id]!;
       accepted.push(page.id);
     }
@@ -244,7 +247,14 @@ export class WorkspaceSession {
       accepted.push(id);
     }
     const acceptedSet = new Set(accepted);
-    for (const id of patch.unreadable) if (acceptedSet.has(id)) this.unreadable.add(id);
+    for (const id of patch.unreadable) {
+      if (!acceptedSet.has(id)) continue;
+      this.unreadable.add(id);
+      // S2: the file was swapped for ciphertext/corrupt/oversize bytes;
+      // the retained plaintext doc must not stay searchable/displayable
+      // behind the locked page. Unlock re-reads from disk.
+      if (patch.docs[id] === undefined) delete docs[id];
+    }
     for (const id of patch.readable) if (acceptedSet.has(id)) this.unreadable.delete(id);
     if (accepted.length > 0) {
       this.state = { pages, docs };
@@ -455,6 +465,11 @@ export class WorkspaceSession {
   }
 
   listSnapshots(pageId: PageId): Promise<Snapshot[]> {
+    // S3: versions kept before a page was encrypted (or turned
+    // unreadable) are plain text; previewing them behind the lock
+    // would make encryption cosmetic. Withheld whole, like restore.
+    if (this.state.pages[pageId]?.encrypted || this.unreadable.has(pageId))
+      return Promise.resolve([]);
     return this.repository.listSnapshots(pageId);
   }
 
@@ -489,6 +504,11 @@ export class WorkspaceSession {
     }
     if (this.unreadable.has(snapshot.pageId)) {
       return fail('This page could not be read, so it is protected from changes.');
+    }
+    // S3: restore rewrites doc+fields; a trashed page is restored to
+    // the workspace first, never rewritten inside the trash
+    if (isEffectivelyTrashed(this.state.pages, snapshot.pageId)) {
+      return fail('Restore this page from the trash before restoring a version of it.');
     }
     // wave22: a doc whose shape does not match the page kind would clear
     // the canvas (or drop its node) at render; refuse before keeping the
@@ -526,14 +546,26 @@ export class WorkspaceSession {
     if (!restored.ok) return restored;
     // a version kept before properties were part of history leaves them as they are
     let result: Result<WorkspaceState> = restored;
-    if (snapshot.properties || snapshot.extra)
+    if (snapshot.properties || snapshot.extra) {
+      // S3: the old version's stamps are not a silent downgrade
+      // channel — guard them against the page as it stands after the
+      // doc restore (which already cleared a synthetic claim), exactly
+      // like an external rewrite; a downgrade quarantines to L3 with
+      // the claim kept for the user's explicit banner decision
+      const current = this.state.pages[snapshot.pageId]!;
+      const guarded = guardExternalStamps(current, {
+        ...current,
+        ...(snapshot.properties ? { properties: snapshot.properties } : {}),
+        ...(snapshot.extra ? { extra: snapshot.extra } : {}),
+      });
       result = this.execute({
         type: 'page.setFields',
         id: snapshot.pageId,
-        ...(snapshot.properties ? { properties: snapshot.properties } : {}),
-        ...(snapshot.extra ? { extra: snapshot.extra } : {}),
+        ...(snapshot.properties ? { properties: guarded.properties } : {}),
+        ...(snapshot.extra ? { extra: guarded.extra } : {}),
         now: Date.now(),
       });
+    }
     if (!result.ok) return result;
     // wave34: restored property values are a property write, so a
     // two-way relation link they restore or remove reaches the other

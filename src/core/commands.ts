@@ -472,6 +472,73 @@ function quarantineImportedClassification(page: PageMeta): PageMeta {
   };
 }
 
+const LEVEL_RANK: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+
+/** explicit stamp level as a rank; unmarked/unparseable fail closed at L3 */
+function stampRank(page: PageMeta): number {
+  let best: number | null = null;
+  const consider = (raw: unknown) => {
+    const value = String(raw ?? '').trim().toUpperCase();
+    if (!value) return;
+    const rank = value in LEVEL_RANK ? LEVEL_RANK[value]! : 3;
+    if (best === null || rank > best) best = rank;
+  };
+  for (const bag of [page.extra, page.properties])
+    for (const [key, value] of Object.entries(bag ?? {})) {
+      if (key.toLowerCase() !== 'classification') continue;
+      for (const item of Array.isArray(value) ? value : [value]) consider(item);
+    }
+  for (const tag of page.tags ?? []) {
+    const t = tag.trim().toLowerCase().replace(/^#/, '');
+    if (/^l[0-3]$/.test(t)) consider(t.toUpperCase());
+  }
+  return best ?? 3;
+}
+
+function syntheticClaimed(page: PageMeta): boolean {
+  return [page.extra, page.properties].some((bag) =>
+    Object.entries(bag ?? {}).some(
+      ([key, value]) =>
+        key.toLowerCase() === 'synthetic' &&
+        (value === true || String(value ?? '').trim().toLowerCase() === 'true'),
+    ),
+  );
+}
+
+function claimOf(page: PageMeta): string | null {
+  for (const [key, value] of Object.entries(page.extra ?? {}))
+    if (key.toLowerCase() === 'importedclassificationclaim')
+      return typeof value === 'string' ? value : '';
+  return null;
+}
+
+/**
+ * S2 (0212+0152+0222): an external rewrite (sync, another editor) is
+ * not a trusted downgrade channel. A page arriving mid-session is
+ * quarantined exactly like an import; a known page whose stamps move
+ * down (frontmatter-only included — doc/title unchanged), gain a
+ * synthetic flag, gain/change a quarantine claim, or come back as
+ * plaintext where ciphertext was, is quarantined/stripped the same
+ * way. Upgrades and same-level rewrites apply untouched, and the
+ * user's explicit banner downgrade remains the only release.
+ */
+export function guardExternalStamps(before: PageMeta | undefined, page: PageMeta): PageMeta {
+  if (!before || (before.encrypted && !page.encrypted))
+    return quarantineImportedClassification(page);
+  let out = page;
+  const stripKeys = (names: string[]) => {
+    const drop = <T extends Record<string, unknown>>(bag: T | undefined): T =>
+      Object.fromEntries(
+        Object.entries(bag ?? {}).filter(([key]) => !names.includes(key.toLowerCase())),
+      ) as T;
+    out = { ...out, extra: drop(out.extra), properties: drop(out.properties) };
+  };
+  if (!syntheticClaimed(before) && syntheticClaimed(out)) stripKeys(['synthetic']);
+  if (claimOf(out) !== claimOf(before)) stripKeys(['importedclassificationclaim']);
+  if (stampRank(out) < stampRank(before)) out = quarantineImportedClassification(out);
+  return out;
+}
+
 function insertPages(
   state: WorkspaceState,
   pages: PageMeta[],

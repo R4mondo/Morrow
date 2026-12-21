@@ -77,7 +77,7 @@ describe('P1-2 askAi unreadable gate', () => {
       question: 'What is the brokenfact reserve figure?',
       mode: 'demo',
       log: memoryLog(),
-      unreadable: new Set(['broken']),
+      unreadable: new Set(['broken']), history: [],
       config: { ...readAiConfig({}), cloudEndpoint: 'https://example.invalid/v1' },
       fetchImpl: async (_u, init) => {
         bodies.push(String(init.body));

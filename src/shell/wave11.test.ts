@@ -96,7 +96,7 @@ expect(whole.omitted).toBe(0);
 it('askAi tells the model, the user and the log that sources were omitted', async () => {
 const log = memoryLog();
 let body = '';
-const result = await askAi({ unreadable: new Set(),
+const result = await askAi({ history: [], unreadable: new Set(),
 state: manyPages(8),
 question: 'What settlement payment records were filed?',
 mode: 'demo',
@@ -117,7 +117,7 @@ expect(entries[0]!.summary).toMatch(/3 more matching passage/);
 });
 
 it('the local extract does not silently quote 3 of 5 sources', async () => {
-const result = await askAi({ unreadable: new Set(),
+const result = await askAi({ history: [], unreadable: new Set(),
 state: manyPages(5),
 question: 'What settlement payment records were filed?',
 mode: 'demo',
@@ -329,7 +329,7 @@ expect(suggest.slice(0, 600)).toMatch(/suggesting\.current|resolving\.current/);
 describe('wave11 re-attack: fresh angles on the same three surfaces', () => {
   it('blocked answers also label omitted sources', async () => {
     const state = manyPages(8, false); // unmarked = L3, cloud blocked
-    const result = await askAi({ unreadable: new Set(),
+    const result = await askAi({ history: [], unreadable: new Set(),
       state,
       question: 'What settlement payment records were filed?',
       mode: 'demo',

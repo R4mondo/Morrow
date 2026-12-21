@@ -37,7 +37,7 @@
 //      blocks, never in the system message.
 import { linksInDoc } from '../core/links';
 import { displayTitle } from '../core/model';
-import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
+import type { DocNode, PageMeta, Snapshot, WorkspaceState } from '../core/model';
 import { daysUntil, docAttrText, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
 import { DEFAULT_LOCAL_MODEL, GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
@@ -562,9 +562,48 @@ interface Carrier {
   titleSpaceless: string;
 }
 
-function carriersOf(state: WorkspaceState): { carriers: Carrier[]; overflow: boolean } {
+function carriersOf(
+  state: WorkspaceState,
+  history: readonly Snapshot[] = [],
+  unreadable: ReadonlySet<string> = new Set(),
+): { carriers: Carrier[]; overflow: boolean } {
   const carriers: Carrier[] = [];
   let overflow = false;
+  // S3: deleted wording lives on in history; quoting it verbatim must
+  // carry the level it had (or the page's current level, whichever is
+  // higher — a page since encrypted/unreadable makes its history L3).
+  // Past the scan budget the question fails closed, never truncates.
+  let historyBudget = 2_000_000;
+  for (const snapshot of history) {
+    const page = state.pages[snapshot.pageId];
+    const stampLevel = explicitLevel({
+      extra: snapshot.extra ?? {},
+      properties: snapshot.properties ?? {},
+      tags: [],
+    } as unknown as PageMeta);
+    const levels: DataLevel[] = [
+      stampLevel ??
+        (snapshot.extra?.synthetic === true && vaultIsSynthetic(state) ? 'L2' : 'L3'),
+      ...(page ? [effectiveLevel(page, state)] : []),
+      ...(page?.encrypted || unreadable.has(snapshot.pageId) ? ['L3' as const] : []),
+    ];
+    const level = levels.reduce((a, b) => (LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a));
+    if (level !== 'L2' && level !== 'L3') continue;
+    const text = `${snapshot.title} ${docText(snapshot.doc)} ${docAttrText(snapshot.doc)} ${JSON.stringify(snapshot.extra ?? {})} ${JSON.stringify(snapshot.properties ?? {})}`;
+    historyBudget -= text.length;
+    if (historyBudget < 0) {
+      overflow = true;
+      break;
+    }
+    const titleWordList = normaliseWords(snapshot.title);
+    carriers.push({
+      level,
+      hay: normaliseWords(text).join(' '),
+      haySpaceless: spacelessChars(text),
+      titleWords: titleWordList.length >= 2 ? titleWordList.join(' ') : '',
+      titleSpaceless: spacelessChars(snapshot.title),
+    });
+  }
   for (const page of Object.values(state.pages)) {
     const level = effectiveLevel(page, state);
     if (level !== 'L2' && level !== 'L3') continue;
@@ -663,8 +702,13 @@ function decodedTokens(question: string): string[] {
  * quote sourceTitle carrying an L3 sentence, used to travel at the
  * host page's level. Same shingles, same fail-closed overflow.
  */
-export function assembledLevel(state: WorkspaceState, texts: string[]): DataLevel {
-  const { carriers, overflow } = carriersOf(state);
+export function assembledLevel(
+  state: WorkspaceState,
+  texts: string[],
+  history: readonly Snapshot[] = [],
+  unreadable: ReadonlySet<string> = new Set(),
+): DataLevel {
+  const { carriers, overflow } = carriersOf(state, history, unreadable);
   if (overflow) return 'L3';
   let best: DataLevel = 'L1';
   for (const text of texts) {
@@ -681,8 +725,13 @@ export function assembledLevel(state: WorkspaceState, texts: string[]): DataLeve
   return best;
 }
 
-export function questionLevel(state: WorkspaceState, question: string): DataLevel {
-  const { carriers, overflow } = carriersOf(state);
+export function questionLevel(
+  state: WorkspaceState,
+  question: string,
+  history: readonly Snapshot[] = [],
+  unreadable: ReadonlySet<string> = new Set(),
+): DataLevel {
+  const { carriers, overflow } = carriersOf(state, history, unreadable);
   // R4 fail-closed: some L2/L3 carrier text was never scanned, so no
   // question from this vault is cleared for the cloud
   if (overflow) return 'L3';
@@ -838,6 +887,11 @@ export async function askAi(opts: {
    *  retained docs must never be retrieved or quoted at face level.
    *  Required, so a caller cannot forget it into fail-open. */
   unreadable: ReadonlySet<string>;
+  /** S3: page history, carrier-scanned so verbatim quotes of deleted
+   *  wording carry their old level. Required (empty when the vault has
+   *  none); historyUnavailable fails the level closed at L3. */
+  history: readonly Snapshot[];
+  historyUnavailable?: boolean;
 }): Promise<AskResult> {
   const { state, mode, log } = opts;
   const config = opts.config ?? readAiConfig();
@@ -883,13 +937,19 @@ export async function askAi(opts: {
   const level = highestLevel([
     ...sources.map((p) => p.level),
     ...(qLevel ? [qLevel] : []),
-    questionLevel(state, opts.question),
-    assembledLevel(state, [
-      ...sources.flatMap((p) => [p.title, p.anchor, p.text]),
-      opts.quote?.text ?? '',
-      opts.quote?.sourceTitle ?? '',
-      opts.quote?.anchor ?? '',
-    ]),
+    ...(opts.historyUnavailable ? ['L3' as const] : []),
+    questionLevel(state, opts.question, opts.history, opts.unreadable),
+    assembledLevel(
+      state,
+      [
+        ...sources.flatMap((p) => [p.title, p.anchor, p.text]),
+        opts.quote?.text ?? '',
+        opts.quote?.sourceTitle ?? '',
+        opts.quote?.anchor ?? '',
+      ],
+      opts.history,
+      opts.unreadable,
+    ),
   ]);
   // synthetic labelling covers everything that would be sent, quote
   // included, and never a passage classified L3 however it is flagged:

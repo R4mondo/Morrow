@@ -1588,7 +1588,15 @@ export function Shell({ webDemo }: ShellProps) {
     }
     setChat((prev) => [...prev, { role: 'user', text: question || (quote ? `“${quote.text.trim()}”` : '') }]);
     setAsking(true);
-    void askAi({ state, question, mode: aiMode, log, quote, unreadable: getSession().unreadable })
+    void getSession()
+      .allSnapshots()
+      .then(
+        (history) => ({ history, historyUnavailable: false }),
+        () => ({ history: [], historyUnavailable: true }),
+      )
+      .then(({ history, historyUnavailable }) =>
+        askAi({ state, question, mode: aiMode, log, quote, unreadable: getSession().unreadable, history, historyUnavailable }),
+      )
       .then((result) => setChat((prev) => [...prev, { role: 'ai', text: result.answer, result }]))
       .catch((error: unknown) =>
         setChat((prev) => [
@@ -2403,7 +2411,13 @@ export function Shell({ webDemo }: ShellProps) {
           }}
           onAsk={async (question, ctx) => {
             if (ctx.isMainThread) { ask(question, false, ctx.quote); return; }
-            const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote, unreadable: getSession().unreadable });
+            const { history, historyUnavailable } = await getSession()
+              .allSnapshots()
+              .then(
+                (snapshots) => ({ history: snapshots, historyUnavailable: false }),
+                () => ({ history: [], historyUnavailable: true }),
+              );
+            const result = await askAi({ state, question, mode: aiMode, log, quote: ctx.quote, unreadable: getSession().unreadable, history, historyUnavailable });
             void refreshLog();
             return { role: 'ai' as const, text: result.answer, result };
           }}

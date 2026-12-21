@@ -1273,7 +1273,11 @@ export class VaultRepository implements WorkspaceRepository {
         if (!data) return { ok: false };
         return {
           ok: true,
-          page: { ...base, kind: 'canvas', title: name },
+          // S2: the file on disk decides encryption, not the retained
+          // meta — a plaintext swap must surface as plaintext (the
+          // session then quarantines its stamps), never as an
+          // "encrypted" page carrying a readable doc
+          page: { ...base, kind: 'canvas', title: name, encrypted: false },
           doc: canvasDoc(data),
           source: null,
         };
@@ -1285,6 +1289,7 @@ export class VaultRepository implements WorkspaceRepository {
     if (read.error) return { ok: false };
     const page: PageMeta = {
       ...base,
+      encrypted: false, // S2: file decides, see canvas branch above
       title: read.title ?? impliedTitle(name, dailyDate),
       icon: read.icon,
       cover: read.cover,
