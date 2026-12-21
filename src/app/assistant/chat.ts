@@ -248,6 +248,17 @@ export function stopTurn(): void {
   approvals.clear();
 }
 
+// patrol 1532 V1: vault switching stops the turn and waits for it
+// to settle (bounded — the IO seal in switchVault covers a turn
+// that outlives the wait) so its late writes/disclosure lines do
+// not race the select/reload window
+export async function stopTurnAndWait(timeoutMs = 10_000): Promise<void> {
+  stopTurn();
+  const deadline = Date.now() + timeoutMs;
+  while (state.busy && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+}
+
 export function answerProposal(itemId: string, approved: boolean): void {
   approvals.get(itemId)?.(approved);
   approvals.delete(itemId);

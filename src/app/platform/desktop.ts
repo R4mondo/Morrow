@@ -1,4 +1,5 @@
 import { tauriBridge } from './tauri';
+import { gatedVaultApi } from './vaultGate';
 
 export interface CloudFolder {
   provider: string;
@@ -276,6 +277,10 @@ declare global {
 // the bridge morrow's native side gives the page, absent when running in a browser
 export const desktop: DesktopBridge | null =
   typeof window !== 'undefined' ? (window.morrow ?? tauriBridge()) : null;
+// patrol 1532 V1: every relative-path vault call in the app goes
+// through this one object, so the switch seal covers direct
+// callers (calendars, disclosure via the session bridge, …) too
+if (desktop?.vault) desktop.vault = gatedVaultApi(desktop.vault);
 if (desktop && typeof window !== 'undefined') window.morrow = desktop;
 
 // a file in the open vault, or a picture or video elsewhere on the computer, as an address the page can load.
