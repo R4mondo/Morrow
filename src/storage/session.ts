@@ -1,8 +1,8 @@
 import { backRelationUpdates } from '../core/backRelations';
 import { applyCommand, clearSynthetic, guardExternalStamps } from '../core/commands';
 import type { Command } from '../core/commands';
-import { filesPropIds } from '../core/database';
-import { isDocEmpty } from '../core/doc';
+import { filesPropIds, mapPropertyFileIds } from '../core/database';
+import { isDocEmpty, mapFileIdsInDoc } from '../core/doc';
 import { snapshotDue } from '../core/history';
 import { emptyWorkspace, validCover } from '../core/model';
 import type { DocNode, FileId, FileMeta, PageId, Snapshot, WorkspaceState } from '../core/model';
@@ -97,8 +97,49 @@ export class WorkspaceSession {
     };
     if (database && !this.unreadable.has(database.id))
       this.queue.enqueue({ pages: new Set([database.id]), docs: new Set(), removed: new Set() });
+    // S5: plaintext attachments were migrated to encrypted blobs
+    // during unlock and the references rewritten — persist the
+    // rewritten page, then remove the unshared plaintext originals
+    const migrated = opened.value.migrated;
+    if (migrated && Object.keys(migrated).length > 0) {
+      this.queue.enqueue({ pages: new Set([id]), docs: new Set([id]), removed: new Set() });
+      for (const listener of this.listeners) listener();
+      if (!(await this.queue.flush()))
+        return fail(
+          'Page unlocked, but its migrated attachments could not be saved; the plaintext originals were kept.',
+        );
+      try {
+        await this.repository.deleteMigratedOriginals?.(migrated, this.state);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+      return ok(this.state);
+    }
     for (const listener of this.listeners) listener();
     return ok(this.state);
+  }
+
+  // S5: point the page's doc/cover/files-property at the encrypted
+  // blobs a migration created. Synchronous command executes only —
+  // callers flush (and only then remove originals) themselves.
+  private rewriteMigrated(id: PageId, migrated: Record<string, string>): void {
+    if (Object.keys(migrated).length === 0) return;
+    const map = (fileId: string) => migrated[this.currentFileId(fileId)];
+    const doc = this.state.docs[id];
+    if (doc) {
+      const next = mapFileIdsInDoc(doc, map);
+      if (next !== doc) this.execute({ type: 'page.setDoc', id, doc: next, now: Date.now() });
+    }
+    const cover = this.state.pages[id]?.cover;
+    if (cover && map(cover))
+      this.execute({ type: 'page.setCover', id, cover: map(cover)!, now: Date.now() });
+    const pageNow = this.state.pages[id];
+    const parent = pageNow?.parentId ? this.state.pages[pageNow.parentId] : undefined;
+    if (pageNow && parent?.kind === 'database' && parent.database) {
+      const properties = mapPropertyFileIds(parent.database, pageNow.properties, map).properties;
+      if (properties !== pageNow.properties)
+        this.execute({ type: 'page.setProperties', id, values: properties, now: Date.now() });
+    }
   }
 
   // saves the page, then forgets its key and its content until it is unlocked again
@@ -111,6 +152,21 @@ export class WorkspaceSession {
       throw new Error('Only an unlocked encrypted page can be locked.');
     if (!(await this.queue.flush())) throw new Error('Save failed; page left unlocked so no edit is lost.');
     await this.purgeRevisions(id);
+    // S5: a plaintext file picked up during the unlocked session
+    // (cover picker, copied node) is migrated before the key goes,
+    // or locking would leave its bytes readable beside the
+    // ciphertext. Failure leaves the page unlocked.
+    if (this.repository.migrateAttachments) {
+      const migrated = await this.repository.migrateAttachments(id, this.state);
+      if (Object.keys(migrated).length > 0) {
+        this.rewriteMigrated(id, migrated);
+        if (!(await this.queue.flush()))
+          throw new Error(
+            'Save failed; page left unlocked and the plaintext originals were kept.',
+          );
+        await this.repository.deleteMigratedOriginals?.(migrated, this.state);
+      }
+    }
     this.repository.lockPage?.(id);
     this.unreadable.add(id);
     const docs = { ...this.state.docs };
@@ -138,7 +194,19 @@ export class WorkspaceSession {
           `Page not protected: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      await this.repository.protectPage(id, password);
+      let migrated: Record<string, string> = {};
+      try {
+        migrated = (await this.repository.protectPage(id, password, this.state)) ?? {};
+      } catch (error) {
+        return fail(
+          `Page not protected: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      // S5: rewrite references to the migrated encrypted blobs in
+      // the same synchronous step as flipping the encrypted flag,
+      // so no save can land the plaintext references — or the
+      // rewritten ones — in a plain page file
+      this.rewriteMigrated(id, migrated);
       this.protecting = true;
       let result: Result<WorkspaceState>;
       try {
@@ -148,6 +216,13 @@ export class WorkspaceSession {
       }
       if (result.ok && !(await this.queue.flush()))
         return fail('Save failed after protecting; check the page state.');
+      if (result.ok && Object.keys(migrated).length > 0) {
+        try {
+          await this.repository.deleteMigratedOriginals?.(migrated, this.state);
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error));
+        }
+      }
       if (result.ok) {
         // D2 belt: purge again now the flag has flipped, in case a
         // sidecar write bypassed the filter during the window

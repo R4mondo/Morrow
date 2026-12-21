@@ -74,9 +74,34 @@ export interface WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode; database?: PageMeta }>>;
+  ): Promise<
+    Result<{
+      page: PageMeta;
+      doc: DocNode;
+      database?: PageMeta;
+      // S5: plaintext attachments migrated to encrypted blobs on
+      // unlock, old path -> blob path; the returned page/doc
+      // already reference the blobs, the session persists them and
+      // then asks for the originals to be removed
+      migrated?: Record<string, string>;
+    }>
+  >;
   lockPage?(id: PageId): void;
-  protectPage?(id: PageId, password: string): Promise<void>;
+  // S5: resolves with the attachment migration map (old plaintext
+  // path -> encrypted blob path) the session must rewrite into the
+  // page before it is saved encrypted
+  protectPage?(
+    id: PageId,
+    password: string,
+    state?: WorkspaceState,
+  ): Promise<Record<string, string> | void>;
+  // removes migrated plaintext originals that no page or kept
+  // history snapshot references any more
+  deleteMigratedOriginals?(mapping: Record<string, string>, state: WorkspaceState): Promise<void>;
+  // S5: migrates plaintext files an unlocked encrypted page picked
+  // up during the session (cover picker, copied node) before it
+  // locks again; same map contract as protectPage
+  migrateAttachments?(id: PageId, state: WorkspaceState): Promise<Record<string, string>>;
   unprotectPage?(id: PageId): Promise<void> | void;
   getFile(id: FileId): Promise<StoredFile | null>;
   listFiles(): Promise<FileMeta[]>;

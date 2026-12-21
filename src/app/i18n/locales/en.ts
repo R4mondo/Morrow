@@ -1740,7 +1740,7 @@ export const en = {
   },
   encrypt: {
     explain:
-      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. Attachments added while the page is encrypted are encrypted with it; attachments already in the vault are not encrypted and stay plain files readable by anyone with access to the vault folder. {warning}",
+      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. Attachments are encrypted with the page, including ones already in the vault; an attachment another page also uses stays a plain file for that page. {warning}",
     tooShort: 'Use at least {count} characters.',
     encrypt: 'Encrypt',
     encrypting: 'Encrypting…',

@@ -166,6 +166,52 @@ export function fileIdsInDoc(doc: DocNode): string[] {
   return [...ids].filter((id) => !isReservedRef(id));
 }
 
+// rewrites every stored-file reference through map (S5 attachment
+// migration): image/attachment fileIds and canvas file cards. A
+// reference map leaves undefined keeps its id; the input doc is
+// not mutated, and an unchanged doc is returned as itself.
+export function mapFileIdsInDoc(
+  doc: DocNode,
+  map: (fileId: string) => string | undefined,
+): DocNode {
+  const fixCards = (list: unknown): unknown => {
+    if (!Array.isArray(list)) return list;
+    let changed = false;
+    const next = (list as Array<Record<string, unknown>>).map((card) => {
+      if (card?.type !== 'file' || typeof card.file !== 'string') return card;
+      const mapped = map(card.file);
+      if (mapped === undefined || mapped === card.file) return card;
+      changed = true;
+      return { ...card, file: mapped };
+    });
+    return changed ? next : list;
+  };
+  const visit = (node: DocNode): DocNode => {
+    let next = node;
+    if (
+      (node.type === 'image' || node.type === 'fileAttachment') &&
+      typeof node.attrs?.fileId === 'string'
+    ) {
+      const mapped = map(node.attrs.fileId);
+      if (mapped !== undefined && mapped !== node.attrs.fileId)
+        next = { ...node, attrs: { ...node.attrs, fileId: mapped } };
+    }
+    if (node.type === 'canvas' && node.attrs) {
+      const nodes = fixCards(node.attrs.nodes);
+      const keptNodes = fixCards(node.attrs.keptNodes);
+      if (nodes !== node.attrs.nodes || keptNodes !== node.attrs.keptNodes)
+        next = { ...next, attrs: { ...next.attrs, nodes, keptNodes } };
+    }
+    if (node.content?.length) {
+      const content = node.content.map(visit);
+      if (content.some((child, index) => child !== node.content![index]))
+        next = { ...next, content };
+    }
+    return next;
+  };
+  return visit(doc);
+}
+
 // wave28: unlinks every stored-file reference the caller did not
 // bring with it. A restored doc whose backup carried no attachment
 // (or a hand-edited one) kept pointing at the missing id — dangling,

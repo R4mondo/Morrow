@@ -15,7 +15,7 @@ import {
   wrapPlainFileBytes,
 } from '../core/crypto';
 import type { PageKey } from '../core/crypto';
-import { fileIdsInDoc, isDocEmpty, isRecord, validateDoc, walk } from '../core/doc';
+import { fileIdsInDoc, isDocEmpty, isRecord, mapFileIdsInDoc, validateDoc, walk } from '../core/doc';
 import { snapshotsToPrune } from '../core/history';
 import { parseWikiLink } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
@@ -735,11 +735,132 @@ export class VaultRepository implements WorkspaceRepository {
     this.locked.add(id);
   }
 
-  // a new password for a page, its next save is encrypted
-  async protectPage(id: PageId, password: string): Promise<void> {
-    this.keys.set(id, await newPageKey(password));
+  // a new password for a page, its next save is encrypted. S5: the
+  // page's existing plaintext attachments are migrated to encrypted
+  // blobs first — protecting only the page file left the exhibit
+  // bytes and their original names readable in the vault. The
+  // session rewrites the references from the returned map and,
+  // once the encrypted page is on disk, the unshared originals are
+  // removed. Any failure removes the blobs and the key again, so a
+  // refused protect changes nothing.
+  async protectPage(
+    id: PageId,
+    password: string,
+    state?: WorkspaceState,
+  ): Promise<Record<string, string>> {
+    const key = await newPageKey(password);
+    this.keys.set(id, key);
     this.history.set(id, []);
     this.historyCleared.delete(id);
+    const live = state ?? this.currentState() ?? this.lastState;
+    if (!live?.pages[id]) return {};
+    try {
+      return await this.migratePlainAttachments(id, live, key);
+    } catch (error) {
+      this.keys.delete(id);
+      throw error;
+    }
+  }
+
+  async migrateAttachments(
+    id: PageId,
+    state: WorkspaceState,
+  ): Promise<Record<string, string>> {
+    const key = this.keys.get(id);
+    if (!key) throw new Error('Unlock the page before encrypting its attachments.');
+    return this.migratePlainAttachments(id, state, key);
+  }
+
+  // encrypts every plaintext file the page references (doc, cover,
+  // files property) into an opaque-named blob beside the original.
+  // Already-encrypted blobs and dangling references are left alone.
+  // Originals stay until deleteMigratedOriginals, after the
+  // rewritten page has been saved.
+  private async migratePlainAttachments(
+    id: PageId,
+    state: WorkspaceState,
+    key: PageKey,
+  ): Promise<Record<string, string>> {
+    const mapping: Record<string, string> = {};
+    const created: string[] = [];
+    try {
+      for (const ref of new Set(this.pageFileRefs(state, id))) {
+        const path = this.currentFileId(ref);
+        if (isReservedRef(path) || mapping[path]) continue;
+        const data = await this.bridge.readBytes(path);
+        if (!data) continue;
+        const bytes = new Uint8Array(data);
+        if (isEncryptedFileBytes(bytes)) continue;
+        const plain = unwrapPlainFileBytes(bytes);
+        const blob = await encryptFileBytes(
+          plain ? plain.data : data,
+          plain ? plain.name : basename(path),
+          plain ? plain.type : mimeOf(path),
+          key,
+        );
+        const folder = dirname(path) || ATTACHMENTS_DIR;
+        let target = '';
+        for (let attempt = 0; attempt < 8 && !target; attempt++) {
+          const random = [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
+          const candidate = joinPath(folder, `${random}${ENCRYPTED_FILE_SUFFIX}`);
+          if (!this.others.has(candidate) && !(await this.bridge.exists(candidate)))
+            target = candidate;
+        }
+        if (!target) throw new Error('Could not find a free name for the encrypted file.');
+        await this.bridge.createFile(target, blob.buffer as ArrayBuffer);
+        created.push(target);
+        this.others.add(target);
+        this.reserved.add(pathKey(target));
+        mapping[path] = target;
+      }
+    } catch (error) {
+      if (created.length)
+        await this.bridge
+          .apply(created.map((path) => ({ op: 'remove' as const, path })))
+          .catch(() => {});
+      for (const path of created) this.others.delete(path);
+      throw error;
+    }
+    return mapping;
+  }
+
+  // S5: after the rewritten page is saved, a migrated original is
+  // removed unless another page — or a kept history snapshot of
+  // one — still references it, where it is that page's plaintext
+  // attachment and stays.
+  async deleteMigratedOriginals(
+    mapping: Record<string, string>,
+    state: WorkspaceState,
+  ): Promise<void> {
+    const used = new Set<string>();
+    for (const page of Object.values(state.pages))
+      for (const ref of this.pageFileRefs(state, page.id)) used.add(this.currentFileId(ref));
+    for (const snapshot of await this.allSnapshots()) {
+      for (const ref of fileIdsInDoc(snapshot.doc)) used.add(this.currentFileId(ref));
+      if (snapshot.cover && !isGradientCover(snapshot.cover))
+        used.add(this.currentFileId(snapshot.cover));
+      for (const propId of snapshot.fileProperties ?? []) {
+        const value = snapshot.properties?.[propId];
+        for (const item of Array.isArray(value) ? value : [value])
+          if (typeof item === 'string' && item) used.add(this.currentFileId(item));
+      }
+    }
+    const doomed = Object.keys(mapping).filter(
+      (path) => !used.has(path) && !isReservedRef(path),
+    );
+    if (doomed.length === 0) return;
+    const results = await this.bridge.apply(
+      doomed.map((path) => ({ op: 'remove' as const, path })),
+    );
+    for (const path of doomed) this.others.delete(path);
+    this.fileListeners.forEach((listener) => listener());
+    const failed = results.find((result) => !result.ok);
+    if (failed && !failed.ok)
+      throw new Error(
+        `The page is encrypted, but a plaintext attachment could not be removed: ${failed.message}`,
+      );
   }
 
   // S5: removing encryption also decrypts the page's encrypted
@@ -791,7 +912,14 @@ export class VaultRepository implements WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode; database?: PageMeta }>> {
+  ): Promise<
+    Result<{
+      page: PageMeta;
+      doc: DocNode;
+      database?: PageMeta;
+      migrated?: Record<string, string>;
+    }>
+  > {
     const text = this.texts.get(id);
     const placement = this.layout.get(id);
     const base = state.pages[id];
@@ -800,6 +928,35 @@ export class VaultRepository implements WorkspaceRepository {
     if (!opened) return fail('That password is not right.');
     const read = this.readFile(placement.file, opened.plain, base, state, this.layout);
     if (!read.ok) return fail('The page was decrypted but could not be read.');
+    // S5: a page protected before attachment encryption (or one
+    // that picked an existing plaintext file as cover/attachment)
+    // still references plaintext bytes. Migrate them now the key
+    // is in hand; a failure keeps the page locked rather than
+    // unlocking it over plaintext it claims is encrypted.
+    const page = { ...read.page, encrypted: true };
+    const live: WorkspaceState = {
+      pages: { ...state.pages, [id]: page },
+      docs: { ...state.docs, [id]: read.doc },
+    };
+    let migrated: Record<string, string>;
+    try {
+      migrated = await this.migratePlainAttachments(id, live, opened.pageKey);
+    } catch (error) {
+      return fail(
+        `The page was decrypted, but its plaintext attachments could not be encrypted: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    let doc = read.doc;
+    if (Object.keys(migrated).length > 0) {
+      const map = (fileId: string) => migrated[this.currentFileId(fileId)];
+      doc = mapFileIdsInDoc(doc, map);
+      if (page.cover && map(page.cover)) page.cover = map(page.cover)!;
+      const parent = page.parentId ? live.pages[page.parentId] : undefined;
+      if (parent?.kind === 'database' && parent.database)
+        page.properties = mapPropertyFileIds(parent.database, page.properties, map).properties;
+    }
     this.keys.set(id, opened.pageKey);
     this.plainTexts.set(id, opened.plain);
     if (read.source) this.sources.set(id, read.source);
@@ -809,9 +966,10 @@ export class VaultRepository implements WorkspaceRepository {
     // frontmatter key was already deleted, so the next save lost the
     // value. Load and external change both keep it — unlock must too
     return ok({
-      page: { ...read.page, encrypted: true },
-      doc: read.doc,
+      page,
+      doc,
       ...(read.database ? { database: read.database } : {}),
+      ...(Object.keys(migrated).length > 0 ? { migrated } : {}),
     });
   }
 

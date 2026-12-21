@@ -123,7 +123,16 @@ export function backupFileIds(
   // B4 (2026-12-21): a backup carries no snapshots, so version-only
   // attachment bytes are not carried either — deleted content does
   // not ride the backup for a restore that cannot use it.
-  return collectFileIds(state, (page) => !page.encrypted && !unreadable.has(page.id));
+  const carried = collectFileIds(state, (page) => !page.encrypted && !unreadable.has(page.id));
+  // S5: a file an encrypted page references never rides the backup,
+  // even when a plain page copied the attachment node — while the
+  // page is unlocked getFile would decrypt the blob into the
+  // backup in plaintext. (A locked page's doc is absent here, but
+  // then getFile cannot decrypt either.) A legacy plaintext file
+  // shared with an encrypted page is held back the same way until
+  // unlock migration separates the references.
+  for (const id of collectFileIds(state, (page) => page.encrypted)) carried.delete(id);
+  return carried;
 }
 
 // wave28: every file a page version holds — its doc's references and
@@ -208,8 +217,9 @@ function collectFileIds(state: WorkspaceState, include: (page: PageMeta) => bool
 // - unknown: a locked encrypted or unreadable page exists, so an
 //   unattributed file might be its attachment. Cleanup pauses and
 //   unattributed files are concealed until it can be read again.
-// Attachment bytes themselves are NOT encrypted (only the page file
-// is); concealment is presentation, fail-closed, not encryption.
+// S5: an encrypted page's attachment bytes are encrypted blobs
+// under opaque names; concealment covers the rest (legacy plaintext
+// not yet migrated, shared originals), fail-closed.
 export interface FileUseIndex {
   used: Set<FileId>;
   knownOpen: Set<FileId>;

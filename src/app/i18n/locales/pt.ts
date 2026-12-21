@@ -1753,7 +1753,7 @@ export const pt: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. Anexos adicionados enquanto a página está criptografada são criptografados com ela; anexos que já estavam no cofre não são criptografados e ficam como arquivos comuns legíveis para quem acessa a pasta. {warning}',
+      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. Os anexos são criptografados com a página, inclusive os que já estavam no cofre; um anexo que outra página também usa fica como arquivo comum para essa página. {warning}',
     tooShort: 'Use pelo menos {count} caracteres.',
     encrypt: 'Criptografar',
     encrypting: 'Criptografando…',

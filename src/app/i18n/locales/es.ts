@@ -1754,7 +1754,7 @@ export const es: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. Los adjuntos añadidos mientras la página está cifrada se cifran con ella; los adjuntos que ya estaban en la bóveda no están cifrados y quedan como archivos normales legibles para quien acceda a la carpeta. {warning}',
+      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. Los adjuntos se cifran con la página, incluidos los que ya estaban en la bóveda; un adjunto que también usa otra página queda como archivo normal para esa página. {warning}',
     tooShort: 'Usa al menos {count} caracteres.',
     encrypt: 'Cifrar',
     encrypting: 'Cifrando…',
