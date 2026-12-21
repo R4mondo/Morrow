@@ -49,7 +49,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
 
   useEffect(() => {
     if (seed.text) {
-      setFindQuery(editor.state, editor.view.dispatch, seed.text);
+      setFindQuery(editor.state, editor.view.dispatch, seed.text, undefined, undefined, editor.isEditable);
       requestAnimationFrame(() =>
         editor.view.dom.querySelector('.find-match.is-current')?.scrollIntoView({ block: 'center' }),
       );
@@ -71,23 +71,23 @@ export function FindBar({ editor, seed, onClose }: Props) {
     setRange(next);
     const count = getFindState(editor.state).matches.length;
     if (!next.from.trim() && !next.to.trim()) {
-      setFindRange(editor.state, editor.view.dispatch, null);
+      setFindRange(editor.state, editor.view.dispatch, null, editor.isEditable);
       return;
     }
     const first = Math.max(1, Math.floor(Number(next.from) || 1));
     const last = Math.min(count, Math.floor(Number(next.to) || count));
     if (last < first) return;
-    setFindRange(editor.state, editor.view.dispatch, { first, last });
+    setFindRange(editor.state, editor.view.dispatch, { first, last }, editor.isEditable);
     reveal();
   };
   const update = (value: string, regex = find.regex, caseSensitive = find.caseSensitive) => {
     setQuery(value);
     setRange({ from: '', to: '' });
-    setFindQuery(editor.state, editor.view.dispatch, value, regex, caseSensitive);
+    setFindQuery(editor.state, editor.view.dispatch, value, regex, caseSensitive, editor.isEditable);
     reveal();
   };
   const step = (direction: 1 | -1) => {
-    stepFind(editor.state, editor.view.dispatch, direction);
+    stepFind(editor.state, editor.view.dispatch, direction, editor.isEditable);
     reveal();
   };
   const close = () => {
@@ -211,7 +211,9 @@ export function FindBar({ editor, seed, onClose }: Props) {
             type="button"
             className="button small"
             disabled={!find.count || !editor.isEditable}
-            onClick={() => replaceCurrent(editor.state, editor.view.dispatch, replacement)}
+            onClick={() => {
+              if (editor.isEditable) replaceCurrent(editor.state, editor.view.dispatch, replacement);
+            }}
           >
             {t('editor.replace')}
           </button>
@@ -220,6 +222,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
             className="button small"
             disabled={!find.count || !editor.isEditable}
             onClick={() => {
+              if (!editor.isEditable) return;
               // with a range, only the matches in it, the way they are lit
               const count = replaceAll(editor.state, editor.view.dispatch, replacement);
               setRange({ from: '', to: '' });

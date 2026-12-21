@@ -2,7 +2,8 @@
 // while morrow was closed as soon as it opens
 import { inlineText } from '../core/doc';
 import { displayTitle } from '../core/model';
-import type { DocNode, PageId, PageMeta } from '../core/model';
+import type { DocNode, PageId, PageMeta, WorkspaceState } from '../core/model';
+type Pages = WorkspaceState['pages'];
 import { parseDateKey } from '../core/daily';
 import { formatRepeat, nextOccurrence, parseRepeat } from '../core/repeat';
 import { desktop } from './platform/desktop';
@@ -10,6 +11,7 @@ import { newId } from './platform/files';
 import { getPreferences, setPreferences } from './platform/preferences';
 import type { Reminder } from './platform/preferences';
 import { dateLocale, t } from './i18n';
+import { isEffectivelyTrashed } from '../core/tree';
 import { getSession, getState } from './workspace';
 import { zonedMoment } from './zones';
 
@@ -137,18 +139,31 @@ export function reminderNotice(
   return { title: displayTitle(page), body: t('reminders.body', { date: text ?? when }) };
 }
 
+// patrol2032: which due reminders may speak and which repeats
+// live on. A page in the trash — itself or under a trashed
+// ancestor, the same rule visibleTitleOf uses — is let go
+// quietly: no notification with its title/body, and its repeat
+// is not rescheduled forever.
+export function dueReminderPlan(
+  pages: Pages,
+  due: Reminder[],
+  now: number,
+): { notify: Reminder[]; again: Reminder[] } {
+  void now;
+  const live = due.filter((item) => pages[item.pageId] && !isEffectivelyTrashed(pages, item.pageId));
+  return { notify: live, again: live.flatMap((item) => nextReminder(item) ?? []) };
+}
+
 function remind(now = Date.now()): void {
   const { reminders } = getPreferences();
   const due = reminders.filter((item) => item.at <= now);
   if (!due.length) return;
-  // repeating ones are set again for their next day
-  const again = due.flatMap((item) => nextReminder(item) ?? []);
-  setPreferences({ reminders: [...reminders.filter((item) => item.at > now), ...again] });
   const { pages } = getState();
-  for (const item of due) {
-    const page = pages[item.pageId];
-    // a reminder on a page that has gone is let go quietly
-    if (!page || page.trashedAt !== null) continue;
+  const plan = dueReminderPlan(pages, due, now);
+  // repeating ones are set again for their next day
+  setPreferences({ reminders: [...reminders.filter((item) => item.at > now), ...plan.again] });
+  for (const item of plan.notify) {
+    const page = pages[item.pageId]!;
     const notice = reminderNotice(page, getState().docs[page.id], item.date, getSession().unreadable);
     desktop?.notify?.(notice.title, notice.body, page.id);
   }
