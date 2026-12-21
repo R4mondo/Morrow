@@ -178,44 +178,78 @@ export class McpVaultManager {
    * page's own wording at its own level.
    */
   public scrubHiddenLinks(markdown: string): string {
-    let out = markdown;
+    // E1 (1232): judge a link by its normalized target, not by
+    // regex variants of the hidden name — %-encoding (UTF-8 bytes),
+    // paths, backslashes, query/fragment, .markdown, quoted or
+    // parenthesised titles and reference definitions all normalize
+    // to the same name before comparison. A label that is itself
+    // the hidden name is withheld with the target.
+    const hidden = new Set<string>();
     for (const page of livePages(this.state.pages)) {
       if (this.isVisible(page)) continue;
-      const names = [
+      for (const name of [
         displayTitle(page),
         page.id,
         ...(Array.isArray(page.extra?.aliases) ? page.extra.aliases.map(String) : []),
-      ].filter(Boolean);
-      for (const name of names) {
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        // patrol 1152 B1: whitespace-padded wiki targets and markdown
-        // link targets (plain, angle-bracketed, %-encoded, pathed)
-        // leaked the hidden title past the exact [[Name]] scrub
-        out = out.replace(
-          new RegExp(`(!?)\\[\\[\\s*${escaped}\\s*(?:#[^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`, 'gi'),
-          '$1[[withheld]]',
-        );
-        const encoded = name
-          .split('')
-          .map((char) =>
-            /[A-Za-z0-9\-._~]/.test(char)
-              ? char
-              : `(?:${char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|%${char
-                  .codePointAt(0)!
-                  .toString(16)
-                  .toUpperCase()
-                  .padStart(2, '0')})`,
-          )
-          .join('');
-        out = out.replace(
-          new RegExp(
-            `(!?)\\[([^\\]]*)\\]\\(\\s*<?(?:[^)\\s]*/)?${encoded}(?:\\.(?:md|canvas))?(?:#[^)\\s]*)?>?(?:\\s+"[^"]*")?\\s*\\)`,
-            'gi',
-          ),
-          '$1[$2](withheld)',
-        );
-      }
+      ])
+        if (name.trim()) hidden.add(name.trim().toLowerCase());
     }
+    if (hidden.size === 0) return markdown;
+    const normalize = (target: string): string => {
+      let value = target.trim().replace(/^<|>$/g, '').replace(/\\/g, '/');
+      for (let round = 0; round < 3; round++) {
+        try {
+          const decoded = decodeURIComponent(value);
+          if (decoded === value) break;
+          value = decoded;
+        } catch {
+          break;
+        }
+      }
+      value = value.split(/[?#]/)[0]!;
+      value = value.slice(value.lastIndexOf('/') + 1);
+      value = value.replace(/\.(md|markdown|canvas)$/i, '');
+      return value.trim().toLowerCase();
+    };
+    const isHidden = (target: string) => hidden.has(normalize(target));
+    const label = (text: string) => (hidden.has(text.trim().toLowerCase()) ? 'withheld' : text);
+    let out = markdown;
+    // wiki links, pathed or padded, alias and anchor included
+    out = out.replace(/(!?)\[\[([^\]]*)\]\]/g, (whole, bang: string, inner: string) =>
+      isHidden(inner.split('|')[0]!) ? `${bang}[[withheld]]` : whole,
+    );
+    // reference definitions: [r1]: target "title"
+    out = out.replace(
+      /^([ ]{0,3})\[([^\]]+)\]:[ \t]*(<[^>\s]+>|\S+)([^\n]*)$/gm,
+      (whole, indent: string, ref: string, dest: string) =>
+        isHidden(dest) ? `${indent}[${label(ref)}]: withheld` : whole,
+    );
+    // inline links/images, any title quoting, one paren level inside
+    out = out.replace(
+      /(!?)\[([^\]]*)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g,
+      (whole, bang: string, text: string, inner: string) => {
+        const trimmed = inner.trim();
+        const dest = trimmed.startsWith('<')
+          ? trimmed.slice(0, trimmed.indexOf('>') + 1)
+          : trimmed.split(/\s+/)[0]!;
+        return isHidden(dest) ? `${bang}[${label(text)}](withheld)` : whole;
+      },
+    );
+    // reference usages whose label is the hidden name itself
+    out = out.replace(
+      /(!?)\[([^\]]+)\]\[([^\]]*)\]/g,
+      (whole, bang: string, text: string, ref: string) =>
+        hidden.has(text.trim().toLowerCase()) ? `${bang}[withheld][${ref}]` : whole,
+    );
+    // autolinks and html href/src pointing at a hidden page file
+    out = out.replace(/<([^<>\s]+)>/g, (whole, dest: string) =>
+      /[/.]/.test(dest) && isHidden(dest) ? '<withheld>' : whole,
+    );
+    out = out.replace(
+      /\b(href|src)(\s*=\s*)("[^"]*"|'[^']*')/gi,
+      (whole, attr: string, eq: string, quoted: string) =>
+        isHidden(quoted.slice(1, -1)) ? `${attr}${eq}"withheld"` : whole,
+    );
     return out;
   }
 

@@ -90,7 +90,11 @@ describe('B4 rollup does not pull above-level row values down', () => {
       views: [],
     },
   });
-  const roll = (liveExtra: Record<string, unknown>, targetExtra: Record<string, unknown>) => {
+  const roll = (
+    liveExtra: Record<string, unknown>,
+    targetExtra: Record<string, unknown>,
+    containerExtra: Record<string, unknown> = {},
+  ) => {
     const live = newPageMeta({
       id: 'live-row',
       parentId: 'live',
@@ -105,8 +109,9 @@ describe('B4 rollup does not pull above-level row values down', () => {
       properties: { secret: 'SECRET-VALUE' },
       extra: targetExtra,
     });
+    const container = { ...secretDb, extra: containerExtra };
     const state: WorkspaceState = {
-      pages: Object.fromEntries([secretDb, liveDb, live, target].map((p) => [p.id, p])),
+      pages: Object.fromEntries([container, liveDb, live, target].map((p) => [p.id, p])),
       docs: {},
     };
     setSession({ getState: () => state, unreadable: new Set() } as unknown as WorkspaceSession);
@@ -121,6 +126,15 @@ describe('B4 rollup does not pull above-level row values down', () => {
   });
   it('unmarked target into L1 row is withheld', () => {
     expect(roll({ classification: 'L1' }, {})).not.toContain('SECRET-VALUE');
+  });
+  it('E2: an L1 row under an explicitly L3 container does not pull into an L1 row', () => {
+    expect(
+      roll({ classification: 'L1' }, { classification: 'L1' }, { classification: 'L3' }),
+    ).not.toContain('SECRET-VALUE');
+    // unmarked container keeps per-row stamps meaningful (control)
+    expect(roll({ classification: 'L1' }, { classification: 'L1' }, {})).toContain(
+      'SECRET-VALUE',
+    );
   });
   it('same-level rollup still works (control)', () => {
     expect(roll({ classification: 'L3' }, { classification: 'L3' })).toContain('SECRET-VALUE');
@@ -163,6 +177,33 @@ describe('B1/B2 MCP gate variants', () => {
     expect(open.path).not.toContain('Settlement');
     const searched = vault.searchPages('links');
     expect(JSON.stringify(searched)).not.toContain('Secret');
+  });
+
+  it('E1: scrub normalizes link targets — nine variant classes do not leak hidden titles', async () => {
+    await put('Secret.md', '---\nclassification: L3\n---\nsecret body\n');
+    await put('秘密事项.md', '---\nclassification: L3\n---\nsecret body\n');
+    const variants = [
+      '[Secret](Secret.md)',
+      '![Secret](Secret.md)',
+      "[x](Secret.md 't')",
+      '[x](Secret.md (t))',
+      '[x][r1]\n\n[r1]: Secret.md',
+      '[[Folder/Secret]]',
+      '[x](%E7%A7%98%E5%AF%86%E4%BA%8B%E9%A1%B9.md)',
+      '[x](Secret.markdown)',
+      '[x](Secret.md?x=1)',
+      '[x](Secret%2Emd)',
+      '[x](Folder\\Secret.md)',
+      '[visible](Open.md)',
+    ].join('\n');
+    await put('Open.md', `---\nclassification: L1\n---\n${variants}\n`);
+    const vault = await McpVaultManager.open(dir);
+    const open = vault.readPage('Open');
+    expect(open.markdown).not.toContain('Secret');
+    expect(open.markdown).not.toContain('秘密事项');
+    expect(open.markdown).not.toContain('%E7%A7%98');
+    // a visible target survives untouched (control)
+    expect(open.markdown).toContain('[visible](Open.md)');
   });
 
   it('B2: NODE_ENV=test / VITEST no longer bypass the switch or the veto', async () => {

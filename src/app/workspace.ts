@@ -5,7 +5,7 @@ import { backRelationUpdates, reconcileBackRelations, relationRenameUpdates } fr
 import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
-import { effectiveLevel } from '../shell/ai';
+import { effectiveLevel, explicitLevel } from '../shell/ai';
 import { isEffectivelyTrashed } from '../core/tree';
 import { displayTitle } from '../core/model';
 import type { PageId, PageMeta, WorkspaceState } from '../core/model';
@@ -27,13 +27,29 @@ export function setSession(next: WorkspaceSession): void {
     const candidates = databaseId
       ? rowsOf(state, databaseId)
       : Object.values(state.pages).filter((page) => page.trashedAt === null);
-    // patrol 1152 B4: a rollup result lands in the requesting row,
-    // so candidates classified above that row are out — an L3 row's
-    // value must not materialise into an L1 row. The row's own level
-    // decides (the database container is usually unmarked; counting
-    // it would raise every row to L3 and per-row stamps would mean
-    // nothing).
-    const rank = (page: PageMeta) => Number(effectiveLevel(page, state).slice(1));
+    // patrol 1152 B4 + 1232 E2: a rollup result lands in the
+    // requesting row, so candidates classified above that row are
+    // out — an L3 row's value must not materialise into an L1 row.
+    // Rank is the row's own level raised by any ancestor's explicit
+    // stamp (an explicitly L3 container hides its rows, matching
+    // the MCP ancestor gate); unmarked ancestors do not count, or
+    // per-row stamps would mean nothing. An encrypted or unreadable
+    // ancestor raises to L3 outright.
+    const rank = (page: PageMeta): number => {
+      let best = Number(effectiveLevel(page, state).slice(1));
+      const seen = new Set<string>([page.id]);
+      let parentId = page.parentId;
+      while (parentId && !seen.has(parentId)) {
+        seen.add(parentId);
+        const parent = state.pages[parentId];
+        if (!parent) return 3;
+        if (parent.encrypted || next.unreadable.has(parent.id)) return 3;
+        const explicit = explicitLevel(parent);
+        if (explicit) best = Math.max(best, Number(explicit.slice(1)));
+        parentId = parent.parentId;
+      }
+      return best;
+    };
     const ceiling = requester ? rank(requester) : 3;
     return (
       candidates
