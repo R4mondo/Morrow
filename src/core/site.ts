@@ -42,10 +42,20 @@ const SAFE_HREF = /^(https?:|mailto:)/i;
 
 export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const root = options.rootId ? state.pages[options.rootId] : undefined;
+  const live = new Set(livePages(state.pages).map((page) => page.id));
+  // slice 1 (2026-12-21 audit P0-2): a named root that is itself not
+  // publishable — missing, encrypted, unreadable or trashed — refuses
+  // the whole site. Excluding only the root published its live
+  // children, rendered the root title in every nav, and linked it as
+  // href="undefined"; a missing root fell through to the whole vault.
+  if (
+    options.rootId &&
+    (!root || root.encrypted || options.unreadable?.has(root.id) || !live.has(root.id))
+  )
+    return { files: [], assets: new Map() };
   const pages = root
     ? [root, ...descendantsOf(state.pages, root.id).filter((page) => page.trashedAt === null)]
     : livePages(state.pages);
-  const live = new Set(livePages(state.pages).map((page) => page.id));
   // encrypted pages are never published
   const included = pages.filter(
     (page) => live.has(page.id) && !page.encrypted && !options.unreadable?.has(page.id),

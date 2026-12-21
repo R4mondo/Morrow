@@ -398,8 +398,42 @@ function restorePage(state: WorkspaceState, id: PageId): Result<Applied> {
  * keeping the claim in a non-authoritative key so the user can
  * explicitly downgrade later (Shell action + disclosure line).
  * Self-declared L3 / unparseable (already fail-closed L3) untouched.
+ *
+ * Slice 1 (2026-12-21 audit P0-1/P1-1): the same rule covers the two
+ * stronger stamps this function used to pass through. A self-declared
+ * `synthetic: true` decided the whole vault's synthetic eligibility,
+ * so a forged file in an all-synthetic demo/judge vault read L2 and
+ * could leave via the cloud rail; it is stripped on insert (a
+ * non-release value like `synthetic: false` is kept). A pre-existing
+ * `importedClassificationClaim` is likewise file-authored — it raised
+ * the downgrade banner for a page never quarantined — so it is
+ * cleared first and only a real quarantine below writes a new one.
  */
 function quarantineImportedClassification(page: PageMeta): PageMeta {
+  const isReleaseStamp = (key: string, value: unknown): boolean => {
+    const name = key.toLowerCase();
+    if (name === 'importedclassificationclaim') return true;
+    return (
+      name === 'synthetic' &&
+      (value === true || String(value ?? '').trim().toLowerCase() === 'true')
+    );
+  };
+  const stripStamps = <T extends Record<string, unknown>>(bag: T | undefined): T | undefined => {
+    if (!bag || !Object.entries(bag).some(([key, value]) => isReleaseStamp(key, value)))
+      return bag;
+    return Object.fromEntries(
+      Object.entries(bag).filter(([key, value]) => !isReleaseStamp(key, value)),
+    ) as T;
+  };
+  const strippedExtra = stripStamps(page.extra);
+  const strippedProperties = stripStamps(page.properties);
+  if (strippedExtra !== page.extra || strippedProperties !== page.properties) {
+    page = {
+      ...page,
+      ...(strippedExtra !== undefined ? { extra: strippedExtra } : {}),
+      ...(strippedProperties !== undefined ? { properties: strippedProperties } : {}),
+    };
+  }
   const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
   let highest: string | null = null;
   let failClosed = false;

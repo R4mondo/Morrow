@@ -939,7 +939,15 @@ export async function exportPageDocx(id: PageId): Promise<void> {
 export async function exportPagePdf(id: PageId): Promise<void> {
   commitEditors();
   const page = getState().pages[id];
-  if (!page || !desktop || getSession().unreadable.has(id)) return;
+  if (!page) return;
+  // slice 1 (2026-12-21 audit P1-6): same encrypted gate as
+  // md/html/docx — an unlocked encrypted page must not print to PDF
+  // just because its plaintext is in memory.
+  if (page.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
+  if (!desktop || getSession().unreadable.has(id)) return;
   const showing = panesShowing((route) => route.name === 'page' && route.id === id);
   if (showing.length === 0) openPage(id);
   // pictures and diagrams get a moment to finish drawing
@@ -1037,7 +1045,18 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
   commitEditors();
   const state = getState();
   const root = rootId ? state.pages[rootId] : undefined;
+  // slice 1 (2026-12-21 audit P0-2): publishing is the largest egress
+  // surface, so a named root that is missing, encrypted, unreadable
+  // or trashed refuses outright — never its children alone, and a
+  // missing root never falls through to the whole vault. buildSite
+  // enforces the same gate for direct callers.
+  if (rootId && !root) return;
+  if (root?.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
   if (rootId && getSession().unreadable.has(rootId)) return;
+  if (root && isEffectivelyTrashed(state.pages, root.id)) return;
   const location = getSession().location;
   const title = root
     ? displayTitle(root)
