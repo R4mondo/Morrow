@@ -112,7 +112,8 @@ describe('NO-GO 4: failed imports roll back attachments and say so', () => {
   });
   it('wiring: vault putFiles rolls back files written before a mid-batch failure', () => {
     const repo = read('src/storage/vaultRepository.ts');
-    expect(repo).toMatch(/putFiles[\s\S]{0,2000}catch[\s\S]{0,600}(delete|remove)/i);
+    // window widened for the S5 encrypted-attachment branch inside putFiles
+    expect(repo).toMatch(/putFiles[\s\S]{0,4000}catch[\s\S]{0,600}(delete|remove)/i);
   });
 });
 

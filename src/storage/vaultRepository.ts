@@ -1,7 +1,19 @@
 // stores the workspace as a folder of markdown files, one file per page with metadata in frontmatter
 import { canvasDoc, canvasFromDoc, readCanvas, writeCanvas } from '../core/canvas';
 import { fileIdsInProperties, mapPropertyFileIds } from '../core/database';
-import { decryptPage, encryptPage, isEncryptedText, newPageKey } from '../core/crypto';
+import {
+  decryptFileBytes,
+  decryptPage,
+  encryptFileBytes,
+  encryptPage,
+  ENCRYPTED_FILE_SUFFIX,
+  isEncryptedFileBytes,
+  isEncryptedFilePath,
+  isEncryptedText,
+  newPageKey,
+  unwrapPlainFileBytes,
+  wrapPlainFileBytes,
+} from '../core/crypto';
 import type { PageKey } from '../core/crypto';
 import { fileIdsInDoc, isDocEmpty, isRecord, validateDoc, walk } from '../core/doc';
 import { snapshotsToPrune } from '../core/history';
@@ -730,9 +742,48 @@ export class VaultRepository implements WorkspaceRepository {
     this.historyCleared.delete(id);
   }
 
-  unprotectPage(id: PageId): void {
+  // S5: removing encryption also decrypts the page's encrypted
+  // attachments in place (plain container, same opaque path), or
+  // dropping the key would strand them as unreadable ciphertext.
+  // A blob another encrypted page also references stays encrypted —
+  // decrypting it would leak that page's attachment. Idempotent: a
+  // half-finished run leaves readable files either way and a retry
+  // resumes; any failure keeps the key so nothing is stranded.
+  async unprotectPage(id: PageId): Promise<void> {
+    const key = this.keys.get(id);
+    const state = this.currentState() ?? this.lastState;
+    if (key && state?.pages[id]) {
+      const shared = new Set<string>();
+      for (const page of Object.values(state.pages))
+        if (page.id !== id && page.encrypted)
+          for (const ref of this.pageFileRefs(state, page.id)) shared.add(this.currentFileId(ref));
+      for (const ref of this.pageFileRefs(state, id)) {
+        const path = this.currentFileId(ref);
+        if (isReservedRef(path) || shared.has(path)) continue;
+        const data = await this.bridge.readBytes(path);
+        if (!data || !isEncryptedFileBytes(new Uint8Array(data))) continue;
+        const opened = await decryptFileBytes(new Uint8Array(data), key);
+        if (!opened)
+          throw new Error('An encrypted attachment could not be decrypted; encryption kept.');
+        if (!this.bridge.replaceFile)
+          throw new Error('This vault cannot decrypt attachments in place; encryption kept.');
+        const plain = wrapPlainFileBytes(opened.data, opened.name, opened.type);
+        await this.bridge.replaceFile(path, plain.buffer as ArrayBuffer);
+      }
+    }
     this.keys.delete(id);
     this.plainTexts.delete(id);
+  }
+
+  private pageFileRefs(state: WorkspaceState, id: PageId): string[] {
+    const page = state.pages[id];
+    if (!page) return [];
+    const parent = page.parentId ? state.pages[page.parentId] : undefined;
+    const propertyFiles =
+      parent?.kind === 'database' && parent.database
+        ? fileIdsInProperties(parent.database, page.properties)
+        : [];
+    return fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas', propertyFiles);
   }
 
   // decrypts a locked page and reads it as if it had just been loaded
@@ -855,9 +906,39 @@ export class VaultRepository implements WorkspaceRepository {
 
   async putFiles(files: StoredFile[], place?: FilePlace): Promise<FileMeta[]> {
     const folder = this.attachmentFolder(place);
+    // S5: files added to an encrypted page are encrypted with its
+    // key under an opaque name. A locked encrypted page refuses —
+    // writing plaintext beside its ciphertext is the leak this
+    // closes. The key alone decides (protect sets it before the
+    // page flag flips), the flag only gates the locked case.
+    const ownerKey = place?.pageId ? this.keys.get(place.pageId) : undefined;
+    const owner = place?.pageId
+      ? (this.currentState() ?? this.lastState)?.pages[place.pageId]
+      : undefined;
+    if (!ownerKey && owner?.encrypted)
+      throw new Error('Unlock the page before adding files to it.');
     const metas: FileMeta[] = [];
     try {
     for (const file of files) {
+      if (ownerKey) {
+        const blob = await encryptFileBytes(file.data, file.meta.name, file.meta.type, ownerKey);
+        let path = '';
+        for (let attempt = 0; attempt < 8 && !path; attempt++) {
+          const random = [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
+          const candidate = joinPath(folder, `${random}${ENCRYPTED_FILE_SUFFIX}`);
+          if (!this.others.has(candidate) && !(await this.bridge.exists(candidate)))
+            path = candidate;
+        }
+        if (!path) throw new Error('Could not find a free name for the encrypted file.');
+        await this.bridge.createFile(path, blob.buffer as ArrayBuffer);
+        this.others.add(path);
+        this.reserved.add(pathKey(path));
+        this.reserved.add(pathKey(folder));
+        metas.push({ ...file.meta, id: path });
+        continue;
+      }
       const dot = file.meta.name.lastIndexOf('.');
       // wave23: "x.png." kept a trailing dot Windows strips, aliasing
       // another file; only a clean extension survives
@@ -898,6 +979,39 @@ export class VaultRepository implements WorkspaceRepository {
     if (isReservedRef(path)) return null;
     const data = await this.bridge.readBytes(path);
     if (!data) return null;
+    const bytes = new Uint8Array(data);
+    // S5: an encrypted blob reads only under an unlocked page's key
+    // (whichever page owns it — GCM rejects the rest); locked or
+    // tampered reads as missing, never as ciphertext or garbage
+    if (isEncryptedFileBytes(bytes)) {
+      for (const key of this.keys.values()) {
+        const opened = await decryptFileBytes(bytes, key);
+        if (opened)
+          return {
+            meta: {
+              id: path,
+              name: opened.name,
+              type: opened.type,
+              size: opened.data.byteLength,
+              createdAt: 0,
+            },
+            data: opened.data,
+          };
+      }
+      return null;
+    }
+    const plain = unwrapPlainFileBytes(bytes);
+    if (plain)
+      return {
+        meta: {
+          id: path,
+          name: plain.name,
+          type: plain.type,
+          size: plain.data.byteLength,
+          createdAt: 0,
+        },
+        data: plain.data,
+      };
     return {
       meta: { id: path, name: basename(path), type: mimeOf(path), size: data.byteLength, createdAt: 0 },
       data,
@@ -907,6 +1021,9 @@ export class VaultRepository implements WorkspaceRepository {
   fileUrl(id: FileId): string | null {
     const path = this.currentFileId(id);
     if (isReservedRef(path)) return null;
+    // S5: no direct disk url for an encrypted blob — renderers fall
+    // back to decrypted bytes, which a locked page cannot produce
+    if (isEncryptedFilePath(path)) return null;
     return this.bridge.fileUrl(path);
   }
 
@@ -914,6 +1031,28 @@ export class VaultRepository implements WorkspaceRepository {
     if (!this.bridge.replaceFile) throw new Error('This vault cannot change files in place.');
     const path = this.currentFileId(id);
     if (isReservedRef(path)) throw new Error('That file is not an attachment.');
+    // S5: rewriting an encrypted attachment (a highlighted pdf)
+    // re-encrypts under the key that opened it, keeping its
+    // name/type; with no unlocked key it refuses instead of
+    // overwriting ciphertext with plaintext
+    const existing = await this.bridge.readBytes(path);
+    if (existing && isEncryptedFileBytes(new Uint8Array(existing))) {
+      for (const key of this.keys.values()) {
+        const opened = await decryptFileBytes(new Uint8Array(existing), key);
+        if (opened) {
+          const blob = await encryptFileBytes(data, opened.name, opened.type, key);
+          await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+          return;
+        }
+      }
+      throw new Error('Unlock the page before changing its encrypted file.');
+    }
+    const plain = existing ? unwrapPlainFileBytes(new Uint8Array(existing)) : null;
+    if (plain) {
+      const blob = wrapPlainFileBytes(data, plain.name, plain.type);
+      await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+      return;
+    }
     await this.bridge.replaceFile(path, data);
   }
 

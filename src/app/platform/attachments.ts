@@ -1,3 +1,4 @@
+import { isEncryptedFilePath } from '../../core/crypto';
 import type { FileId, FileMeta, PageId } from '../../core/model';
 import type { StoredFile } from '../../storage/repository';
 import { t } from '../i18n';
@@ -20,13 +21,22 @@ const urls = new Map<FileId, Promise<string | null>>();
 export function fileUrl(id: FileId): Promise<string | null> {
   const direct = getSession().fileUrl(id);
   if (direct) return Promise.resolve(direct);
-  let url = urls.get(id);
-  if (!url) {
-    url = getSession()
+  const load = () =>
+    getSession()
       .getFile(id)
       .then((file) => (file ? URL.createObjectURL(new Blob([file.data], { type: file.meta.type })) : null))
       .catch(() => null);
+  // S5: an encrypted attachment is never cached — a cached blob url
+  // would keep rendering after the page locks, and a cached null
+  // from while it was locked would block it after unlock
+  if (isEncryptedFilePath(id)) return load();
+  let url = urls.get(id);
+  if (!url) {
+    url = load();
     urls.set(id, url);
+    void url.then((value) => {
+      if (!value && urls.get(id) === url) urls.delete(id);
+    });
   }
   return url;
 }
@@ -105,9 +115,23 @@ export function formatBytes(bytes: number): string {
 // puts a picture from the vault on the clipboard
 export async function copyImageFile(id: FileId): Promise<void> {
   // wave9: clipboard is egress — same two-phase record
-  const copied = await recordedEgress('attachment image to clipboard', () =>
-    (desktop?.vault?.copyImage(id) ?? Promise.resolve(false)).catch(() => false),
-  );
+  const copied = await recordedEgress('attachment image to clipboard', async () => {
+    // S5: the desktop copy reads the file on disk, which for an
+    // encrypted attachment is ciphertext — copy the decrypted bytes
+    if (isEncryptedFilePath(id)) {
+      const file = await getSession().getFile(id);
+      if (!file || typeof ClipboardItem === 'undefined') return false;
+      try {
+        await navigator.clipboard.write([
+          new ClipboardItem({ [file.meta.type]: new Blob([file.data], { type: file.meta.type }) }),
+        ]);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return (desktop?.vault?.copyImage(id) ?? Promise.resolve(false)).catch(() => false);
+  });
   if (copied) toast(t('toasts.imageCopied'));
   else toast(t('toasts.couldNotCopyTheImage'), { tone: 'error' });
 }

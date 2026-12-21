@@ -22,6 +22,7 @@ import type {
   PropValue,
   SelectOption,
 } from '../../../core/model';
+import { isEncryptedFilePath } from '../../../core/crypto';
 import { desktop, openExternal } from '../../platform/desktop';
 import { downloadFile, storeFiles } from '../../platform/attachments';
 import { Menu } from '../Menu';
@@ -88,7 +89,9 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 // opens a file of a files property in the app the system has for it, or saves a copy where there is none
 function openStoredFile(path: string): void {
   const vault = desktop?.vault;
-  if (!vault) {
+  // S5: an encrypted attachment on disk is ciphertext; save the
+  // decrypted copy instead of handing the blob to another app
+  if (!vault || isEncryptedFilePath(path)) {
     void downloadFile(path);
     return;
   }

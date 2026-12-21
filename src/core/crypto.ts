@@ -123,6 +123,124 @@ export async function encryptPage(plain: string, pageKey: PageKey): Promise<stri
   ].join('\n');
 }
 
+// ---- attachment bytes for an encrypted page (S5): the file on disk
+// is an opaque-named blob, AES-256-GCM under the owning page's key,
+// with the original name and type inside the ciphertext. A plain
+// container with the same inner shape is what removing encryption
+// leaves behind, so the reference in the (now plain) page keeps
+// resolving to the original name/type without a rename rewrite.
+export const ENCRYPTED_FILE_SUFFIX = '.morrow-enc';
+const FILE_MAGIC = new TextEncoder().encode('MORROWF1');
+const PLAIN_FILE_MAGIC = new TextEncoder().encode('MORROWP1');
+const MAX_FILE_HEADER_BYTES = 64 * 1024;
+
+export function isEncryptedFilePath(path: string): boolean {
+  return path.toLowerCase().endsWith(ENCRYPTED_FILE_SUFFIX);
+}
+
+export interface FileBytes {
+  name: string;
+  type: string;
+  data: ArrayBuffer;
+}
+
+function packFile(name: string, type: string, data: ArrayBuffer): Uint8Array {
+  const header = new TextEncoder().encode(
+    JSON.stringify({ name: name.slice(0, 500), type: type.slice(0, 200) }),
+  );
+  const packed = new Uint8Array(4 + header.length + data.byteLength);
+  new DataView(packed.buffer).setUint32(0, header.length);
+  packed.set(header, 4);
+  packed.set(new Uint8Array(data), 4 + header.length);
+  return packed;
+}
+
+function unpackFile(packed: Uint8Array): FileBytes | null {
+  if (packed.length < 4) return null;
+  const headerLength = new DataView(packed.buffer, packed.byteOffset).getUint32(0);
+  if (headerLength > MAX_FILE_HEADER_BYTES || 4 + headerLength > packed.length) return null;
+  try {
+    const header: unknown = JSON.parse(
+      new TextDecoder().decode(packed.subarray(4, 4 + headerLength)),
+    );
+    if (!isRecord(header)) return null;
+    const name = typeof header.name === 'string' && header.name ? header.name.slice(0, 500) : 'file';
+    const type =
+      typeof header.type === 'string' && header.type
+        ? header.type.slice(0, 200)
+        : 'application/octet-stream';
+    return { name, type, data: packed.slice(4 + headerLength).buffer as ArrayBuffer };
+  } catch {
+    return null;
+  }
+}
+
+function startsWith(bytes: Uint8Array, magic: Uint8Array): boolean {
+  return bytes.length >= magic.length && magic.every((byte, index) => bytes[index] === byte);
+}
+
+export function isEncryptedFileBytes(bytes: Uint8Array): boolean {
+  return startsWith(bytes, FILE_MAGIC);
+}
+
+export async function encryptFileBytes(
+  data: ArrayBuffer,
+  name: string,
+  type: string,
+  pageKey: PageKey,
+): Promise<Uint8Array> {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(
+    await subtle().encrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource, additionalData: FILE_MAGIC as BufferSource },
+      pageKey.key,
+      packFile(name, type, data) as BufferSource,
+    ),
+  );
+  const blob = new Uint8Array(FILE_MAGIC.length + iv.length + cipher.length);
+  blob.set(FILE_MAGIC, 0);
+  blob.set(iv, FILE_MAGIC.length);
+  blob.set(cipher, FILE_MAGIC.length + iv.length);
+  return blob;
+}
+
+// null when the key is wrong or the blob was changed — never garbage
+export async function decryptFileBytes(
+  blob: Uint8Array,
+  pageKey: PageKey,
+): Promise<FileBytes | null> {
+  if (!isEncryptedFileBytes(blob) || blob.length <= FILE_MAGIC.length + 12) return null;
+  try {
+    const plain = await subtle().decrypt(
+      {
+        name: 'AES-GCM',
+        iv: blob.subarray(FILE_MAGIC.length, FILE_MAGIC.length + 12) as BufferSource,
+        additionalData: FILE_MAGIC as BufferSource,
+      },
+      pageKey.key,
+      blob.subarray(FILE_MAGIC.length + 12) as BufferSource,
+    );
+    return unpackFile(new Uint8Array(plain));
+  } catch {
+    return null;
+  }
+}
+
+export function wrapPlainFileBytes(data: ArrayBuffer, name: string, type: string): Uint8Array {
+  const packed = packFile(name, type, data);
+  const blob = new Uint8Array(PLAIN_FILE_MAGIC.length + packed.length);
+  blob.set(PLAIN_FILE_MAGIC, 0);
+  blob.set(packed, PLAIN_FILE_MAGIC.length);
+  return blob;
+}
+
+// null for an ordinary file; a real file that merely starts with the
+// magic but carries no valid header stays an ordinary file
+export function unwrapPlainFileBytes(blob: Uint8Array): FileBytes | null {
+  if (!startsWith(blob, PLAIN_FILE_MAGIC)) return null;
+  return unpackFile(blob.subarray(PLAIN_FILE_MAGIC.length));
+}
+
 // null when the password is wrong or the file was changed
 export async function decryptPage(
   text: string,

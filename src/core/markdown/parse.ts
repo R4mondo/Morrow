@@ -4,6 +4,7 @@ import type { StateBlock, StateInline, Token } from 'markdown-it';
 import { BACKGROUND_HEX, calloutTone, COLORS, emptyDoc, nearestColor, TEXT_HEX } from '../model';
 import type { DocMark, DocNode, PageId } from '../model';
 import { inlineText } from '../doc';
+import { isEncryptedFilePath } from '../crypto';
 import {
   ALIGN_PATTERN,
   BOOKMARK_PATTERN,
@@ -831,7 +832,10 @@ function inlineNodes(tokens: Token[], options: ParseOptions): DocNode[] {
         const title = String(token.attrGet('title') ?? '').trim();
         const sized = { ...(width ? { width } : {}), ...(title ? { caption: title } : {}) };
         const file = options.resolveFile?.(src) ?? null;
-        if (file?.image) out.push({ type: 'image', attrs: { fileId: file.fileId, alt, ...sized } });
+        // S5: an encrypted attachment's opaque name carries no image
+        // extension; the image syntax itself declares the node kind
+        if (file && (file.image || isEncryptedFilePath(file.fileId)))
+          out.push({ type: 'image', attrs: { fileId: file.fileId, alt, ...sized } });
         else if (file) add(alt || file.name, [{ type: 'link', attrs: { href: src, fileRef: file } }]);
         else out.push({ type: 'image', attrs: { fileId: null, src, alt, ...sized } });
         break;
@@ -991,7 +995,12 @@ function liftMedia(node: DocNode): DocNode[] {
   // a lone link to a stored file is shown as an attachment
   const refs = new Set(meaningful.map((child) => fileRefOf(child)));
   const ref = refs.size === 1 ? [...refs][0] : undefined;
-  if (ref && meaningful.every((child) => fileRefOf(child) === ref)) return [mediaBlock(ref)];
+  if (ref && meaningful.every((child) => fileRefOf(child) === ref)) {
+    // S5: an encrypted attachment's file name is opaque; the link
+    // label (inside the encrypted page) carries the original name
+    const label = meaningful.map((child) => child.text ?? '').join('').trim();
+    return [mediaBlock(ref, label || undefined)];
+  }
   if (!meaningful.some((child) => child.type === 'image' || fileRefOf(child)?.embed)) {
     return [{ ...node, content: children.map(plainFileLink) }];
   }
@@ -1024,10 +1033,19 @@ function liftMedia(node: DocNode): DocNode[] {
   return out.length ? out : [{ ...node, content: [] }];
 }
 
-function mediaBlock(ref: { fileId: string; name: string; image: boolean }): DocNode {
+function mediaBlock(
+  ref: { fileId: string; name: string; image: boolean },
+  label?: string,
+): DocNode {
   return ref.image
     ? { type: 'image', attrs: { fileId: ref.fileId, alt: '' } }
-    : { type: 'fileAttachment', attrs: { fileId: ref.fileId, name: ref.name } };
+    : {
+        type: 'fileAttachment',
+        attrs: {
+          fileId: ref.fileId,
+          name: isEncryptedFilePath(ref.fileId) && label ? label.slice(0, 500) : ref.name,
+        },
+      };
 }
 
 // a link to a file inside a sentence stays an ordinary link to it

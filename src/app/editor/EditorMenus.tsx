@@ -66,6 +66,7 @@ import type { TextAlign } from './extensions';
 import { columnAt, moveColumn } from './ColumnGrip';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isEncryptedFilePath } from '../../core/crypto';
 import { pageIdFromHref } from '../../core/links';
 import { COLORS } from '../../core/model';
 import type { ColorName } from '../../core/model';
@@ -1663,7 +1664,10 @@ export function BlockMenu({
             {
               label: t('editor.openInDefaultApp'),
               icon: ExternalLink,
-              onSelect: () => void vault.openFile(fileId),
+              // S5: encrypted attachments open as a decrypted copy,
+              // never as the ciphertext blob on disk
+              onSelect: () =>
+                void (isEncryptedFilePath(fileId) ? downloadFile(fileId) : vault.openFile(fileId)),
             },
             {
               label: t('pageMenu.showInFolder'),

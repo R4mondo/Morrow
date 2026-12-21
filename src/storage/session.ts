@@ -129,23 +129,40 @@ export class WorkspaceSession {
     if (page.encrypted) return fail('This page is already encrypted.');
     if (this.unreadable.has(id)) return fail('This page could not be read, so it is protected from changes.');
     if (!(await this.queue.flush())) return fail('Save failed; page not protected.');
+    this.protectingPages.add(id);
     try {
-      await this.purgeRevisions(id);
-    } catch (error) {
-      return fail(
-        `Page not protected: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    await this.repository.protectPage(id, password);
-    this.protecting = true;
-    let result: Result<WorkspaceState>;
-    try {
-      result = this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
+      try {
+        await this.purgeRevisions(id);
+      } catch (error) {
+        return fail(
+          `Page not protected: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      await this.repository.protectPage(id, password);
+      this.protecting = true;
+      let result: Result<WorkspaceState>;
+      try {
+        result = this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
+      } finally {
+        this.protecting = false;
+      }
+      if (result.ok && !(await this.queue.flush()))
+        return fail('Save failed after protecting; check the page state.');
+      if (result.ok) {
+        // D2 belt: purge again now the flag has flipped, in case a
+        // sidecar write bypassed the filter during the window
+        try {
+          await this.purgeRevisions(id);
+        } catch (error) {
+          return fail(
+            `Page protected, but its pending revisions could not be purged: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      return result;
     } finally {
-      this.protecting = false;
+      this.protectingPages.delete(id);
     }
-    if (result.ok && !(await this.queue.flush())) return fail('Save failed after protecting; check the page state.');
-    return result;
   }
 
   async unprotectPage(id: PageId): Promise<Result<WorkspaceState>> {
@@ -167,7 +184,23 @@ export class WorkspaceSession {
       }
       return fail('Save failed; key kept, page still encrypted on disk.');
     }
-    this.repository.unprotectPage?.(id);
+    try {
+      // S5: this also decrypts the page's encrypted attachments;
+      // it keeps the key on failure, so roll the flag back and
+      // re-encrypt the page rather than stranding either side
+      await this.repository.unprotectPage?.(id);
+    } catch (error) {
+      this.protecting = true;
+      try {
+        this.execute({ type: 'page.setEncrypted', id, encrypted: true, now: Date.now() });
+      } finally {
+        this.protecting = false;
+      }
+      await this.queue.flush();
+      return fail(
+        `Encryption kept: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     return result;
   }
 
@@ -188,47 +221,80 @@ export class WorkspaceSession {
   }
 
   // S5: the pending-revision sidecar holds marked plaintext per page.
-  // An encrypted page's revisions are never persisted there, whatever
-  // the caller asks — the sidecar sits in .morrow next to the
-  // ciphertext and would keep the wording readable after protect/lock.
-  private withoutEncryptedRevisions(name: string, text: string): string {
-    if (name !== 'whoop-revisions.json') return text;
-    try {
-      const raw: unknown = JSON.parse(text);
-      if (!raw || typeof raw !== 'object') return text;
-      const docs = (raw as { docs?: unknown }).docs;
-      if (!docs || typeof docs !== 'object') return text;
-      let changed = false;
-      for (const id of Object.keys(docs as Record<string, unknown>))
-        if (this.state.pages[id]?.encrypted) {
-          delete (docs as Record<string, unknown>)[id];
-          changed = true;
-        }
-      return changed ? JSON.stringify(raw) : text;
-    } catch {
-      return text;
-    }
-  }
-
-  // S5: protecting or locking a page first purges its pending
-  // revisions from the sidecar; a sidecar that cannot be read or
-  // rewritten fails the operation closed instead of leaving marked
-  // plaintext behind the ciphertext.
-  private async purgeRevisions(id: PageId): Promise<void> {
-    const text = await this.readMeta('whoop-revisions.json').catch(() => null);
-    if (!text) return;
+  // An encrypted page's revisions are never persisted there — the
+  // sidecar sits in .morrow next to the ciphertext and would keep
+  // the wording readable after protect/lock. Malformed sidecar
+  // content is refused, not passed through (1222 P2-3), and entries
+  // for pages that no longer exist are dropped with the encrypted
+  // ones. The filename mirrors REVISIONS_FILE in shell/revisionStore.
+  private parseSidecar(text: string): {
+    raw: Record<string, unknown>;
+    docs: Record<string, unknown>;
+  } {
     let raw: unknown;
     try {
       raw = JSON.parse(text);
     } catch {
       throw new Error('Pending revisions could not be read, so they could not be purged.');
     }
-    const docs =
-      raw && typeof raw === 'object' ? (raw as { docs?: unknown }).docs : undefined;
-    if (!docs || typeof docs !== 'object' || !(id in (docs as Record<string, unknown>)))
-      return;
-    delete (docs as Record<string, unknown>)[id];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+      throw new Error('Pending revisions could not be read, so they could not be purged.');
+    const docs = (raw as { docs?: unknown }).docs;
+    if (!docs || typeof docs !== 'object' || Array.isArray(docs))
+      throw new Error('Pending revisions could not be read, so they could not be purged.');
+    return { raw: raw as Record<string, unknown>, docs: docs as Record<string, unknown> };
+  }
+
+  private sidecarEntryKept(id: string): boolean {
+    const page = this.state.pages[id];
+    return page !== undefined && !page.encrypted && !this.protectingPages.has(id);
+  }
+
+  private withoutEncryptedRevisions(name: string, text: string): string {
+    if (name !== 'whoop-revisions.json') return text;
+    const { raw, docs } = this.parseSidecar(text);
+    let changed = false;
+    for (const id of Object.keys(docs))
+      if (!this.sidecarEntryKept(id)) {
+        delete docs[id];
+        changed = true;
+      }
+    return changed ? JSON.stringify(raw) : text;
+  }
+
+  // S5+D1: protecting or locking a page first purges its pending
+  // revisions from the sidecar; a sidecar that cannot be read
+  // (absent is fine, an IO error is not) or rewritten fails the
+  // operation closed instead of leaving marked plaintext behind
+  // the ciphertext.
+  private async purgeRevisions(id: PageId): Promise<void> {
+    const text = await this.readMeta('whoop-revisions.json');
+    if (!text) return;
+    const { raw, docs } = this.parseSidecar(text);
+    if (!(id in docs)) return;
+    delete docs[id];
     await this.repository.writeMeta('whoop-revisions.json', JSON.stringify(raw));
+  }
+
+  // D3: sidecar entries written before a page was encrypted (or
+  // before this gate existed) are migrated away when the session
+  // opens, not left as plaintext beside the ciphertext until some
+  // later write happens to filter them.
+  private async migrateSidecar(): Promise<void> {
+    // no meta storage means no sidecar can exist; meta access itself
+    // still rejects loudly through readMeta/writeMeta (W-07)
+    if (typeof this.repository.readMeta !== 'function') return;
+    const text = await this.readMeta('whoop-revisions.json');
+    if (!text) return;
+    const { raw, docs } = this.parseSidecar(text);
+    let changed = false;
+    for (const id of Object.keys(docs))
+      if (!this.sidecarEntryKept(id)) {
+        delete docs[id];
+        changed = true;
+      }
+    if (changed)
+      await this.repository.writeMeta('whoop-revisions.json', JSON.stringify(raw));
   }
 
   activity(): Record<string, number> {
@@ -346,6 +412,14 @@ export class WorkspaceSession {
       options,
     );
     repo.attachState?.(session.getState);
+    try {
+      await session.migrateSidecar();
+    } catch (error) {
+      repo.close();
+      return fail(
+        `Pending revisions beside encrypted pages could not be purged, so the workspace was not opened: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     return ok(session);
   }
 
@@ -372,6 +446,10 @@ export class WorkspaceSession {
   // shape does not match the page kind (markdown on a canvas, canvas node on a text page) would
   // render as an empty canvas / dropped node, so it is refused instead of silently cleared.
   private protecting = false;
+  // D2: pages inside the protect window — their sidecar entries are
+  // filtered from writes before the encrypted flag flips, so a
+  // RevisionStore save landing mid-protect cannot resurrect them
+  private readonly protectingPages = new Set<PageId>();
   private guard(command: Command, state: WorkspaceState): Result<null> {
     const unreadable = (id: PageId) => this.unreadable.has(id);
     const protectedFromChanges = fail('This page could not be read, so it is protected from changes.');

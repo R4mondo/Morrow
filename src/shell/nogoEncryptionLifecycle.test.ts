@@ -26,8 +26,13 @@ async function openStub(
   pages: PageMeta[],
   docs: Record<PageId, DocNode>,
   unreadable: PageId[] = [],
+  hooks: {
+    seed?: Record<string, string>;
+    failReadMeta?: () => boolean;
+    onProtect?: () => Promise<void>;
+  } = {},
 ) {
-  const meta = new Map<string, string>();
+  const meta = new Map<string, string>(Object.entries(hooks.seed ?? {}));
   const writes: WriteBatch[] = [];
   const repository: WorkspaceRepository = {
     load: () => Promise.resolve(ok({ pages, docs, problems: [], unreadable, firstRun: false })),
@@ -43,12 +48,15 @@ async function openStub(
     listSnapshots: () => Promise.resolve([]),
     allSnapshots: () => Promise.resolve([]),
     changeSnapshot: () => Promise.resolve(),
-    readMeta: (name) => Promise.resolve(meta.get(name) ?? null),
+    readMeta: (name) =>
+      hooks.failReadMeta?.()
+        ? Promise.reject(new Error('disk read failed'))
+        : Promise.resolve(meta.get(name) ?? null),
     writeMeta: (name, text) => {
       meta.set(name, text);
       return Promise.resolve();
     },
-    protectPage: () => Promise.resolve(),
+    protectPage: () => hooks.onProtect?.() ?? Promise.resolve(),
     unprotectPage: () => {},
     lockPage: () => {},
     close: () => {},
@@ -182,6 +190,69 @@ describe('S5 external quarantine is persisted to disk', () => {
     });
     await session.flush();
     expect(writes.flatMap((batch) => batch.pages).some((p) => p.id === 'a')).toBe(false);
+    await session.close();
+  });
+});
+
+describe('1222 D1-D3 sidecar purge fails closed and migrates', () => {
+  it('D1: a sidecar read failure blocks protect and lock, plaintext not left behind a success', async () => {
+    let failRead = false;
+    const { session, meta } = await openStub(
+      [page('a', { classification: 'L3' }), page('b', { classification: 'L3' }, true)],
+      { a: doc('secret body'), b: doc('secret body') },
+      [],
+      { failReadMeta: () => failRead },
+    );
+    await seedRevisions(meta, { a: pendingFor('secretword'), b: pendingFor('otherword') });
+    failRead = true;
+    const result = await session.protectPage('a', 'correct horse');
+    expect(result.ok).toBe(false);
+    expect(session.getState().pages.a!.encrypted).toBe(false);
+    await expect(session.lockPage('b')).rejects.toThrow();
+    expect(session.unreadable.has('b')).toBe(false);
+    await session.close();
+  });
+
+  it('D2: a sidecar save inside the protect window does not resurrect the purged entry', async () => {
+    let sessionRef: WorkspaceSession | null = null;
+    const { session, meta } = await openStub(
+      [page('a', { classification: 'L3' })],
+      { a: doc('secret body') },
+      [],
+      {
+        onProtect: async () => {
+          // RevisionStore read-modify-write landing mid-protect, with
+          // the pre-purge content it read earlier
+          const stale = JSON.stringify({
+            version: 1,
+            docs: { a: pendingFor('secretword') },
+          });
+          await sessionRef!.writeMeta(REVISIONS_FILE, stale);
+        },
+      },
+    );
+    sessionRef = session;
+    await seedRevisions(meta, { a: pendingFor('secretword') });
+    const result = await session.protectPage('a', 'correct horse');
+    expect(result.ok).toBe(true);
+    expect(session.getState().pages.a!.encrypted).toBe(true);
+    expect(meta.get(REVISIONS_FILE) ?? '').not.toContain('secretword');
+    await session.close();
+  });
+
+  it('D3: opening a session migrates away sidecar entries for already-encrypted pages', async () => {
+    const seed = JSON.stringify({
+      version: 1,
+      docs: { a: pendingFor('secretword'), b: pendingFor('otherword') },
+    });
+    const { session, meta } = await openStub(
+      [page('a', { classification: 'L3' }, true), page('b', { classification: 'L1' })],
+      { b: doc('other body') },
+      ['a'],
+      { seed: { [REVISIONS_FILE]: seed } },
+    );
+    expect(meta.get(REVISIONS_FILE) ?? '').not.toContain('secretword');
+    expect(meta.get(REVISIONS_FILE) ?? '').toContain('otherword');
     await session.close();
   });
 });

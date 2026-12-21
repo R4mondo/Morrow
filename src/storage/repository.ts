@@ -77,7 +77,7 @@ export interface WorkspaceRepository {
   ): Promise<Result<{ page: PageMeta; doc: DocNode; database?: PageMeta }>>;
   lockPage?(id: PageId): void;
   protectPage?(id: PageId, password: string): Promise<void>;
-  unprotectPage?(id: PageId): void;
+  unprotectPage?(id: PageId): Promise<void> | void;
   getFile(id: FileId): Promise<StoredFile | null>;
   listFiles(): Promise<FileMeta[]>;
   deleteFiles(ids: FileId[]): Promise<void>;
