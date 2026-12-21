@@ -962,7 +962,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <Row label="Whoop Whoop" hint={props.version ?? 'M1 demo build — GAR–LCIA Hackathon 2027'} />
             <Row
               label="Case vault"
-              hint={`${props.vaultLabel ?? 'Aldermere v. Vostrel'}${props.synthetic === false ? '' : ' · synthetic demo case (CC BY 4.0), no real client data'}`}
+              hint={`${props.vaultLabel ?? 'Case vault'}${props.synthetic === true ? ' · synthetic demo case (CC BY 4.0), no real client data' : ''}`}
             />
             <Row label="Engine" hint="Morrow engine (Apache-2.0) · plain Markdown" />
             <Row label="Appearance">

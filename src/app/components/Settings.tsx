@@ -16,7 +16,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatShortcut } from '../actions';
 import { AssistantSettings } from '../assistant/AssistantSettings';
-import { previewCustomCss, saveCustomCss, useCustomCss } from '../customCss';
+import { previewCustomCss, saveCustomCss, trustCustomCss, useCustomCss } from '../customCss';
 import { openHref } from '../editor/EditorMenus';
 import { commitEditors } from '../editor/commits';
 import { useTranslation } from '../i18n';
@@ -728,7 +728,23 @@ function CustomCss() {
   return (
     <SettingsGroup>
       <SettingRow label={t('settings.appearance.customCss')} help={t('settings.appearance.customCssHelp')}>
-        <button type="button" className="button small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="button small"
+          aria-expanded={open}
+          onClick={() => {
+            // S10: opening the editor to review this vault's CSS
+            // trusts the vault, so it applies on later opens
+            if (!open) {
+              try {
+                trustCustomCss(localStorage, getSession().location);
+              } catch {
+                // storage unavailable: preview/save still apply now
+              }
+            }
+            setOpen(!open);
+          }}
+        >
           {open
             ? t('settings.appearance.customCssClose')
             : saved.trim()

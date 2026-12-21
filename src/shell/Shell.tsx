@@ -37,8 +37,9 @@ import { getSession, getState, run, useSaveStatus, useWorkspace } from '../app/w
 import { commitEditors, pageEditor } from '../app/editor/commits';
 import { newId, saveFile } from '../app/platform/files';
 import { recordedCopy } from '../app/platform/recordedSave';
+import { useVaultName } from '../app/platform/vault';
+import { aiModeKey, demoClockKey, readAiModeFor, readDemoClockFor, vaultScope } from './vaultSettings';
 import {
-  DEFAULT_DEMO_DATE,
   REAL_TODAY,
   SCREENS,
   FOLDER_MARK,
@@ -121,7 +122,6 @@ const CanvasView = lazy(() =>
 );
 const PageEditor = lazy(() => import('../app/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
 
-const DEMO_CLOCK_KEY = 'whoop-demo-today';
 const RAIL_WIDTH_KEY = 'whoop-rail-width-v2';
 const RIGHT_WIDTH_KEY = 'whoop-right-width';
 const RAIL_COLLAPSED_KEY = 'whoop-rail-collapsed';
@@ -157,30 +157,11 @@ function readRightWidth(): number {
 }
 // breakpoints live in shellLayout.ts (Lane E frame); B visual classes
 // is-narrow/is-compact derive from that mode, not a second source
-const AI_MODE_KEY = 'whoop-ai-mode';
-
-function readAiMode(): AiMode {
-  try {
-    return localStorage.getItem(AI_MODE_KEY) === 'local' ? 'local' : 'demo';
-  } catch {
-    return 'demo';
-  }
-}
 
 export interface ChatMessage {
   role: 'user' | 'ai';
   text: string;
   result?: AskResult;
-}
-
-function readDemoClock(): string {
-  try {
-    const stored = localStorage.getItem(DEMO_CLOCK_KEY);
-    if (stored === REAL_TODAY) return '';
-    return stored ?? DEFAULT_DEMO_DATE;
-  } catch {
-    return DEFAULT_DEMO_DATE;
-  }
 }
 
 function readChat(): ChatMessage[] {
@@ -1019,7 +1000,17 @@ export function Shell({ webDemo }: ShellProps) {
   }, [saveStatus.lastSavedAt]);
   // demo clock: '' = real today; a pinned date only changes board maths,
   // never the seed data (see data.demoToday)
-  const [aiMode, setAiMode] = useState<AiMode>(readAiMode);
+  // S10: the synthetic stamp and vault label are derived from the
+  // open vault, never hardcoded — a real case vault must not wear
+  // the Aldermere demo label, and Demo (cloud) mode / the demo clock
+  // are per-vault choices that default safe outside a synthetic vault
+  const syntheticVault = vaultIsSynthetic(state);
+  const scope = vaultScope(getSession().location);
+  const folderVaultName = useVaultName(getSession().location);
+  const vaultLabel = folderVaultName || (syntheticVault ? 'Aldermere v. Vostrel' : 'Case vault');
+  const [aiMode, setAiMode] = useState<AiMode>(() =>
+    readAiModeFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault),
+  );
   const [chat, setChat] = useState<ChatMessage[]>(readChat);
   // chat lives in memory only (see readChat): no localStorage copy of
   // questions or AI answers outside the vault/disclosure log
@@ -1047,7 +1038,9 @@ export function Shell({ webDemo }: ShellProps) {
   >([{ screen: 'chronology', openId: null, center: null }]);
   const [historyAt, setHistoryAt] = useState(0);
   const [asking, setAsking] = useState(false);
-  const [demoClock, setDemoClock] = useState(readDemoClock);
+  const [demoClock, setDemoClock] = useState(() =>
+    readDemoClockFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault),
+  );
   const [railWidth, setRailWidth] = useState(readRailWidth);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try {
@@ -1244,7 +1237,7 @@ export function Shell({ webDemo }: ShellProps) {
   const setClock = (value: string) => {
     setDemoClock(value);
     try {
-      localStorage.setItem(DEMO_CLOCK_KEY, value || REAL_TODAY);
+      localStorage.setItem(demoClockKey(scope), value || REAL_TODAY);
     } catch {
       // storage unavailable: the pin still applies for this session
     }
@@ -1584,7 +1577,7 @@ export function Shell({ webDemo }: ShellProps) {
     const next: AiMode = aiMode === 'demo' ? 'local' : 'demo';
     setAiMode(next);
     try {
-      localStorage.setItem(AI_MODE_KEY, next);
+      localStorage.setItem(aiModeKey(scope), next);
     } catch {
       // storage unavailable: the switch still applies for this session
     }
@@ -1967,13 +1960,15 @@ export function Shell({ webDemo }: ShellProps) {
                 className="whoop-vault-btn"
                 aria-haspopup="menu"
                 aria-expanded={vaultMenuOpen}
-                title="Aldermere v. Vostrel — current vault, one vault is one case"
+                title={`${vaultLabel} — current vault, one vault is one case`}
                 onClick={toggleVaultMenu}
                 onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
               >
                 <span className="whoop-vault-text">
-                  <span className="whoop-vault">Aldermere v. Vostrel</span>
-                  <span className="whoop-vault-sub">Synthetic demo · CC BY 4.0</span>
+                  <span className="whoop-vault">{vaultLabel}</span>
+                  <span className="whoop-vault-sub">
+                    {syntheticVault ? 'Synthetic demo · CC BY 4.0' : 'Case vault · local first'}
+                  </span>
                 </span>
                 <ChevronDown size={13} aria-hidden />
               </button>
@@ -1986,8 +1981,11 @@ export function Shell({ webDemo }: ShellProps) {
                     <div className="whoop-vault-menu-item on" role="menuitem" aria-current="true">
                       <Check size={14} aria-hidden />
                       <span>
-                        Aldermere v. Vostrel
-                        <small>Synthetic demo vault · {treeCounts.files} files · {boards.length} canvas{boards.length === 1 ? '' : 'es'}</small>
+                        {vaultLabel}
+                        <small>
+                          {syntheticVault ? 'Synthetic demo vault' : 'Case vault'} · {treeCounts.files} files ·{' '}
+                          {boards.length} canvas{boards.length === 1 ? '' : 'es'}
+                        </small>
                       </span>
                     </div>
                     <button className="whoop-vault-menu-item" role="menuitem" disabled
@@ -2317,7 +2315,7 @@ export function Shell({ webDemo }: ShellProps) {
             railCollapsed={railCollapsed} onRailCollapsedChange={(c) => { if (c !== railCollapsed) toggleRail(); }}
             rightPanelOpen={rightOpen} onRightPanelOpenChange={setRightOpen}
             disclosure={{ entries: entries.length, chainOk, onOpen: () => goScreen('disclosure') }}
-            vaultLabel="Aldermere v. Vostrel" synthetic />
+            vaultLabel={vaultLabel} synthetic={syntheticVault} />
         )}
         {screen === 'doc' && open && (
           <div className="whoop-doc-wrap">

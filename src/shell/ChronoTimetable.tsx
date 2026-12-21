@@ -29,6 +29,8 @@ import {
   parseWorkTime,
 } from './chronoTimeMath';
 import type { WorkTime } from './chronoTimeMath';
+import { getSession } from '../app/workspace';
+import { vaultScope } from './vaultSettings';
 import './polish-chrono-timetable.css';
 
 // ------------------------------------------------------------- work clock
@@ -41,9 +43,11 @@ import './polish-chrono-timetable.css';
  * wherever it is shown, never sent anywhere, never in the vault.
  */
 export function useCaseWorkTime(): WorkTime {
+  // S10: work time is per case vault, not one global count
+  const [worktimeKey] = useState(() => `${WORKTIME_KEY}:${vaultScope(getSession().location)}`);
   const [work, setWork] = useState<WorkTime>(() => {
     try {
-      return parseWorkTime(localStorage.getItem(WORKTIME_KEY));
+      return parseWorkTime(localStorage.getItem(worktimeKey));
     } catch {
       return { totalSeconds: 0, sessions: 0 };
     }
@@ -56,7 +60,7 @@ export function useCaseWorkTime(): WorkTime {
     setWork(started);
     const persist = () => {
       try {
-        localStorage.setItem(WORKTIME_KEY, JSON.stringify(ref.current));
+        localStorage.setItem(worktimeKey, JSON.stringify(ref.current));
       } catch {
         // storage unavailable: the count lasts for the session
       }
@@ -98,7 +102,7 @@ export function useCaseWorkTime(): WorkTime {
       persist();
     };
     // mount once: a session is one mount of the shell
-  }, []);
+  }, [worktimeKey]);
   return work;
 }
 

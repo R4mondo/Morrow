@@ -96,7 +96,15 @@ interface Saved {
 function saveKey(): string | null {
   try {
     const location = getSession().location;
-    return location ? `${SAVE_KEY}:${location}` : SAVE_KEY;
+    // S10: no legacy global fallback — an unlocated vault gets its
+    // own scope, and the old unscoped conversation (which could
+    // belong to any vault) is removed, never restored into this one
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // storage unavailable: nothing to remove
+    }
+    return `${SAVE_KEY}:${location ?? 'unlocated'}`;
   } catch {
     return null;
   }

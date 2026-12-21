@@ -1,5 +1,6 @@
 // your own styles for the app, kept in the vault as .morrow/style.css so they travel with your notes
 import { useSyncExternalStore } from 'react';
+import { vaultScope } from '../shell/vaultSettings';
 import { getSession } from './workspace';
 
 const FILE = 'style.css';
@@ -66,6 +67,43 @@ export function sanitizeCustomCss(text: string): string {
   );
 }
 
+// S10 (0852): vault CSS auto-applied on open is a foreign vault
+// restyling the app — hiding lock/disclosure UI, overlaying fake
+// content — even with external beacons stripped. It now applies
+// only for a vault the user has trusted: saving CSS in Settings, or
+// opening the CSS editor there to review it, trusts that vault.
+// Trust is stored per vault scope (hashed location, no path kept).
+const TRUST_KEY = 'morrow.customCssTrusted';
+
+export interface CssTrustStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function trustedScopes(storage: CssTrustStorage): string[] {
+  try {
+    const raw: unknown = JSON.parse(storage.getItem(TRUST_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function customCssTrusted(storage: CssTrustStorage, location: string | null): boolean {
+  return trustedScopes(storage).includes(vaultScope(location));
+}
+
+export function trustCustomCss(storage: CssTrustStorage, location: string | null): void {
+  try {
+    const scopes = trustedScopes(storage);
+    const scope = vaultScope(location);
+    if (!scopes.includes(scope))
+      storage.setItem(TRUST_KEY, JSON.stringify([...scopes, scope].slice(-64)));
+  } catch {
+    // storage unavailable: trust lasts for this session's apply only
+  }
+}
+
 function apply(rawText: string): void {
   const text = sanitizeCustomCss(rawText);
   let element = document.getElementById('morrow-custom-css') as HTMLStyleElement | null;
@@ -89,12 +127,25 @@ export async function loadCustomCss(): Promise<void> {
   } catch {
     css = '';
   }
-  apply(css);
+  // S10: untrusted vault CSS is readable in Settings but not applied
+  const trusted = (() => {
+    try {
+      return customCssTrusted(localStorage, getSession().location);
+    } catch {
+      return false;
+    }
+  })();
+  apply(trusted ? css : '');
   for (const listener of listeners) listener();
 }
 
 export async function saveCustomCss(text: string): Promise<void> {
   css = text.slice(0, MAX_LENGTH);
+  try {
+    trustCustomCss(localStorage, getSession().location);
+  } catch {
+    // storage unavailable: the apply below still covers this session
+  }
   apply(css);
   for (const listener of listeners) listener();
   await getSession().writeMeta(FILE, css);
