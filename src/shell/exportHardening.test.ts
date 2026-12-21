@@ -192,7 +192,11 @@ describe('re-review 1032 R1-R3', () => {
   });
   it('R1 wiring: PageCard conceals concealed pages while capturing', () => {
     const canvas = read('src/app/components/CanvasView.tsx');
-    expect(canvas).toMatch(/PageCard[\s\S]{0,400}visibleTitleOf/);
-    expect(canvas).toMatch(/capturing/);
+    const card = canvas.slice(canvas.indexOf('function PageCard'));
+    // S9: locked/trashed mask in-app too; capturing also masks
+    // unlocked encrypted via visibleTitleOf
+    expect(card).toMatch(/unreadable\.has\(pageId\)/);
+    expect(card).toMatch(/isEffectivelyTrashed\(state\.pages, pageId\)/);
+    expect(card).toMatch(/capturing && visibleTitleOf/);
   });
 });

@@ -71,6 +71,22 @@ export function docAttrText(node: DocNode | undefined): string {
       // deleted revision wording in an alt/label must not revive
       if (typeof v === 'string' && v.trim()) parts.push(revisionPlainText(v));
     }
+    // S9 (0132): canvas card wording lives in attrs arrays, not string
+    // attrs — text/group/link/file cards and edge labels (kept raw
+    // cards included) were carrier-invisible, so quoting a text card
+    // verbatim classified L1
+    if (n.type === 'canvas' && n.attrs) {
+      for (const list of [n.attrs.nodes, n.attrs.keptNodes, n.attrs.edges, n.attrs.keptEdges]) {
+        if (!Array.isArray(list)) continue;
+        for (const card of list as Array<Record<string, unknown>>) {
+          if (!card || typeof card !== 'object') continue;
+          for (const key of ['text', 'label', 'url', 'file', 'subpath']) {
+            const v = card[key];
+            if (typeof v === 'string' && v.trim()) parts.push(revisionPlainText(v));
+          }
+        }
+      }
+    }
     for (const mark of n.marks ?? []) {
       const href = (mark as { attrs?: Record<string, unknown> }).attrs?.href;
       if (typeof href === 'string' && href.trim()) parts.push(revisionPlainText(href));

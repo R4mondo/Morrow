@@ -192,12 +192,15 @@ export function effectiveLevel(page: PageMeta, state?: WorkspaceState): DataLeve
  * A vault is synthetic only when every live page is itself flagged
  * synthetic — a whole-vault declaration, page by page. One flagged
  * page, or a Home page merely mentioning "synthetic data only", does
- * not make the vault synthetic. Canvas pages carry no frontmatter and
- * are excluded here; they are never retrieved, and a quote from one
- * classifies as L3 (see quoteLevel).
+ * not make the vault synthetic. S9 (0132): canvas pages count too —
+ * a text card is wording like any other, and excluding canvases let
+ * real card text sit inside a "synthetic" vault without breaking the
+ * declaration. A canvas carries the stamp in its file
+ * (`"synthetic": true`, read into extra.synthetic); an unmarked or
+ * edited canvas ends the declaration, fail-closed.
  */
 export function vaultIsSynthetic(state: WorkspaceState): boolean {
-  const pages = Object.values(state.pages).filter((p) => p.kind !== 'canvas');
+  const pages = Object.values(state.pages);
   return pages.length > 0 && pages.every((p) => pageIsSynthetic(p));
 }
 

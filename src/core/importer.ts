@@ -564,7 +564,9 @@ export function planArchiveImport(
         );
       docs[page.id] = canvasDoc({ ...data, nodes, ...(keptNodes ? { keptNodes } : {}) });
     }
-    extras.set(page.id, { kind: 'canvas' });
+    // S9: a stamped canvas imports stamped; the import quarantine
+    // strips the claim like any imported synthetic flag
+    extras.set(page.id, { kind: 'canvas', ...(data?.synthetic ? { synthetic: true } : {}) });
   }
 
   // notion databases arrive as a csv of rows plus a folder with a page per row, they become real databases

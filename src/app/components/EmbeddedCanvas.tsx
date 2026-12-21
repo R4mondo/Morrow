@@ -6,7 +6,7 @@ import { isEffectivelyTrashed } from '../../core/tree';
 import { getPreferences, setPreferences, usePreferences } from '../platform/preferences';
 import type { CanvasSize } from '../platform/preferences';
 import { openPage } from '../router';
-import { useWorkspace } from '../workspace';
+import { getSession, useWorkspace } from '../workspace';
 import { CanvasView } from './CanvasView';
 import { PageIcon } from './Sidebar';
 import { t } from '../i18n';
@@ -24,6 +24,14 @@ export function EmbeddedCanvas({ pageId, editable }: { pageId: PageId; editable:
   const frame = useRef<HTMLDivElement>(null);
   const page = state.pages[pageId];
   if (page?.kind !== 'canvas') return null;
+  // S9 (0712 P2-2/3): a locked/unreadable or trashed canvas embedded
+  // in a live page shows a placeholder, not its retained cards
+  if (getSession().unreadable.has(pageId) || isEffectivelyTrashed(state.pages, pageId))
+    return (
+      <div className="inline-canvas">
+        <p className="muted small">{t('canvas.pageMissing')}</p>
+      </div>
+    );
   const size = resizing ?? remembered;
 
   const onPointerDown = (event: React.PointerEvent<HTMLSpanElement>) => {

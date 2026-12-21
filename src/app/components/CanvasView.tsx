@@ -1617,20 +1617,32 @@ const PAGE_CARD_CHARS = 20_000;
 function PageCard({ pageId, capturing = false }: { pageId: PageId; capturing?: boolean }) {
   const state = useWorkspace();
   const page = state.pages[pageId];
-  // R1: while the desktop screenshot is taken, a concealed page's
-  // card draws as missing — title and body never enter the PNG
+  // S9 (0512 B1): a locked/unreadable or trashed page's card is a
+  // placeholder in-app too, not only in the PNG capture — its retained
+  // title and body snippet must not display behind the lock screen.
+  // R1: while capturing, any concealed page (unlocked encrypted
+  // included) draws as missing — title and body never enter the PNG.
+  const unreadable = getSession().unreadable;
   const concealed =
-    capturing && visibleTitleOf(state.pages, pageId, getSession().unreadable) === null;
+    unreadable.has(pageId) ||
+    isEffectivelyTrashed(state.pages, pageId) ||
+    (capturing && visibleTitleOf(state.pages, pageId, unreadable) === null);
   const snippet = useMemo(() => {
     const doc = finalDoc(state.docs[pageId] ?? { type: 'doc' });
-    // D1: on screen the snippet is the user's own vault; while
-    // capturing for PNG export, concealed link labels are masked
-    const shown = capturing
-      ? concealPageLinks(doc, (target) =>
-          visibleTitleOf(state.pages, target, getSession().unreadable),
-        )
-      : doc;
+    // D1/S9: concealed link labels are masked in the snippet in-app
+    // (locked/trashed targets) and, while capturing, for every
+    // concealed target (unlocked encrypted included)
+    const shown = concealPageLinks(doc, (target) =>
+      capturing
+        ? visibleTitleOf(state.pages, target, unreadable)
+        : unreadable.has(target) || isEffectivelyTrashed(state.pages, target)
+          ? null
+          : state.pages[target]
+            ? displayTitle(state.pages[target]!)
+            : null,
+    );
     return docToPlainText(shown).slice(0, PAGE_CARD_CHARS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.docs, state.pages, pageId, capturing]);
   if (!page || concealed) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
   return (

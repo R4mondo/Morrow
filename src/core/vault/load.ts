@@ -389,6 +389,9 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
     const data = readCanvas(raw, pageAtPath);
     if (data) {
       docs[id] = canvasDoc(data);
+      // S9: the canvas file's synthetic stamp is the page's stamp
+      const owner = pages.get(id);
+      if (owner && data.synthetic) owner.extra = { ...owner.extra, synthetic: true };
       // wave16: cards past the load cap are kept verbatim but unshown;
       // say so instead of letting the canvas look smaller than it is
       const kept = (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0);

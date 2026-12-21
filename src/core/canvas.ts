@@ -100,6 +100,11 @@ export interface CanvasEdge {
 export interface CanvasData {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  // S9: the synthetic-demo stamp, stored as a top-level
+  // `"synthetic": true` in the .canvas file (other JSON Canvas apps
+  // ignore it) and read into the page's extra.synthetic. Only ever
+  // true when present; editing the canvas clears it like any page.
+  synthetic?: boolean;
   // raw nodes/edges past the load caps or not understood by this build
   // (unknown types, duplicate ids, dangling edges): not shown, never
   // dropped, written back verbatim on save (wave16)
@@ -123,6 +128,7 @@ export function canvasDoc(data: CanvasData): DocNode {
         attrs: {
           nodes: data.nodes,
           edges: data.edges,
+          ...(data.synthetic ? { synthetic: true } : {}),
           ...(data.keptNodes?.length ? { keptNodes: data.keptNodes } : {}),
           ...(data.keptEdges?.length ? { keptEdges: data.keptEdges } : {}),
         },
@@ -139,6 +145,7 @@ export function canvasFromDoc(doc: DocNode | undefined): CanvasData {
       {
         nodes: node.attrs?.nodes,
         edges: node.attrs?.edges,
+        synthetic: node.attrs?.synthetic,
         keptNodes: node.attrs?.keptNodes,
         keptEdges: node.attrs?.keptEdges,
       },
@@ -272,6 +279,7 @@ export function readCanvas(raw: unknown, pageAt: (path: string) => PageId | null
   return {
     nodes,
     edges,
+    ...(raw.synthetic === true ? { synthetic: true } : {}),
     ...(keptNodes.length ? { keptNodes } : {}),
     ...(keptEdges.length ? { keptEdges } : {}),
   };
@@ -313,7 +321,11 @@ export function writeCanvas(data: CanvasData, pathOf: (id: PageId) => string | n
   };
   const nodes = [...data.nodes.map(writeNode), ...(data.keptNodes ?? []).map(writeKept)];
   const edges = [...data.edges, ...(data.keptEdges ?? [])];
-  return `${JSON.stringify({ nodes, edges }, null, '\t')}\n`;
+  return `${JSON.stringify(
+    { nodes, edges, ...(data.synthetic ? { synthetic: true } : {}) },
+    null,
+    '\t',
+  )}\n`;
 }
 
 /**
@@ -357,6 +369,7 @@ export function rebaseCanvas(base: CanvasData, local: CanvasData, external: Canv
   return {
     nodes,
     edges,
+    ...(base.synthetic && local.synthetic && external.synthetic ? { synthetic: true } : {}),
     ...(keptNodes?.length ? { keptNodes } : {}),
     ...(keptEdges?.length ? { keptEdges } : {}),
   };

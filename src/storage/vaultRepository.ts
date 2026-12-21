@@ -455,7 +455,18 @@ export class VaultRepository implements WorkspaceRepository {
           : item,
       );
       return writeCanvas(
-        { ...canvas, nodes, ...(keptNodes ? { keptNodes } : {}) },
+        {
+          ...canvas,
+          nodes,
+          ...(keptNodes ? { keptNodes } : {}),
+          // S9: the stamp written back is the page's, not the doc's —
+          // an edit cleared extra.synthetic, so the file loses it too
+          synthetic:
+            page.extra?.synthetic === true ||
+            String(page.extra?.synthetic ?? '').trim().toLowerCase() === 'true'
+              ? true
+              : undefined,
+        },
         (pageId) => layout.get(pageId)?.file ?? null,
       );
     }
@@ -1574,7 +1585,19 @@ export class VaultRepository implements WorkspaceRepository {
           // meta — a plaintext swap must surface as plaintext (the
           // session then quarantines its stamps), never as an
           // "encrypted" page carrying a readable doc
-          page: { ...base, kind: 'canvas', title: name, encrypted: false },
+          // S9: the file's synthetic stamp is the canvas's extra;
+          // a stamp the file no longer carries does not ride along
+          page: {
+            ...base,
+            kind: 'canvas',
+            title: name,
+            encrypted: false,
+            extra: data.synthetic
+              ? { ...base.extra, synthetic: true }
+              : Object.fromEntries(
+                  Object.entries(base.extra).filter(([k]) => k.toLowerCase() !== 'synthetic'),
+                ),
+          },
           doc: canvasDoc(data),
           source: null,
         };

@@ -1,5 +1,6 @@
 import { Maximize2 } from 'lucide-react';
 import { displayTitle } from '../../../core/model';
+import { isEffectivelyTrashed } from '../../../core/tree';
 import type { PageId } from '../../../core/model';
 import { openPage } from '../../router';
 import { getSession, useWorkspace } from '../../workspace';
@@ -27,7 +28,9 @@ export function EmbeddedDatabase({
   if (!page?.database) return null;
   // S6: an embedded locked database shows a placeholder, not its
   // retained schema and rows inside the host page
-  if (getSession().unreadable.has(pageId))
+  // S9 (0712 P2-2/3): a trashed database embedded in a live page is
+  // a placeholder too — its rows are effectively trashed with it
+  if (getSession().unreadable.has(pageId) || isEffectivelyTrashed(state.pages, pageId))
     return (
       <div className="inline-database">
         <p className="muted small">{t('encrypt.lockedHint')}</p>
