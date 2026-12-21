@@ -39,7 +39,7 @@ import type { RightPanelTabsProps, RpTabsState } from './rightpanel';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('tab logic', () => {
-  it('defaults to Insight (main AI) + Notes, Insight active', () => {
+  it('defaults to AI (main) + Notes, AI active', () => {
     const s = defaultTabsState('seed note');
     expect(s.tabs.map((t) => t.id)).toEqual([RP_MAIN_AI_TAB_ID, 'notes-1']);
     expect(s.activeId).toBe(RP_MAIN_AI_TAB_ID);
@@ -50,10 +50,10 @@ describe('tab logic', () => {
   it('adds tabs of each kind, activates them, numbers duplicate titles', () => {
     let s = defaultTabsState();
     s = addTab(s, 'ai');
-    expect(s.tabs.at(-1)).toMatchObject({ id: 'ai-1', kind: 'ai', title: 'AI', thread: [] });
+    expect(s.tabs.at(-1)).toMatchObject({ id: 'ai-1', kind: 'ai', title: 'AI 2', thread: [] });
     expect(s.activeId).toBe('ai-1');
     s = addTab(s, 'ai');
-    expect(s.tabs.at(-1)).toMatchObject({ id: 'ai-2', title: 'AI 2' });
+    expect(s.tabs.at(-1)).toMatchObject({ id: 'ai-2', title: 'AI 3' });
     s = addTab(s, 'notes');
     expect(s.tabs.at(-1)).toMatchObject({ id: 'notes-2', title: 'Notes 2' });
     s = addTab(s, 'compare');
@@ -62,11 +62,11 @@ describe('tab logic', () => {
     expect(s.tabs.at(-1)).toMatchObject({ kind: 'disclosure', title: 'Disclosure' });
   });
 
-  it('recreating AI after closing Insight restores the main thread tab', () => {
+  it('recreating AI after closing the main tab restores the main thread tab', () => {
     let s = closeTab(defaultTabsState(), RP_MAIN_AI_TAB_ID);
     expect(s.tabs.map((t) => t.id)).toEqual(['notes-1']);
     s = addTab(s, 'ai');
-    expect(s.tabs.at(-1)).toMatchObject({ id: RP_MAIN_AI_TAB_ID, title: 'Insight' });
+    expect(s.tabs.at(-1)).toMatchObject({ id: RP_MAIN_AI_TAB_ID, title: 'AI' });
     expect(s.activeId).toBe(RP_MAIN_AI_TAB_ID);
   });
 
@@ -198,7 +198,7 @@ describe('persistence (briefs/59: no body text in browser storage)', () => {
     const s = parseTabsState(
       JSON.stringify({
         tabs: [
-          { id: 'ai-main', kind: 'ai', title: 'Insight', thread: [{ role: 'ai', text: 'ok' }] },
+          { id: 'ai-main', kind: 'ai', title: 'AI', thread: [{ role: 'ai', text: 'ok' }] },
           { id: 'ai-main', kind: 'ai', title: 'dupe id dropped' },
           { id: 'x-1', kind: 'evil', title: 'dropped' },
           { kind: 'notes', title: 'no id dropped' },
@@ -312,7 +312,7 @@ async function mount(props: Partial<RightPanelTabsProps>, storageKey: string) {
 }
 
 describe('rendered panel', () => {
-  it('shows Insight with rule-labelled Today cards and the main thread', async () => {
+  it('shows the AI tab with rule-labelled Today cards and the main thread', async () => {
     const onReminder = vi.fn();
     const { host, click, byLabel } = await mount(
       {
@@ -408,7 +408,7 @@ describe('rendered panel', () => {
     expect(onSaveNote).toHaveBeenCalledWith('existing note, plus a thought', expect.objectContaining({ id: 'notes-1' }));
     expect(host.textContent).toContain('Saved in vault');
 
-    // Select & Ask arrives while Notes is active: rail jumps to Insight
+    // Select & Ask arrives while Notes is active: rail jumps to the AI tab
     await act(async () =>
       root.render(
         createElement(RightPanelTabs, {

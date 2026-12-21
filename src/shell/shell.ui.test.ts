@@ -68,7 +68,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       while (!cond() && Date.now() < deadline) await act(async () => sleep(20));
     };
 
-    // AI Insight first, derived from the vault
+    // AI tab first, derived from the vault
     expect(text()).toContain('Today · 3 to review');
     expect(text()).toContain('marked disputed');
     const aiSwitch = () =>

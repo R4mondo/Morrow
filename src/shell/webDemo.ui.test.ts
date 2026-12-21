@@ -37,7 +37,7 @@ describe('web demo shell sweep', () => {
       });
     };
 
-    // first screen, no login: AI Insight over the seeded case, demo chrome on
+    // first screen, no login: AI tab over the seeded case, demo chrome on
     expect(text()).toContain('Today · 3 to review');
     expect(text()).toContain('Aldermere v. Vostrel');
     expect(host.querySelector('button[role="switch"][aria-label^="AI mode Demo"]')).toBeTruthy();

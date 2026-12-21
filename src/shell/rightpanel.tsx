@@ -2,7 +2,7 @@
 // WW-POLISH-01 Lane D under briefs/59 — D owns this UI only).
 //
 // M0 locks: no AI Insight nav screen; the assistant lives in the right
-// rail. Default tab is Insight: today's three questions first (rule-derived
+// rail. Default tab is AI: today's three questions first (rule-derived
 // from vault data, source labelled on the card), then chat. "+" opens extra
 // AI threads, Notes, Compare, Disclosure and Browser tabs; tabs close /
 // switch / rename (double-click). Selected text arrives as `pendingQuote`
@@ -31,7 +31,7 @@
 //     key is removed on mount (Lane A cleanup), never read back.
 //   - Styling lives in polish-rail.css (independent file, .rp-* scoped).
 //
-// Thread ownership: the main Insight tab (RP_MAIN_AI_TAB_ID) displays the
+// Thread ownership: the main AI tab (RP_MAIN_AI_TAB_ID) displays the
 // `chat` prop — Shell owns it. Extra AI tabs own their thread inside this
 // component (memory only); for those, onAsk must resolve with the AI
 // message to append. Closing the main tab is allowed; "+" → AI chat
@@ -268,7 +268,7 @@ export interface RpCompareDoc {
 
 export interface RpAskContext {
   tabId: string;
-  /** true for the Insight tab whose thread is the `chat` prop */
+  /** true for the main AI tab whose thread is the `chat` prop */
   isMainThread: boolean;
   quote?: RpQuote;
 }
@@ -324,7 +324,7 @@ const KIND_LABEL: Record<RpTabKind, string> = {
 export function defaultTabsState(notesSeed = ''): RpTabsState {
   return {
     tabs: [
-      { id: RP_MAIN_AI_TAB_ID, kind: 'ai', title: 'Insight' },
+      { id: RP_MAIN_AI_TAB_ID, kind: 'ai', title: KIND_LABEL.ai },
       { id: 'notes-1', kind: 'notes', title: 'Notes', noteText: notesSeed, noteSavedText: notesSeed },
     ],
     activeId: RP_MAIN_AI_TAB_ID,
@@ -354,14 +354,14 @@ function titleForKind(state: RpTabsState, kind: RpTabKind): string {
 
 /**
  * Open a new tab of `kind` and activate it. Asking for an AI tab when the
- * main Insight tab was closed recreates that tab (shared `chat` thread)
+ * main AI tab was closed recreates that tab (shared `chat` thread)
  * instead of a fresh extra thread. At MAX_TABS the state is returned
  * unchanged — the "+" menu disables itself there too.
  */
 export function addTab(state: RpTabsState, kind: RpTabKind, seed: Partial<RpTab> = {}): RpTabsState {
   if (state.tabs.length >= MAX_TABS) return state;
   if (kind === 'ai' && !state.tabs.some((t) => t.id === RP_MAIN_AI_TAB_ID)) {
-    const tab: RpTab = { id: RP_MAIN_AI_TAB_ID, kind: 'ai', title: 'Insight', ...seed };
+    const tab: RpTab = { id: RP_MAIN_AI_TAB_ID, kind: 'ai', title: KIND_LABEL.ai, ...seed };
     return { ...state, tabs: [...state.tabs, tab], activeId: tab.id };
   }
   const tab: RpTab = {
@@ -806,7 +806,7 @@ function sanitizeTab(raw: unknown): RpTab | null {
   const kind = r.kind as RpTabKind;
   // titles are not persisted (a renamed title is user text); the caller
   // re-numbers duplicates from the kind label
-  return { id: r.id, kind, title: r.id === RP_MAIN_AI_TAB_ID ? 'Insight' : KIND_LABEL[kind] };
+  return { id: r.id, kind, title: KIND_LABEL[kind] };
 }
 
 const sanitizeOrder = (raw: unknown, cap: number): string[] =>
@@ -944,7 +944,7 @@ export function diffLines(aText: string, bText: string): RpDiffRow[] {
 // ------------------------------------------------------------------- props
 
 export interface RightPanelTabsProps {
-  /** main Insight thread, owned by the shell */
+  /** main AI thread, owned by the shell */
   chat: RpChatMessage[];
   busy?: boolean;
   aiMode: AiMode;

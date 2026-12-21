@@ -946,7 +946,7 @@ function SearchOverlay({
   );
 }
 
-// AI Insight, first screen: Today reminders derived from the vault, then
+// Suggestion bar: Today reminders derived from the vault, then
 // ask-the-vault chat. Every answer shows its sources and where it came
 // from (cloud demo / local Ollama / labelled retrieval fallback / blocked).
 function SuggestionBar({
