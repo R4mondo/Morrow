@@ -68,7 +68,7 @@ import type {
 import { fileUrl } from '../../platform/attachments';
 import { newId, pickFiles } from '../../platform/files';
 import { recordedSaveFile } from '../../platform/recordedSave';
-import { eventsToIcs, parseIcs } from '../../../core/ics';
+import { MAX_ICS_BYTES, eventsToIcs, parseIcs } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
 import { createRowFromTemplate, trashRows } from '../../operations';
@@ -442,6 +442,10 @@ function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
 async function importIcs(dbId: PageId, propId: string): Promise<void> {
   const [file] = await pickFiles('.ics,text/calendar', false);
   if (!file) return;
+  if (file.size > MAX_ICS_BYTES) {
+    toast('That calendar file is too large to import.', { tone: 'error' });
+    return;
+  }
   const events = parseIcs(await file.text());
   for (const event of events.slice(0, 2000)) {
     const id = createRow(dbId, { [propId]: event.date }, event.title || event.date);
@@ -458,7 +462,12 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
         },
       });
   }
-  toast(t('database.importedIcs', { count: events.length }));
+  const imported = Math.min(events.length, 2000);
+  toast(
+    events.length > 2000
+      ? `${t('database.importedIcs', { count: imported })} Only the first 2000 of ${events.length} events were imported.`
+      : t('database.importedIcs', { count: imported }),
+  );
 }
 
 // a new row from one of the database's templates, offered beside New when it has some. a row becomes one

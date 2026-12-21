@@ -490,7 +490,12 @@ export function mediaNodes(files: FileMeta[]) {
 // stores the files first and only then inserts blocks that point at them
 export async function insertFiles(editor: Editor, files: File[], at?: number): Promise<void> {
   const stored = await storeFiles(files);
-  if (stored.length === 0 || editor.isDestroyed) return;
+  if (stored.length === 0) return;
+  if (editor.isDestroyed) {
+    // NO-GO 4: the editor went away while storing — roll back, no orphans
+    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
+    return;
+  }
   const position = at ?? editor.state.selection.to;
   // the empty line after the media takes the cursor, so typing never replaces the new block
   editor

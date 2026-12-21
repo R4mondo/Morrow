@@ -12,7 +12,7 @@ import {
   JOURNAL_TITLE,
 } from '../core/daily';
 import { fileIdsInDoc, remapFileIds } from '../core/doc';
-import { parseCsv, planArchiveImport, unzipAll } from '../core/importer';
+import { parseCsv, planArchiveImport, takeWithinBudget, unzipAll } from '../core/importer';
 import type { ArchiveEntry } from '../core/importer';
 import { canvasDoc, emptyCanvas } from '../core/canvas';
 import type { Command } from '../core/commands';
@@ -346,7 +346,13 @@ export async function captureFilesToToday(files: File[]): Promise<number> {
     now: Date.now(),
     doc: { ...doc, content: [...existing, ...blocks] },
   });
-  return result.ok ? stored.length : 0;
+  if (!result.ok) {
+    // NO-GO 4: never leave the just-stored files orphaned or silent
+    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
+    toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+    return 0;
+  }
+  return stored.length;
 }
 
 export function createTemplatesPage(): PageId | null {
@@ -1153,6 +1159,8 @@ export async function importCsvIntoDatabase(dbId: PageId): Promise<void> {
         ? ` Only the first ${kept.length} of ${body.length} rows were imported.`
         : '';
     toast(`${t('toasts.csvImported', { count: merged.rows.length, database: displayTitle(page) })}${note}`);
+  } else {
+    toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
   }
 }
 
@@ -1163,13 +1171,30 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
   );
   if (picked.length === 0) return;
   const tooLarge = picked.filter((file) => file.size > MAX_IMPORT_BYTES);
-  const files = picked.filter((file) => file.size <= MAX_IMPORT_BYTES);
+  // NO-GO 2: one aggregate budget for the whole pick, checked from
+  // file sizes before anything is read into memory; files past it are
+  // skipped and said, the rest still import
+  const aggregate = takeWithinBudget(
+    picked.filter((file) => file.size <= MAX_IMPORT_BYTES),
+    (file) => file.size,
+    MAX_IMPORT_BYTES,
+  );
+  const files = aggregate.kept;
   try {
     const entries: ArchiveEntry[] = [];
     const texts: Array<{ name: string; text: string }> = [];
-    const importNotes: string[] = [];
+    const importNotes: string[] = aggregate.skipped.map(
+      (file) => `${file.name} skipped (import total size limit)`,
+    );
+    // decompressed bytes share the same aggregate budget as loose files
+    const budget = {
+      total: files.filter((f) => !/\.zip$/i.test(f.name)).reduce((n, f) => n + f.size, 0),
+      entries: 0,
+    };
     for (const file of files) {
-      if (/\.zip$/i.test(file.name)) entries.push(...unzipAll(new Uint8Array(await file.arrayBuffer())));
+      try {
+      if (/\.zip$/i.test(file.name))
+        entries.push(...unzipAll(new Uint8Array(await file.arrayBuffer()), {}, 0, budget));
       // a csv becomes a database with a row for each line, the way notion's csv export does
       else if (/\.csv$/i.test(file.name))
         entries.push({ path: file.name, data: new Uint8Array(await file.arrayBuffer()) });
@@ -1191,6 +1216,9 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
           text: htmlFileToMarkdown(await file.text(), file.name.replace(/\.html?$/i, '')),
         });
       else texts.push({ name: file.name, text: await file.text() });
+      } catch (error) {
+        importNotes.push(`${file.name} not imported (${message(error)})`);
+      }
     }
     // html pages in a zip, such as notion's html export, are read as markdown beside the files they use
     for (const [index, entry] of entries.entries()) {
@@ -1230,7 +1258,13 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
       ]),
     );
     const result = run({ type: 'pages.insert', pages, docs });
-    if (!result.ok) return;
+    if (!result.ok) {
+      // NO-GO 4: attachments were stored first — roll them back and say so
+      if (fileIds.size)
+        await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
+      toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+      return;
+    }
     expandPage(parentId);
     const notes = [
       tooLarge.length ? `${plural(tooLarge.length, 'file')} too large` : '',
@@ -1304,7 +1338,12 @@ export async function restoreBackup(): Promise<void> {
       // remap them with the docs (wave29)
       const pages = remapPageFiles(plan.pages, fileIds);
       const result = run({ type: 'pages.insert', pages, docs });
-      if (!result.ok) return;
+      if (!result.ok) {
+        if (fileIds.size)
+          await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
+        toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+        return;
+      }
     }
     const notes = [
       plan.skipped ? t('toasts.alreadyPresent', { count: plan.skipped }) : '',

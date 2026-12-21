@@ -188,3 +188,29 @@
 .whoop.is-narrow .fc-row-meta{display:none}
 .whoop .whoop-evidence-group.on{background:var(--w-selected)}
 .whoop .whoop-search-box input:focus-visible{outline:none}
+
+/* exhibit import + organise (2026-12-21) */
+.fc-root.is-dragover{outline:2px dashed color-mix(in srgb,var(--w-accent) 55%,transparent);outline-offset:6px;border-radius:16px}
+.fc-import{margin:0 0 16px}
+.fc-import-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.fc-import-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-ink);font:inherit;font-size:13px;font-weight:600;padding:7px 13px;border-radius:999px;cursor:pointer}
+.fc-import-btn:hover{border-color:color-mix(in srgb,var(--w-accent) 45%,transparent);color:var(--w-accent)}
+.fc-import-btn:disabled{opacity:.45;cursor:default}
+.fc-import-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--w-muted);cursor:pointer}
+.fc-import-hint{font-size:12.5px;color:var(--w-faint)}
+.fc-formats{margin-top:8px;font-size:12.5px;color:var(--w-muted)}
+.fc-formats summary{cursor:pointer;color:var(--w-faint)}
+.fc-formats ul{margin:6px 0 0;padding-left:18px;line-height:1.55}
+.fc-import-status{margin-top:10px;font-size:13px;color:var(--w-muted);display:flex;flex-direction:column;gap:6px}
+.fc-import-status progress{width:260px;height:6px}
+.fc-import-failures{margin:0;padding-left:18px;color:var(--w-amber,#8a6d1a);line-height:1.5}
+.fc-move-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 14px;font-size:13px;color:var(--w-muted)}
+.fc-move-bar select{font:inherit;font-size:13px;padding:6px 9px;border-radius:999px;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-ink)}
+.fc-row-wrap{display:flex;align-items:center}
+.fc-row-wrap+.fc-row-wrap{border-top:1px solid color-mix(in srgb,var(--w-ink) 5%,transparent)}
+.fc-row-wrap .fc-row{flex:1;min-width:0}
+.fc-row-wrap .fc-row+.fc-row{border-top:0}
+.fc-select{flex:none;margin:0 2px 0 12px;accent-color:var(--w-accent);cursor:pointer}
+.fc-tile-wrap{position:relative}
+.fc-tile-wrap .fc-tile{width:100%}
+.fc-tile-wrap .fc-select{position:absolute;top:8px;left:8px;z-index:1;margin:0}

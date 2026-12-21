@@ -274,8 +274,14 @@ function CalendarsPanel({ tasks, state }: { tasks: TaskRef[]; state: WorkspaceSt
   const importFile = async () => {
     const [file] = await pickFiles('.ics,text/calendar', false);
     if (!file) return;
-    const count = await importCalendarFile(file);
-    toast(t('tasks.calendarAdded', { count }));
+    try {
+      const count = await importCalendarFile(file);
+      toast(t('tasks.calendarAdded', { count }));
+    } catch (error) {
+      toast(t('tasks.calendarFailed', { reason: error instanceof Error ? error.message : String(error) }), {
+        tone: 'error',
+      });
+    }
   };
   const exportTasks = () => {
     const days = tasksByDay(state, tasks);

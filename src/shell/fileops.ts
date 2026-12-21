@@ -427,7 +427,39 @@ export interface FileMenuItem {
  * move-to-root -> planMove(pages, id, null) + page.move,
  * trash -> page.trash.
  */
-export function fileMenuItems(page: PageMeta | null, opts: { folder?: boolean } = {}): FileMenuItem[] {
+export interface BatchMoveResult {
+  moves: MovePlan[];
+  failures: Array<{ id: string; title: string; reason: string }>;
+}
+
+/**
+ * Organise several exhibits at once: validate each move against the
+ * tree as the earlier moves in the batch leave it (so two same-named
+ * files cannot both land), move what can move, list what cannot —
+ * one clash never sinks the batch. The shell dispatches page.move
+ * per plan and records one disclosure line for the batch.
+ */
+export function planBatchMove(pages: PageMeta[], ids: string[], targetParentId: string | null): BatchMoveResult {
+  let simulated = pages;
+  const moves: MovePlan[] = [];
+  const failures: BatchMoveResult['failures'] = [];
+  for (const id of [...new Set(ids)]) {
+    const plan = planMove(simulated, id, targetParentId);
+    if (!plan.ok) {
+      const page = simulated.find((p) => p.id === id);
+      failures.push({ id, title: page ? displayTitle(page) : id, reason: plan.reason });
+      continue;
+    }
+    moves.push(plan);
+    simulated = simulated.map((p) => (p.id === id ? { ...p, parentId: targetParentId } : p));
+  }
+  return { moves, failures };
+}
+
+export function fileMenuItems(
+  page: PageMeta | null,
+  opts: { folder?: boolean; moveTargets?: Array<{ id: string; label: string }> } = {},
+): FileMenuItem[] {
   if (!page) {
     return [
       { action: 'new-file', label: 'New file' },
@@ -452,6 +484,10 @@ export function fileMenuItems(page: PageMeta | null, opts: { folder?: boolean } 
     action: 'toggle-favorite',
     label: page.favorite ? 'Remove from favorites' : 'Add to favorites',
   });
+  for (const target of opts.moveTargets ?? []) {
+    if (target.id !== page.id && target.id !== page.parentId)
+      items.push({ action: `move-to:${target.id}`, label: `Move to ${target.label}` });
+  }
   if (page.parentId) items.push({ action: 'move-to-root', label: 'Move to vault root' });
   items.push({ action: 'trash', label: 'Move to trash', danger: true, separatorBefore: true });
   return items;

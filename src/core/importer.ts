@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate';
+import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
 import { canvasDoc, readCanvas } from './canvas';
 import { databaseFromTable, mapPropertyFileIds, parseCellValue } from './database';
 import { inlineText } from './doc';
@@ -21,46 +21,148 @@ export interface ImportLimits {
   maxEntries?: number;
 }
 
-// wave7: decompressed-size budget for archive import. The picked file
-// is capped compressed (500 MB in operations), but a zip bomb expands
-// far past that in memory before any entry is looked at. The filter
-// runs on the central-directory sizes BEFORE decompression, so an
-// honest-header bomb is refused without expanding it; actual byte
-// lengths are re-checked after, for headers that lie. Nested zips
-// share one budget (container bytes count too — conservative).
+// wave7 + patrol 2026-12-21 NO-GO 1: decompressed-size budget for
+// archive import. The picked file is capped compressed (500 MB in
+// operations), but a zip bomb expands far past that. Header sizes
+// (originalSize) are attacker-controlled: a lying central directory
+// used to pass the filter and unzipSync expanded everything into
+// memory before any actual-byte check. Extraction is now streaming:
+// compressed input is fed in small slices and every *actual* output
+// chunk is charged against the shared budget as it is produced, so
+// expansion aborts at the cap instead of after it. Nested zips share
+// one budget (container bytes count too — conservative).
 export const MAX_IMPORT_TOTAL_BYTES = 500 * 1024 * 1024;
 export const MAX_IMPORT_ENTRIES = 20_000;
 
-export function unzipAll(
+export interface UnzipBudget {
+  total: number;
+  entries: number;
+}
+
+/**
+ * Streaming unzip with an actual-byte budget. `include` filters which
+ * entries are extracted at all (excluded entries are never inflated);
+ * included entries count toward entries/total by bytes actually
+ * produced, whatever their headers claim.
+ */
+export function unzipCapped(
   data: Uint8Array,
   limits: ImportLimits = {},
-  depth = 0,
-  budget: { total: number; entries: number } = { total: 0, entries: 0 },
+  budget: UnzipBudget = { total: 0, entries: 0 },
+  include: (name: string) => boolean = () => true,
 ): ArchiveEntry[] {
   const maxTotal = limits.maxTotalBytes ?? MAX_IMPORT_TOTAL_BYTES;
   const maxEntry = limits.maxEntryBytes ?? MAX_IMPORT_TOTAL_BYTES;
   const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
   const tooLarge = () => new Error('Archive is too large to import (decompressed size limit).');
-  const raw = unzipSync(data, {
-    filter: (file) => {
-      if (file.name.endsWith('/')) return false;
-      budget.entries += 1;
-      if (budget.entries > maxEntries) throw new Error('Archive has too many entries to import (limit).');
-      if (file.originalSize > maxEntry) throw tooLarge();
-      budget.total += file.originalSize;
-      if (budget.total > maxTotal) throw tooLarge();
-      return true;
-    },
-  });
   const entries: ArchiveEntry[] = [];
-  for (const [path, bytes] of Object.entries(raw)) {
-    // header lied about the expanded size: the filter already charged
-    // originalSize, charge any excess actually produced
-    if (bytes.length > maxEntry) throw tooLarge();
-    if (/\.zip$/i.test(path) && depth < 2) entries.push(...unzipAll(bytes, limits, depth + 1, budget));
-    else entries.push({ path, data: bytes });
+  let failure: Error | null = null;
+  const unzip = new Unzip((file) => {
+    if (failure || file.name.endsWith('/') || !include(file.name)) return;
+    budget.entries += 1;
+    if (budget.entries > maxEntries) {
+      failure = new Error('Archive has too many entries to import (limit).');
+      return;
+    }
+    // honest headers are refused before inflating a byte; lying-low
+    // headers are caught by the actual-byte charge in ondata below
+    if (
+      typeof file.originalSize === 'number' &&
+      (file.originalSize > maxEntry || budget.total + file.originalSize > maxTotal)
+    ) {
+      failure = tooLarge();
+      return;
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    file.ondata = (error, chunk, final) => {
+      if (failure) return;
+      // charge produced bytes before honouring an error: a lying
+      // header surfaces as a size-mismatch error in the same call
+      // that delivers the over-budget chunk, and the budget verdict
+      // is the one that must win
+      if (chunk?.length) {
+        size += chunk.length;
+        budget.total += chunk.length;
+        if (size > maxEntry || budget.total > maxTotal) {
+          failure = tooLarge();
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (error) {
+        failure = error instanceof Error ? error : new Error(String(error));
+        return;
+      }
+      if (final) {
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of chunks) {
+          bytes.set(part, offset);
+          offset += part.length;
+        }
+        entries.push({ path: file.name, data: bytes });
+      }
+    };
+    try {
+      file.start();
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error(String(error));
+    }
+  });
+  unzip.register(UnzipInflate);
+  unzip.register(UnzipPassThrough);
+  // small compressed slices bound one inflater output chunk
+  // (deflate expands at most ~1032:1, so ~4 MB transient worst case)
+  const SLICE = 4 * 1024;
+  for (let offset = 0; offset < data.length && !failure; offset += SLICE) {
+    const end = Math.min(data.length, offset + SLICE);
+    unzip.push(data.subarray(offset, end), end === data.length);
+  }
+  if (data.length === 0) unzip.push(data, true);
+  if (failure) throw failure;
+  return entries;
+}
+
+export function unzipAll(
+  data: Uint8Array,
+  limits: ImportLimits = {},
+  depth = 0,
+  budget: UnzipBudget = { total: 0, entries: 0 },
+): ArchiveEntry[] {
+  const raw = unzipCapped(data, limits, budget);
+  const entries: ArchiveEntry[] = [];
+  for (const entry of raw) {
+    if (/\.zip$/i.test(entry.path) && depth < 2) entries.push(...unzipAll(entry.data, limits, depth + 1, budget));
+    else entries.push(entry);
   }
   return entries;
+}
+
+/**
+ * Aggregate budget for a multi-file pick (patrol NO-GO 2): keep files
+ * in pick order while their sizes fit the cap, list the rest — the
+ * caller checks this *before* reading any file into memory.
+ */
+export function takeWithinBudget<T>(
+  items: T[],
+  sizeOf: (item: T) => number,
+  maxTotalBytes: number,
+): { kept: T[]; skipped: T[] } {
+  const kept: T[] = [];
+  const skipped: T[] = [];
+  let total = 0;
+  for (const item of items) {
+    const size = sizeOf(item);
+    if (total + size > maxTotalBytes) skipped.push(item);
+    else {
+      total += size;
+      kept.push(item);
+    }
+  }
+  return { kept, skipped };
 }
 
 export interface ArchivePlan {

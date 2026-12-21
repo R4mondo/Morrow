@@ -1,7 +1,7 @@
 // calendars from other apps shown beside the tasks: an .ics file brought in once, or a calendar followed by
 // its address and fetched again now and then. kept for the vault in .morrow/calendars.json, so they sync
 import { useSyncExternalStore } from 'react';
-import { parseIcs } from '../core/ics';
+import { MAX_ICS_BYTES, parseIcs } from '../core/ics';
 import type { CalendarEvent } from '../core/ics';
 import { desktop } from './platform/desktop';
 import { newId } from './platform/files';
@@ -86,6 +86,8 @@ function calendarName(text: string, fallback: string): string {
 }
 
 export async function importCalendarFile(file: File): Promise<number> {
+  // size gate before the file is read into memory (NO-GO 3)
+  if (file.size > MAX_ICS_BYTES) throw new Error('That calendar file is too large to import.');
   await loadCalendars();
   const text = await file.text();
   const events = parseIcs(text);
@@ -98,6 +100,7 @@ export async function followCalendar(url: string): Promise<number> {
   await loadCalendars();
   if (!desktop?.fetchCalendar) throw new Error('Not available.');
   const text = await desktop.fetchCalendar(url.trim());
+  if (text.length > MAX_ICS_BYTES) throw new Error('That calendar is too large to import.');
   const events = parseIcs(text);
   const fallback = (() => {
     try {

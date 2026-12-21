@@ -10,6 +10,9 @@ import { recordedEgress, recordedSaveFile } from './recordedSave';
 import { getPreferences } from './preferences';
 
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+// patrol NO-GO 2: one batch (drop/paste/pick) also has an aggregate
+// cap, checked from sizes before any file is read into memory
+export const MAX_STORE_TOTAL_BYTES = 500 * 1024 * 1024;
 
 const urls = new Map<FileId, Promise<string | null>>();
 
@@ -37,11 +40,21 @@ function activePageId(): PageId | null {
 // reads and stores files, returns their metadata only once every file is safely saved. they go where the
 // setting says for the page they belong to, the open page unless another is named
 export async function storeFiles(files: File[], pageId: PageId | null = activePageId()): Promise<FileMeta[]> {
-  const accepted = files.filter((file) => file.size <= MAX_FILE_BYTES);
+  const withinFile = files.filter((file) => file.size <= MAX_FILE_BYTES);
+  const accepted: File[] = [];
+  let total = 0;
+  for (const file of withinFile) {
+    if (total + file.size > MAX_STORE_TOTAL_BYTES) continue;
+    total += file.size;
+    accepted.push(file);
+  }
   if (accepted.length < files.length) toast(t('toasts.filesTooLarge'), { tone: 'error' });
   if (accepted.length === 0) return [];
-  const stored: StoredFile[] = await Promise.all(
-    accepted.map(async (file) => ({
+  // sequential reads: a batch never holds every file's bytes in flight
+  // beyond the aggregate cap above
+  const stored: StoredFile[] = [];
+  for (const file of accepted) {
+    stored.push({
       meta: {
         id: newId(),
         name: file.name || 'file',
@@ -50,8 +63,8 @@ export async function storeFiles(files: File[], pageId: PageId | null = activePa
         createdAt: Date.now(),
       },
       data: await file.arrayBuffer(),
-    })),
-  );
+    });
+  }
   const result = await getSession().addFiles(stored, { pageId, layout: getPreferences().attachmentFolder });
   if (!result.ok) {
     toast(result.error, { tone: 'error' });

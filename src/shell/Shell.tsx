@@ -88,7 +88,7 @@ import type { RevisionEvent } from './trackchanges';
 import { REVISIONS_FILE, RevisionStore } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
-import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, stripEvidenceRef } from './fileops';
+import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, planBatchMove, stripEvidenceRef } from './fileops';
 import { AiModeSwitch, SaveStatusIcon } from './controls';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
@@ -100,6 +100,10 @@ import './polish-layout.css';
 import './polish-nav.css';
 import './writing.css';
 import { Collapse, FileCenter, ROOT_TARGET, evidenceGroups } from './filecenter';
+import { MAX_EXHIBIT_FILE_BYTES, planExhibitImport } from './exhibitImport';
+import type { ExhibitFailure, PickedExhibit } from './exhibitImport';
+import { remapFileIds } from '../core/doc';
+import { MAX_IMPORT_TOTAL_BYTES, takeWithinBudget } from '../core/importer';
 import type { CenterTarget } from './filecenter';
 import {
   effectiveRailCollapsed,
@@ -1326,6 +1330,127 @@ export function Shell({ webDemo }: ShellProps) {
     return summaryForLog(level, synthetic, full, withheld(level));
   };
 
+  // Exhibit import (Raymond 2026-12-21): local only — files are read
+  // on this machine, originals stored as attachments, pages inserted
+  // through pages.insert so quarantine/L3 and locked-attachment rules
+  // apply unchanged. One disclosure line per job; a failed insert
+  // rolls the stored attachments back (patrol NO-GO 4).
+  const importExhibitJob = async (
+    label: string,
+    picked: PickedExhibit[],
+    preserveStructure: boolean,
+    targetFolderId: string | null,
+  ): Promise<{ imported: number; failures: ExhibitFailure[] }> => {
+    if (!(await logWritable()))
+      return { imported: 0, failures: [{ path: label, reason: 'disclosure log does not verify — nothing imported' }] };
+    const failures: ExhibitFailure[] = [];
+    // aggregate budget from sizes, before reading anything (NO-GO 2)
+    const withinFile = picked.filter((item) => {
+      if (item.file.size > MAX_EXHIBIT_FILE_BYTES) {
+        failures.push({ path: item.path, reason: 'larger than the 100 MB per-file limit — skipped' });
+        return false;
+      }
+      return true;
+    });
+    const aggregate = takeWithinBudget(withinFile, (item) => item.file.size, MAX_IMPORT_TOTAL_BYTES);
+    for (const item of aggregate.skipped)
+      failures.push({ path: item.path, reason: 'import total size limit reached — skipped' });
+    const entries = [];
+    for (const item of aggregate.kept) {
+      try {
+        const data = new Uint8Array(await item.file.arrayBuffer());
+        let pdfText: string | undefined;
+        let pdfNote: string | undefined;
+        if (/\.pdf$/i.test(item.file.name)) {
+          try {
+            const { pdfToMarkdown } = await import('../app/pdfImport');
+            const pdf = await pdfToMarkdown(data.slice());
+            pdfText = pdf.text;
+            if (pdf.readPages < pdf.totalPages)
+              pdfNote = `PDF text covers the first ${pdf.readPages} of ${pdf.totalPages} pages; the original above is complete.`;
+          } catch {
+            pdfNote = 'PDF stored; its text could not be extracted (it still previews in the page).';
+          }
+        }
+        entries.push({ path: item.path, data, pdfText, pdfNote });
+      } catch (error) {
+        failures.push({ path: item.path, reason: `could not be read (${error instanceof Error ? error.message : String(error)})` });
+      }
+    }
+    const parentId = targetFolderId ?? pageByTitle(state, 'Evidence')?.id ?? null;
+    // eslint-disable-next-line react-hooks/purity -- event handler, not render
+    const plan = planExhibitImport(getState(), entries, parentId, newId, Date.now(), { preserveStructure });
+    failures.push(...plan.failures);
+    if (plan.pages.length === 0) return { imported: 0, failures };
+    const fileIds = new Map<string, string>();
+    if (plan.files.length) {
+      const stored = await getSession().addFiles(
+        plan.files.map((file) => ({ meta: file.meta, data: file.data.slice().buffer as ArrayBuffer })),
+      );
+      if (!stored.ok) return { imported: 0, failures: [...failures, { path: label, reason: stored.error }] };
+      plan.files.forEach((file, index) => fileIds.set(file.meta.id, stored.value[index]!.id));
+    }
+    const docs = Object.fromEntries(
+      Object.entries(plan.docs).map(([id, doc]) => [id, remapFileIds(doc, fileIds)]),
+    );
+    const result = run({ type: 'pages.insert', pages: plan.pages, docs });
+    if (!result.ok) {
+      if (fileIds.size) await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
+      return { imported: 0, failures: [...failures, { path: label, reason: `import failed and was rolled back (${result.error})` }] };
+    }
+    const kinds = [...new Set(plan.imported.map((item) => item.kind))].join(', ');
+    const where = parentId ? displayTitle(getState().pages[parentId]) : 'vault root';
+    record(
+      'import',
+      logSummary(
+        parentId ? getState().pages[parentId] : null,
+        `Imported ${plan.imported.length} exhibits from "${label}" into "${where}" (${kinds})${failures.length ? `; ${failures.length} not imported` : ''}${plan.notes.length ? `; ${plan.notes.join(' ')}` : ''}`,
+        (level) =>
+          `Imported ${plan.imported.length} exhibits (${kinds}; source and folder names withheld at level ${level})${failures.length ? `; ${failures.length} not imported` : ''}`,
+      ),
+    );
+    return { imported: plan.imported.length, failures };
+  };
+
+  const moveExhibits = async (ids: string[], targetFolderId: string | null) => {
+    if (!(await logWritable()))
+      return { moved: 0, failures: ids.map((id) => ({ title: displayTitle(state.pages[id]), reason: 'disclosure log does not verify — nothing moved' })) };
+    const plan = planBatchMove(pages, ids, targetFolderId);
+    let moved = 0;
+    const failures = plan.failures.map((f) => ({ title: f.title, reason: f.reason }));
+    for (const move of plan.moves) {
+      const r = run({ type: 'page.move', id: move.id, parentId: targetFolderId });
+      if (r.ok) moved++;
+      else failures.push({ title: move.title, reason: r.error });
+    }
+    if (moved) {
+      const where = targetFolderId ? displayTitle(getState().pages[targetFolderId]) : 'vault root';
+      record(
+        'edit',
+        logSummary(
+          targetFolderId ? getState().pages[targetFolderId] : null,
+          `Moved ${moved} exhibit${moved === 1 ? '' : 's'} into "${where}"${failures.length ? `; ${failures.length} could not move` : ''}`,
+          (level) => `Moved ${moved} exhibits into a folder (name withheld at level ${level})${failures.length ? `; ${failures.length} could not move` : ''}`,
+        ),
+      );
+    }
+    return { moved, failures };
+  };
+
+  const folderMoveTargets = (): Array<{ id: string; label: string }> => {
+    const out: Array<{ id: string; label: string }> = [];
+    const walk = (nodes: FileNode[], prefix: string) => {
+      for (const node of nodes) {
+        if (!node.folder) continue;
+        const label = prefix ? `${prefix} / ${displayTitle(node.page)}` : displayTitle(node.page);
+        out.push({ id: node.page.id, label });
+        walk(node.children, label);
+      }
+    };
+    walk(tree, '');
+    return out;
+  };
+
   // pending edits flush when the tab hides/closes or the screen changes,
   // instead of waiting out the save queue's debounce
   useEffect(() => {
@@ -2102,6 +2227,8 @@ export function Shell({ webDemo }: ShellProps) {
             openId={openId}
             onNavigate={openCenter}
             onOpenDoc={openDoc}
+            onImportJob={importExhibitJob}
+            onMoveExhibits={moveExhibits}
           />
         )}
         {screen === 'timetable' && Timetable()}
@@ -2232,7 +2359,7 @@ export function Shell({ webDemo }: ShellProps) {
       </div>
       {fileMenu && (
         <FileContextMenu x={fileMenu.x} y={fileMenu.y} title={displayTitle(fileMenu.page)}
-          items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder })}
+          items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder, moveTargets: folderMoveTargets() })}
           onClose={() => setFileMenu(null)}
           onAction={(action) => {
             const page = fileMenu.page;
@@ -2248,6 +2375,7 @@ export function Shell({ webDemo }: ShellProps) {
               }
             } else if (action === 'duplicate') guardedEdit(() => { const r = run({ type: 'page.duplicate', id: page.id, newId: newId(), now: Date.now() }); if (r.ok) record('create', logSummary(page, `Duplicated "${displayTitle(page)}"`, (level) => `Duplicated a page (title withheld at level ${level})`)); });
             else if (action === 'toggle-favorite') guardedEdit(() => run({ type: 'page.setFavorite', id: page.id, favorite: !page.favorite }));
+            else if (action.startsWith('move-to:')) void moveExhibits([page.id], action.slice('move-to:'.length));
             else if (action === 'move-to-root') guardedEdit(() => { const r = run({ type: 'page.move', id: page.id, parentId: null }); if (r.ok) record('edit', logSummary(page, `Moved "${displayTitle(page)}" to vault root`, (level) => `Moved a page to vault root (title withheld at level ${level})`)); });
             else if (action === 'trash') { if (window.confirm(`Move "${displayTitle(page)}" to trash?`)) guardedEdit(() => { const r = run({ type: 'page.trash', id: page.id, now: Date.now() }); if (r.ok) record('edit', logSummary(page, `Trashed "${displayTitle(page)}"`, (level) => `Trashed a page (title withheld at level ${level})`)); }); }
             else if (action === 'copy-citation') void navigator.clipboard?.writeText(displayTitle(page));

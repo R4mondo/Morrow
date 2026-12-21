@@ -856,6 +856,7 @@ export class VaultRepository implements WorkspaceRepository {
   async putFiles(files: StoredFile[], place?: FilePlace): Promise<FileMeta[]> {
     const folder = this.attachmentFolder(place);
     const metas: FileMeta[] = [];
+    try {
     for (const file of files) {
       const dot = file.meta.name.lastIndexOf('.');
       // wave23: "x.png." kept a trailing dot Windows strips, aliasing
@@ -872,6 +873,17 @@ export class VaultRepository implements WorkspaceRepository {
       this.reserved.add(pathKey(path));
       this.reserved.add(pathKey(folder));
       metas.push({ ...file.meta, id: path, name: basename(path) });
+    }
+    } catch (error) {
+      // NO-GO 4: a mid-batch failure removes the files already written
+      // in this batch instead of orphaning them without metas
+      if (metas.length) {
+        await this.bridge
+          .apply(metas.map((meta) => ({ op: 'remove' as const, path: meta.id })))
+          .catch(() => {});
+        for (const meta of metas) this.others.delete(meta.id);
+      }
+      throw error;
     }
     return metas;
   }

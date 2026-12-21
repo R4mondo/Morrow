@@ -7,13 +7,22 @@
 // Pure logic (evidence groups, centre resolution) is exported for
 // filecenter.test.ts; no vault writes happen here — opening a document
 // is navigation, creating/editing stays in Shell behind guardedEdit.
-import { ChevronRight, LayoutGrid, List } from 'lucide-react';
+import { ChevronRight, FolderUp, LayoutGrid, List, Upload } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { displayTitle } from '../core/model';
 import type { PageMeta } from '../core/model';
 import { fmtDate } from './data';
 import type { FileNode } from './data';
-import { compareFileTitles, evidenceRef, stripEvidenceRef } from './fileops';
+import {
+  compareFileTitles,
+  evidenceRef,
+  isFileDrag,
+  readDragPayload,
+  setDragPayload,
+  stripEvidenceRef,
+} from './fileops';
+import { EXHIBIT_ACCEPT, EXHIBIT_FORMAT_GROUPS, runImportQueue } from './exhibitImport';
+import type { ExhibitFailure, PickedExhibit } from './exhibitImport';
 import { FileArt, fileKindOf } from './fileicons';
 import type { FileKind } from './fileicons';
 import './filecenter.css';
@@ -346,20 +355,176 @@ const metaOf = (entry: CenterEntry): string => {
   return fmtDate(iso);
 };
 
+export interface ExhibitImportJobResult {
+  imported: number;
+  failures: ExhibitFailure[];
+}
+
 export function FileCenter({
   tree,
   target,
   openId,
   onNavigate,
   onOpenDoc,
+  onImportJob,
+  onMoveExhibits,
 }: {
   tree: FileNode[];
   target: CenterTarget;
   openId: string | null;
   onNavigate: (target: CenterTarget) => void;
   onOpenDoc: (page: PageMeta) => void;
+  /** import one picked folder / file batch into targetFolderId (null = shell default, Evidence) */
+  onImportJob?: (
+    label: string,
+    files: PickedExhibit[],
+    preserveStructure: boolean,
+    targetFolderId: string | null,
+  ) => Promise<ExhibitImportJobResult>;
+  /** move exhibits (batch) into a folder; failures are listed, not fatal */
+  onMoveExhibits?: (
+    ids: string[],
+    targetFolderId: string | null,
+  ) => Promise<{ moved: number; failures: Array<{ title: string; reason: string }> }>;
 }) {
   const [layout, setLayout] = useState<CenterLayout>(readLayout);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moveTarget, setMoveTarget] = useState<string>('');
+  const [preserve, setPreserve] = useState(true);
+  const [dragOver, setDragOver] = useState(false);
+  const [importStatus, setImportStatus] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    label: string;
+    imported: number;
+    failures: ExhibitFailure[];
+    message: string;
+  } | null>(null);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const folderOptions: Array<{ id: string; label: string }> = [];
+  const collectFolders = (nodes: FileNode[], prefix: string) => {
+    for (const node of nodes) {
+      if (!node.folder) continue;
+      const label = prefix ? `${prefix} / ${displayTitle(node.page)}` : displayTitle(node.page);
+      folderOptions.push({ id: node.page.id, label });
+      collectFolders(node.children, label);
+    }
+  };
+  collectFolders(tree, '');
+
+  const enqueue = (jobs: Array<{ label: string; files: PickedExhibit[]; targetFolderId: string | null }>) => {
+    if (!onImportJob || jobs.length === 0) return;
+    const preserveNow = preserve;
+    queueRef.current = queueRef.current.then(async () => {
+      setImportStatus({ running: true, done: 0, total: jobs.length, label: jobs[0]!.label, imported: 0, failures: [], message: '' });
+      const result = await runImportQueue(
+        jobs.map((job) => ({
+          label: job.label,
+          run: () => onImportJob(job.label, job.files, preserveNow, job.targetFolderId),
+        })),
+        (done, total, label) =>
+          setImportStatus((prev) => (prev ? { ...prev, done, total, label } : prev)),
+      );
+      setImportStatus({
+        running: false,
+        done: jobs.length,
+        total: jobs.length,
+        label: '',
+        imported: result.imported,
+        failures: result.failures,
+        message: `Imported ${result.imported} exhibit${result.imported === 1 ? '' : 's'}${result.failures.length ? ` · ${result.failures.length} not imported (listed below)` : ''}`,
+      });
+    });
+  };
+
+  const pickedFrom = (files: FileList | File[]): PickedExhibit[] =>
+    Array.from(files).map((file) => ({
+      file,
+      path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+    }));
+
+  const collectDropped = async (dt: DataTransfer): Promise<Array<{ label: string; files: PickedExhibit[] }>> => {
+    interface EntryLike {
+      isFile: boolean;
+      isDirectory: boolean;
+      name: string;
+      fullPath?: string;
+      file?: (cb: (f: File) => void, err?: () => void) => void;
+      createReader?: () => { readEntries: (cb: (e: EntryLike[]) => void, err?: () => void) => void };
+    }
+    const walk = async (entry: EntryLike, out: PickedExhibit[]): Promise<void> => {
+      if (entry.isFile && entry.file) {
+        const file = await new Promise<File | null>((resolve) => entry.file!(resolve, () => resolve(null)));
+        if (file) out.push({ file, path: (entry.fullPath ?? `/${entry.name}`).replace(/^\//, '') });
+      } else if (entry.isDirectory && entry.createReader) {
+        const reader = entry.createReader();
+        for (;;) {
+          const batch = await new Promise<EntryLike[]>((resolve) =>
+            reader.readEntries(resolve, () => resolve([])),
+          );
+          if (batch.length === 0) break;
+          for (const child of batch) await walk(child, out);
+        }
+      }
+    };
+    const jobs: Array<{ label: string; files: PickedExhibit[] }> = [];
+    const items = Array.from(dt.items ?? []);
+    const entries = items
+      .map(
+        (item) =>
+          (item as DataTransferItem & { webkitGetAsEntry?: () => unknown }).webkitGetAsEntry?.() as
+            | EntryLike
+            | null
+            | undefined,
+      )
+      .filter((e): e is EntryLike => !!e);
+    if (entries.length) {
+      // each dropped folder is its own queued job; loose files batch together
+      const loose: PickedExhibit[] = [];
+      for (const entry of entries) {
+        if (entry.isDirectory) {
+          const files: PickedExhibit[] = [];
+          await walk(entry, files);
+          if (files.length) jobs.push({ label: entry.name, files });
+        } else {
+          await walk(entry, loose);
+        }
+      }
+      if (loose.length) jobs.push({ label: loose.length === 1 ? loose[0]!.file.name : `${loose.length} files`, files: loose });
+      return jobs;
+    }
+    const files = pickedFrom(dt.files);
+    return files.length ? [{ label: files.length === 1 ? files[0]!.file.name : `${files.length} files`, files }] : [];
+  };
+
+  const moveSelected = async (ids: string[], targetFolderId: string | null) => {
+    if (!onMoveExhibits || ids.length === 0) return;
+    const result = await onMoveExhibits(ids, targetFolderId);
+    setSelected(new Set());
+    setImportStatus({
+      running: false, done: 0, total: 0, label: '', imported: 0,
+      failures: result.failures.map((f) => ({ path: f.title, reason: f.reason })),
+      message: `Moved ${result.moved} exhibit${result.moved === 1 ? '' : 's'}${result.failures.length ? ` · ${result.failures.length} could not move (listed below)` : ''}`,
+    });
+  };
+
+  const dropOnFolder = async (e: React.DragEvent, targetFolderId: string | null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOver(false);
+    if (isFileDrag(e.dataTransfer)) {
+      const dragId = readDragPayload(e.dataTransfer);
+      if (dragId) await moveSelected(selected.has(dragId) && selected.size > 1 ? [...selected] : [dragId], targetFolderId);
+      return;
+    }
+    const jobs = await collectDropped(e.dataTransfer);
+    enqueue(jobs.map((job) => ({ ...job, targetFolderId })));
+  };
+
   const view = resolveCenter(tree, target);
   const setAndStore = (next: CenterLayout) => {
     setLayout(next);
@@ -375,8 +540,55 @@ export function FileCenter({
   };
   const bodyKey = `${target.folderId ?? 'root'}/${target.groupId ?? ''}/${layout}`;
 
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const entryDragProps = (entry: CenterEntry) =>
+    entry.page
+      ? {
+          draggable: true,
+          onDragStart: (e: React.DragEvent) => setDragPayload(e.dataTransfer, entry.page!.id, entry.title),
+          onDragOver: (e: React.DragEvent) => {
+            if (entry.kind !== 'file') e.preventDefault();
+          },
+          onDrop: (e: React.DragEvent) => {
+            if (entry.kind !== 'file') void dropOnFolder(e, entry.page!.id);
+          },
+        }
+      : {};
+
+  const selectBox = (entry: CenterEntry) =>
+    entry.page && onMoveExhibits ? (
+      <input
+        type="checkbox"
+        className="fc-select"
+        aria-label={`Select ${entry.title} to move`}
+        checked={selected.has(entry.page.id)}
+        onClick={(e) => e.stopPropagation()}
+        onChange={() => toggleSelected(entry.page!.id)}
+      />
+    ) : null;
+
   return (
-    <section className="fc-root" aria-label={`File centre — ${view.title}`}>
+    <section
+      className={`fc-root${dragOver ? ' is-dragover' : ''}`}
+      aria-label={`File centre — ${view.title}`}
+      onDragOver={(e) => {
+        if (!isFileDrag(e.dataTransfer)) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        if (!isFileDrag(e.dataTransfer)) void dropOnFolder(e, target.folderId);
+      }}
+    >
       <nav className="fc-crumbs" aria-label="Folder path">
         {view.crumbs.map((crumb, i) => (
           <span key={`${crumb.label}-${i}`} className="fc-crumb-wrap">
@@ -385,6 +597,8 @@ export function FileCenter({
               className="fc-crumb"
               aria-current={i === view.crumbs.length - 1 ? 'page' : undefined}
               onClick={() => onNavigate(crumb.target)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => void dropOnFolder(e, crumb.target.folderId)}
             >
               {crumb.label}
             </button>
@@ -427,47 +641,165 @@ export function FileCenter({
           </button>
         </div>
       </div>
+      {onImportJob && (
+        <div className="fc-import">
+          <div className="fc-import-row">
+            <button className="fc-import-btn" onClick={() => fileInputRef.current?.click()}>
+              <Upload size={14} aria-hidden /> Add exhibits
+            </button>
+            <button className="fc-import-btn" onClick={() => folderInputRef.current?.click()}>
+              <FolderUp size={14} aria-hidden /> Add folder
+            </button>
+            <label className="fc-import-check">
+              <input type="checkbox" checked={preserve} onChange={(e) => setPreserve(e.target.checked)} />
+              Keep folder structure
+            </label>
+            <span className="fc-import-hint">or drop files / several folders here — each folder imports as its own queued job</span>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={EXHIBIT_ACCEPT}
+            hidden
+            aria-label="Add exhibit files"
+            onChange={(e) => {
+              const files = pickedFrom(e.target.files ?? []);
+              e.target.value = '';
+              if (files.length)
+                enqueue([{ label: files.length === 1 ? files[0]!.file.name : `${files.length} files`, files, targetFolderId: target.folderId }]);
+            }}
+          />
+          <input
+            ref={(el) => {
+              folderInputRef.current = el;
+              el?.setAttribute('webkitdirectory', '');
+            }}
+            type="file"
+            multiple
+            hidden
+            aria-label="Add exhibit folder"
+            onChange={(e) => {
+              const files = pickedFrom(e.target.files ?? []);
+              e.target.value = '';
+              if (files.length) {
+                const label = files[0]!.path.split('/')[0] || 'Folder';
+                enqueue([{ label, files, targetFolderId: target.folderId }]);
+              }
+            }}
+          />
+          <details className="fc-formats">
+            <summary>Supported formats</summary>
+            <ul>
+              {EXHIBIT_FORMAT_GROUPS.map((group) => (
+                <li key={group.label}>
+                  <strong>{group.label}</strong> ({group.extensions.map((e) => `.${e}`).join(' ')}) — {group.handling}
+                </li>
+              ))}
+              <li>Any other file dropped here is stored as a download-only exhibit. Imports stay on this machine.</li>
+            </ul>
+          </details>
+          {importStatus && (
+            <div className="fc-import-status" role="status">
+              {importStatus.running ? (
+                <>
+                  <span>
+                    Importing {importStatus.label} — {importStatus.done}/{importStatus.total} jobs done
+                  </span>
+                  <progress value={importStatus.done} max={Math.max(1, importStatus.total)} />
+                </>
+              ) : (
+                <span>{importStatus.message}</span>
+              )}
+              {importStatus.failures.length > 0 && (
+                <ul className="fc-import-failures">
+                  {importStatus.failures.map((failure, i) => (
+                    <li key={i}>
+                      {failure.path} — {failure.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {onMoveExhibits && selected.size > 0 && (
+        <div className="fc-move-bar" role="group" aria-label="Move selected exhibits">
+          <span>
+            {selected.size} selected
+          </span>
+          <select
+            aria-label="Move selected to folder"
+            value={moveTarget}
+            onChange={(e) => setMoveTarget(e.target.value)}
+          >
+            <option value="">Move to…</option>
+            <option value="__root">Vault root</option>
+            {folderOptions.map((folder) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.label}
+              </option>
+            ))}
+          </select>
+          <button
+            className="fc-import-btn"
+            disabled={!moveTarget}
+            onClick={() => void moveSelected([...selected], moveTarget === '__root' ? null : moveTarget)}
+          >
+            Move
+          </button>
+          <button className="fc-note-link" onClick={() => setSelected(new Set())}>
+            Clear selection
+          </button>
+          <span className="fc-import-hint">or drag onto a folder</span>
+        </div>
+      )}
       {view.entries.length === 0 ? (
         <p className="fc-empty" key={bodyKey}>
-          Nothing here yet — new files and folders are created from the sidebar.
+          Nothing here yet — add exhibits above, or drop files and folders here.
         </p>
       ) : layout === 'list' ? (
         <div className="fc-list" key={bodyKey}>
           {view.entries.map((entry, i) => (
-            <button
-              key={entry.id}
-              className={`fc-row${entry.kind !== 'file' ? ' is-folder' : ''}${entry.page && entry.page.id === openId ? ' on' : ''}`}
-              style={{ animationDelay: `${Math.min(i, 14) * 22}ms` }}
-              title={entry.ref ? `${entry.ref} ${entry.title}` : entry.title}
-              onClick={() => activate(entry)}
-            >
-              <span className="fc-row-art">
-                {entry.kind === 'file' ? <DocArt size={34} kind={entryKind(entry)} /> : <FolderArt size={42} />}
-              </span>
-              <span className="fc-ref">{entry.ref ?? ''}</span>
-              <span className="fc-row-title">{entry.title}</span>
-              <span className="fc-row-meta">{metaOf(entry)}</span>
-              {entry.kind !== 'file' && <ChevronRight size={15} aria-hidden className="fc-row-go" />}
-            </button>
+            <div key={entry.id} className="fc-row-wrap" {...entryDragProps(entry)}>
+              {selectBox(entry)}
+              <button
+                className={`fc-row${entry.kind !== 'file' ? ' is-folder' : ''}${entry.page && entry.page.id === openId ? ' on' : ''}`}
+                style={{ animationDelay: `${Math.min(i, 14) * 22}ms` }}
+                title={entry.ref ? `${entry.ref} ${entry.title}` : entry.title}
+                onClick={() => activate(entry)}
+              >
+                <span className="fc-row-art">
+                  {entry.kind === 'file' ? <DocArt size={34} kind={entryKind(entry)} /> : <FolderArt size={42} />}
+                </span>
+                <span className="fc-ref">{entry.ref ?? ''}</span>
+                <span className="fc-row-title">{entry.title}</span>
+                <span className="fc-row-meta">{metaOf(entry)}</span>
+                {entry.kind !== 'file' && <ChevronRight size={15} aria-hidden className="fc-row-go" />}
+              </button>
+            </div>
           ))}
         </div>
       ) : (
         <div className="fc-grid" key={bodyKey}>
           {view.entries.map((entry, i) => (
-            <button
-              key={entry.id}
-              className={`fc-tile${entry.page && entry.page.id === openId ? ' on' : ''}`}
-              style={{ animationDelay: `${Math.min(i, 14) * 22}ms` }}
-              title={entry.ref ? `${entry.ref} ${entry.title}` : entry.title}
-              onClick={() => activate(entry)}
-            >
-              <span className="fc-tile-art">
-                {entry.kind === 'file' ? <DocArt size={80} kind={entryKind(entry)} /> : <FolderArt size={96} />}
-              </span>
-              {entry.ref && <span className="fc-tile-ref">{entry.ref}</span>}
-              <span className="fc-tile-title">{entry.title}</span>
-              <span className="fc-tile-meta">{metaOf(entry)}</span>
-            </button>
+            <div key={entry.id} className="fc-tile-wrap" {...entryDragProps(entry)}>
+              {selectBox(entry)}
+              <button
+                className={`fc-tile${entry.page && entry.page.id === openId ? ' on' : ''}`}
+                style={{ animationDelay: `${Math.min(i, 14) * 22}ms` }}
+                title={entry.ref ? `${entry.ref} ${entry.title}` : entry.title}
+                onClick={() => activate(entry)}
+              >
+                <span className="fc-tile-art">
+                  {entry.kind === 'file' ? <DocArt size={80} kind={entryKind(entry)} /> : <FolderArt size={96} />}
+                </span>
+                {entry.ref && <span className="fc-tile-ref">{entry.ref}</span>}
+                <span className="fc-tile-title">{entry.title}</span>
+                <span className="fc-tile-meta">{metaOf(entry)}</span>
+              </button>
+            </div>
           ))}
         </div>
       )}
