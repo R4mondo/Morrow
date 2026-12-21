@@ -59,6 +59,8 @@ import {
   pageByTitle,
   propLabel,
   rowsOfTitle,
+  trashConcealed,
+  trashRowLabel,
   trashedRoots,
 } from './data';
 import type { FileNode, Screen } from './data';
@@ -1319,7 +1321,14 @@ export function Shell({ webDemo }: ShellProps) {
     guardedEdit(() => {
       const r = run({ type: 'page.restore', id: page.id });
       if (r.ok)
-        record('edit', logSummary(page, `Restored "${displayTitle(page)}" from trash`, (level) => `Restored a page from trash (title withheld at level ${level})`));
+        record(
+          'edit',
+          // patrol 1611: a locked/archived root's title stays out
+          // of the log whatever its stamp claims
+          trashConcealed(state, page, getSession().unreadable)
+            ? `Restored a ${trashRowLabel(state, page, getSession().unreadable).toLowerCase()} from trash (title withheld)`
+            : logSummary(page, `Restored "${displayTitle(page)}" from trash`, (level) => `Restored a page from trash (title withheld at level ${level})`),
+        );
     });
   // first visit: folders start open so the evidence is visible, then the
   // user's own expand/collapse choices persist
@@ -2187,9 +2196,9 @@ export function Shell({ webDemo }: ShellProps) {
               <div className="whoop-canvases">
                 {trashRoots.map((page) => (
                   <div key={page.id} className="whoop-canvas-row">
-                    <span>{displayTitle(page)}</span>
+                    <span>{trashRowLabel(state, page, getSession().unreadable)}</span>
                     <button
-                      aria-label={`Restore ${displayTitle(page)}`}
+                      aria-label={`Restore ${trashRowLabel(state, page, getSession().unreadable)}`}
                       title="Restore from trash"
                       onClick={() => restoreTrashed(page)}
                     >

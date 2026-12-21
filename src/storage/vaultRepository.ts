@@ -1068,22 +1068,57 @@ export class VaultRepository implements WorkspaceRepository {
     const read = page?.kind === 'canvas' ? null : readPageText(text);
     const doc = page?.kind === 'canvas' ? safeCanvas(text) : markdownToDoc(read!.body);
     if (!doc) return;
+    // patrol 1152 P1 + 1611 audit: stamp from the disk text, extra
+    // included — a kept disk version judged by memory's stamps
+    // could quote at the wrong level. The audit found the fallback
+    // still doing exactly that: a canvas page (no frontmatter read)
+    // and a broken-frontmatter file both kept external wording
+    // under the memory stamp, and a disk stamp claiming below the
+    // page's own level was trusted unreviewed (the applyExternal
+    // downgrade guard never sees this path). Fail closed: the
+    // kept version's stamp is the higher of the disk claim and the
+    // page's current level (unmarked = L3), written as an l-tag —
+    // tags are stamp-only, restore never writes them back. Canvas
+    // and unreadable frontmatter have no disk claim at all: L3.
+    const stampRank = (extra: Record<string, unknown>, tags: string[]): number | null => {
+      let best: number | null = null;
+      const consider = (rank: number) => {
+        if (best === null || rank > best) best = rank;
+      };
+      for (const [key, value] of Object.entries(extra)) {
+        if (key.toLowerCase() !== 'classification') continue;
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          if (entry === null || entry === undefined) continue;
+          const raw = String(entry).trim().toUpperCase();
+          if (!raw) continue;
+          consider(/^L[0-3]$/.test(raw) ? Number(raw[1]) : 3);
+        }
+      }
+      for (const tag of tags) {
+        const t = tag.trim().toLowerCase().replace(/^#/, '');
+        if (/^l[0-3]$/.test(t)) consider(Number(t[1]));
+      }
+      return best;
+    };
+    const disk = read && !read.error ? { extra: read.extra, tags: read.tags } : null;
+    const base = disk ?? (page ? { extra: page.extra, tags: page.tags } : null);
+    const pageRank = page ? (stampRank(page.extra, page.tags) ?? 3) : 0;
+    const diskRank = disk ? stampRank(disk.extra, disk.tags) : null;
+    const finalRank = disk ? Math.max(diskRank ?? 3, pageRank) : 3;
+    const tags = base ? [...base.tags] : [];
+    if (!tags.some((tag) => tag.trim().toLowerCase().replace(/^#/, '') === `l${finalRank}`))
+      tags.push(`l${finalRank}`);
     const snapshot: Snapshot = {
       id: this.newId(),
       pageId,
-      title: page?.title ?? '',
+      // the title as the file on disk had it, judged at the stamp
+      // above; memory's title only when the disk text had none
+      title: read && !read.error && read.title ? read.title : (page?.title ?? ''),
       doc,
       createdAt: Date.now(),
       // the cover as the file on disk had it, not as memory last saw it
       cover: read && !read.error ? read.cover : (page?.cover ?? null),
-      // patrol 1152 P1: stamp from the disk text, extra included —
-      // a kept disk version judged by memory's stamps could quote
-      // at the wrong level
-      ...(read && !read.error
-        ? { extra: read.extra, tags: read.tags }
-        : page
-          ? { extra: page.extra, tags: page.tags }
-          : {}),
+      ...(base ? { extra: base.extra, tags } : { tags }),
     };
     const op = await this.historyOp(snapshot);
     if (op) await this.bridge.apply([op]);

@@ -43,6 +43,38 @@ export const trashedRoots = (s: WorkspaceState): PageMeta[] =>
     return true;
   });
 
+// patrol 1611: the trash list named locked and archived roots in
+// plain text (and the restore log quoted them at their stamp,
+// explicit L1 included). A root that is encrypted/unreadable, or
+// archived itself or under an archived ancestor, is concealed:
+// the row and the log line carry a generic label only. Restore
+// itself stays available — masking is about naming, not access.
+export const trashConcealed = (
+  s: WorkspaceState,
+  page: PageMeta,
+  unreadable: ReadonlySet<string>,
+): boolean => {
+  if (page.encrypted || unreadable.has(page.id)) return true;
+  let cur: PageMeta | undefined = page;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.id)) {
+    if (cur.archivedAt !== null) return true;
+    seen.add(cur.id);
+    cur = cur.parentId ? s.pages[cur.parentId] : undefined;
+  }
+  return false;
+};
+
+export const trashRowLabel = (
+  s: WorkspaceState,
+  page: PageMeta,
+  unreadable: ReadonlySet<string>,
+): string => {
+  if (page.encrypted || unreadable.has(page.id)) return 'Locked page';
+  if (trashConcealed(s, page, unreadable)) return 'Archived page';
+  return displayTitle(page);
+};
+
 export const pageByTitle = (s: WorkspaceState, title: string): PageMeta | undefined =>
   livePages(s).find((p) => displayTitle(p).toLowerCase() === title.toLowerCase());
 

@@ -11,18 +11,23 @@
 // seal keeps it closed if that ever changes.)
 import type { DesktopVaultApi } from './desktop';
 
-let sealed = false;
+// patrol 1612 P2: switchVault and copyVaultFrom can be in their
+// select windows at once; a bare boolean let the first failure's
+// unseal lift the other's seal. Reference-counted: each entry
+// seals once and unseals once on failure, success reloads into a
+// fresh context. A stray unseal floors at zero.
+let sealCount = 0;
 
 export function sealVaultIo(): void {
-  sealed = true;
+  sealCount++;
 }
 
 export function unsealVaultIo(): void {
-  sealed = false;
+  sealCount = Math.max(0, sealCount - 1);
 }
 
 export function vaultIoSealed(): boolean {
-  return sealed;
+  return sealCount > 0;
 }
 
 const refuse = (): never => {
@@ -64,7 +69,7 @@ export function gatedVaultApi(api: DesktopVaultApi): DesktopVaultApi {
     const original = (api as unknown as Record<string, unknown>)[name];
     if (typeof original !== 'function') continue;
     gated[name] = async (...args: unknown[]) => {
-      if (sealed) refuse();
+      if (sealCount > 0) refuse();
       return (original as (...a: unknown[]) => unknown).apply(api, args);
     };
   }

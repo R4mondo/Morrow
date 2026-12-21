@@ -72,7 +72,9 @@ describe('S10 custom CSS trust is per vault', () => {
     // foreign sheet and silently revoked Untrust; trust is now
     // only the explicit Settings action
     const src = read('../app/customCss.ts');
-    expect(src).toMatch(/customCssTrusted\(localStorage, getSession\(\)\.location\)/);
+    // patrol 1611: the session is captured before the async read,
+    // so the trust check names the captured session's location
+    expect(src).toMatch(/customCssTrusted\(localStorage, session\.location\)/);
     const save = src.slice(src.indexOf('export async function saveCustomCss'));
     expect(save.slice(0, save.indexOf('\n}'))).not.toMatch(/trustCustomCss\(/);
   });

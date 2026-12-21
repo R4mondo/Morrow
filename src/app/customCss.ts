@@ -173,24 +173,37 @@ function apply(rawText: string): void {
   }
 }
 
+// patrol 1611: loads race across a vault switch — the previous
+// vault's slow read landing after the new vault's load applied the
+// old sheet under the new vault's trust and QuickCapture scope.
+// Each load captures its session and a generation; a load that is
+// no longer the latest, or whose session is no longer current,
+// drops its result untouched (the newer load owns css and copy).
+let loadGeneration = 0;
+
 export async function loadCustomCss(): Promise<void> {
+  const generation = ++loadGeneration;
+  const session = getSession();
   // patrol 1322 P2: stamp this vault's scope and drop the previous
   // vault's QuickCapture copy synchronously, before the async read
   try {
-    localStorage.setItem(CUSTOM_CSS_SCOPE_KEY, vaultScope(getSession().location));
+    localStorage.setItem(CUSTOM_CSS_SCOPE_KEY, vaultScope(session.location));
     localStorage.removeItem(CUSTOM_CSS_KEY);
   } catch {
     // storage unavailable: the copy simply never verifies
   }
+  let loaded: string;
   try {
-    css = ((await getSession().readMeta(FILE)) ?? '').slice(0, MAX_LENGTH);
+    loaded = ((await session.readMeta(FILE)) ?? '').slice(0, MAX_LENGTH);
   } catch {
-    css = '';
+    loaded = '';
   }
+  if (generation !== loadGeneration || getSession() !== session) return;
+  css = loaded;
   // S10: untrusted vault CSS is readable in Settings but not applied
   const trusted = (() => {
     try {
-      return customCssTrusted(localStorage, getSession().location);
+      return customCssTrusted(localStorage, session.location);
     } catch {
       return false;
     }
@@ -200,6 +213,10 @@ export async function loadCustomCss(): Promise<void> {
 }
 
 export async function saveCustomCss(text: string): Promise<void> {
+  // patrol 1611: capture the session up front — resolving it at the
+  // write below could land this vault's sheet in the next vault's
+  // style.css after a switch mid-save
+  const session = getSession();
   css = text.slice(0, MAX_LENGTH);
   // 1352 P1: saving is not trusting — editing one character of a
   // foreign vault's CSS and saving used to trust the whole sheet,
@@ -209,14 +226,14 @@ export async function saveCustomCss(text: string): Promise<void> {
   // saved being non-empty) is what applies it.
   const trusted = (() => {
     try {
-      return customCssTrusted(localStorage, getSession().location);
+      return customCssTrusted(localStorage, session.location);
     } catch {
       return false;
     }
   })();
   if (trusted) apply(css);
   for (const listener of listeners) listener();
-  await getSession().writeMeta(FILE, css);
+  await session.writeMeta(FILE, css);
 }
 
 export function previewCustomCss(text: string): void {
