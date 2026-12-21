@@ -189,6 +189,35 @@ export function rowsOf(state: WorkspaceState, databaseId: PageId): PageMeta[] {
   return childrenOf(state.pages, databaseId);
 }
 
+// S6: a locked row (encrypted and locked, or unreadable) keeps its
+// retained title/values in memory when it was locked in-session.
+// Database views render rows as given, so the view layer masks
+// locked rows at the source: identity and order stay (the row can
+// still be opened to its unlock screen), title/values/extra/tags/
+// icon/cover do not — and view filters, sorts and groups then run
+// over the masked row, so they cannot oracle its values. An
+// unlocked encrypted row is not in the unreadable set and renders
+// normally.
+export function concealLockedRows(
+  rows: PageMeta[],
+  unreadable: ReadonlySet<PageId>,
+): PageMeta[] {
+  if (unreadable.size === 0) return rows;
+  return rows.map((row) =>
+    unreadable.has(row.id)
+      ? {
+          ...row,
+          title: '',
+          properties: {},
+          extra: {},
+          tags: [],
+          icon: null,
+          cover: null,
+        }
+      : row,
+  );
+}
+
 export function findDatabaseOf(state: WorkspaceState, page: PageMeta): PageMeta | null {
   const parent = page.parentId ? state.pages[page.parentId] : undefined;
   return parent?.kind === 'database' && parent.database ? parent : null;

@@ -132,9 +132,10 @@ describe('slice3 P0-2 locked/encrypted-exclusive attachments are not shown or op
     );
     const cover = read('src/app/components/Cover.tsx');
     expect(cover).toMatch(/isConcealedFile\(/);
-    // the plaintext boundary is said out loud, not implied away
+    // S5: attachment bytes are encrypted with the page, older
+    // ones included — the wording says so, not the old boundary
     expect(read('src/app/i18n/locales/en.ts')).toMatch(
-      /attachments[^']*not encrypted|not encrypted[^']*attachments/i,
+      /attachments are encrypted with the page, including older ones/i,
     );
   });
 });

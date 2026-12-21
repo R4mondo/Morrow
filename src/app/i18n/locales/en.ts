@@ -1395,7 +1395,7 @@ export const en = {
     notUsed: 'Not used in any page',
     locked: 'Locked attachment',
     lockedBody:
-      'Hidden while an encrypted page is locked or a page cannot be read. Attachments added while a page is encrypted are encrypted too; older attachments are not encrypted.',
+      'Hidden while an encrypted page is locked or a page cannot be read. Attachments are encrypted with the page, including older ones.',
     usedByVersion: 'Used by a page version',
     inTrash: 'in the trash',
     delete: 'Delete file',

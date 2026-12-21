@@ -126,7 +126,7 @@ export function pageMenuEntries(pageId: PageId, rename: () => void): MenuEntry[]
       icon: Network,
       onSelect: () => navigate({ name: 'graph', focus: pageId }),
     },
-    ...(page.kind === 'page'
+    ...(page.kind === 'page' && !page.encrypted && !getSession().unreadable.has(pageId)
       ? [
           {
             label: t('pageMenu.saveAsTemplate'),

@@ -104,12 +104,11 @@ describe('wave55 database table rows: UI unencoded (registered), publish leak fi
     expect(site.files.map((f) => f.path)).not.toContain('acme.html');
   });
 
-  it('no exclusion encoded in the table UI; markers diverge, edits guard-refused with feedback', () => {
+  it('S6: locked rows are concealed at the table source; edits guard-refused with feedback', () => {
     const view = read('src/app/components/database/DatabaseView.tsx');
-    // the only encrypted/unreadable consults in the whole view are
-    // exportIcs (wave47/48) — derivation and rendering have none
-    expect(view.match(/unreadable/g)).toHaveLength(3);
-    expect(view).toMatch(/const allRows = useMemo\(\(\) => rowsOf\(state, page\.id\)/);
+    // S6 superseded the registered unencoded shape: allRows masks
+    // locked rows before any sub-view, filter, sort or aggregate
+    expect(view).toMatch(/concealLockedRows\(rowsOf\(state, page\.id\), getSession\(\)\.unreadable\)/);
     expect(view).toMatch(/visibleRows\(allRows, view, database\)/);
     // every sub-view consumes the same rows; toolbar/suggestion allRows
     for (const sub of ['DashboardView', 'CalendarView', 'TimelineView', 'Grouped'])

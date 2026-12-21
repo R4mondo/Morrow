@@ -144,16 +144,16 @@ describe('wave53 template list UI (registered, not fixed)', () => {
     // wave44 use-layer guards: every template entrance refuses an
     // unreadable source, daily falls back to a plain note
     expect(operations).toMatch(
-      /found && !getSession\(\)\.unreadable\.has\(found\.id\) \? found : null/,
+      /found && !templateSourceRefused\(found\.id\) \? found : null/,
     );
     expect(operations).toMatch(
-      /export function applyTemplateTo[\s\S]*?unreadable\.has\(templateId\)\) return false/,
+      /export function applyTemplateTo[\s\S]*?templateSourceRefused\(templateId\)\) return false/,
     );
     expect(operations).toMatch(
-      /export function createFromTemplate[\s\S]*?unreadable\.has\(templateId\)\) return null/,
+      /export function createFromTemplate[\s\S]*?templateSourceRefused\(templateId\)\) return null/,
     );
     expect(operations).toMatch(
-      /unreadable\.has\(templateId\) \|\| getSession\(\)\.unreadable\.has\(dbId\)/,
+      /templateSourceRefused\(templateId\) \|\| getSession\(\)\.unreadable\.has\(dbId\)/,
     );
     // content aggregation encodes the both-classes exclusion the
     // list never encoded (wave47/48): tasks and tags skip encrypted

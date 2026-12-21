@@ -38,6 +38,7 @@ import {
   subGroups,
   moveGroup,
   propType,
+  concealLockedRows,
   rowsOf,
   TITLE_PROP,
   moveKey,
@@ -134,7 +135,14 @@ export function DatabaseView({
     ownViews[0] ??
     database.views[0] ??
     null;
-  const allRows = useMemo(() => rowsOf(state, page.id), [state, page.id]);
+  // S6: locked rows render concealed in every view (table, board,
+  // calendar, timeline, dashboard, embedded) — masking at the
+  // source also keeps view filters/sorts/groups from oracling
+  // their retained values
+  const allRows = useMemo(
+    () => concealLockedRows(rowsOf(state, page.id), getSession().unreadable),
+    [state, page.id],
+  );
   const rows = useMemo(
     () => (view ? visibleRows(allRows, view, database) : allRows),
     [allRows, view, database],
@@ -173,6 +181,11 @@ export function DatabaseView({
     [view?.type, editable, rows, selected],
   );
 
+  // S6: a locked database renders nothing of its schema or rows,
+  // embedded in another page included — the retained definition
+  // must not bypass the page's own lock screen
+  if (getSession().unreadable.has(page.id))
+    return <p className="muted small">{t('encrypt.lockedHint')}</p>;
   if (!view) return null;
   // properties in the order of the view's columns, for cards and lists as well as the table
   const visible = viewColumns(view, database.properties).filter(

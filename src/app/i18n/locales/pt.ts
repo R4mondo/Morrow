@@ -1403,7 +1403,7 @@ export const pt: TranslationSchema = {
     notUsed: 'Não usado em nenhuma página',
     locked: 'Anexo bloqueado',
     lockedBody:
-      'Oculto enquanto uma página criptografada está bloqueada ou uma página não pode ser lida. Anexos adicionados enquanto uma página está criptografada também são criptografados; anexos antigos não são criptografados.',
+      'Oculto enquanto uma página criptografada está bloqueada ou uma página não pode ser lida. Os anexos de uma página são criptografados com ela, inclusive os antigos.',
     usedByVersion: 'Usado por uma versão da página',
     inTrash: 'na lixeira',
     delete: 'Excluir arquivo',

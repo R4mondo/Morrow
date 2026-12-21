@@ -1401,7 +1401,7 @@ export const es: TranslationSchema = {
     notUsed: 'No se usa en ninguna página',
     locked: 'Adjunto bloqueado',
     lockedBody:
-      'Oculto mientras una página cifrada está bloqueada o una página no se puede leer. Los adjuntos añadidos mientras una página está cifrada también se cifran; los adjuntos antiguos no están cifrados.',
+      'Oculto mientras una página cifrada está bloqueada o una página no se puede leer. Los adjuntos de una página se cifran con ella, incluidos los antiguos.',
     usedByVersion: 'Usado por una versión de página',
     inTrash: 'en la papelera',
     delete: 'Eliminar archivo',
