@@ -2923,6 +2923,129 @@
     "error": false,
     "peer": false
    }
+  },
+  {
+   "id": "proto-dup-case-empty",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1852: TS parseSimple never creates an own __proto__ property, so the duplicate check never fires and eligibility holds; shadow must exempt __proto__ from its dup check or it falls to the merge and revives the L0 fail-open shape"
+  },
+  {
+   "id": "proto-dup-synthetic-ft",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "proto-dup-claim",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "hex-bare-synthetic-ft",
+   "family": "patrol1852",
+   "text": "---\nx: 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1852: TS plainScalar bails on /^[-+]?0[xXoO]/ with no length condition, so bare 0x leaves parseSimple and the merge requires all synthetic true"
+  },
+  {
+   "id": "octal-bare-claim",
+   "family": "patrol1852",
+   "text": "---\nx: -0o\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "hex-bare-case-empty",
+   "family": "patrol1852",
+   "text": "---\nx: +0X\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "bare +0X bails parseSimple, so the merge-path L0 accumulator quirk applies (awaiting Raymond with dup-empty-class)"
   }
  ]
 }

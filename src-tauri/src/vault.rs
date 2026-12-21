@@ -2217,7 +2217,9 @@ fn shadow_plain_scalar(text: &str, in_list: bool) -> Option<bool> {
         return None;
     }
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
-    if unsigned.len() > 2
+    // patrol 1852: TS plainScalar bails on /^[-+]?0[xXoO]/ with no
+    // length condition — bare 0x/0o also leave parseSimple
+    if unsigned.len() >= 2
         && unsigned.starts_with('0')
         && matches!(unsigned.as_bytes()[1], b'x' | b'X' | b'o' | b'O')
     {
@@ -2274,7 +2276,14 @@ fn shadow_parse_simple(yaml: &str) -> bool {
         {
             return false;
         }
-        if !keys.insert(key) {
+        // patrol 1852: TS parseSimple assigns into a plain object, so
+        // '__proto__' never becomes an own property and its duplicate
+        // check (hasOwn) never fires — eligibility holds however many
+        // __proto__ lines there are. Mirror that host quirk exactly;
+        // treating it as a duplicate drops to the merge path and
+        // revives the case-dup-empty L0 fail-open shape. (Do not
+        // "fix" the TS side instead: that pushes TS to the merge.)
+        if key != "__proto__" && !keys.insert(key) {
             return false;
         }
         let after = &line[colon + 1..];

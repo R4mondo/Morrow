@@ -124,6 +124,7 @@ describe('yaml stamp corpus (TS end)', () => {
         'crlf-case-dup-empty',
         'dup-empty-class',
         'flow-mapping-l1',
+        'hex-bare-case-empty',
         'indented-top-l1',
         'merge-defined',
         'merge-seq',
