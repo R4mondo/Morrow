@@ -228,6 +228,11 @@ export function CropDialog({
       if (!blob) throw new Error('encode');
       const base = stored.meta.name.replace(/\.[^.]+$/, '') || 'image';
       const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1];
+      // patrol 1503 P2: locked during getFile/encode — refuse
+      // before storeFiles writes an orphan attachment (and its
+      // import record) into the vault; the post-store recheck
+      // below still covers locking during the store itself
+      if (editor.isDestroyed || !editor.isEditable) throw new Error('locked');
       const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })], pageId ?? null);
       if (!meta || editor.isDestroyed || !editor.isEditable) throw new Error('store');
       const live = editor.state.doc.nodeAt(pos);

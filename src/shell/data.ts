@@ -106,7 +106,21 @@ export function docAttrText(
       // wording carrier-invisible. Deep-scan every string value in
       // every card/edge, bounded so a hostile canvas cannot make
       // the scan unbounded.
+      // patrol 1503 P1: the budget counts bytes collected, not
+      // entries visited — 20k 1KB key names collected 20MB into
+      // parts before the entry budget tripped, and one 1MB key
+      // entered whole with no overflow at all. Charge key/string
+      // length before pushing; over budget signals overflow
+      // (carrier fails closed) and the text stays out of parts.
       let budget = 20000;
+      const charge = (text: string): boolean => {
+        budget -= text.length + 1;
+        if (budget < 0) {
+          if (overflow) overflow.value = true;
+          return false;
+        }
+        return true;
+      };
       const deep = (value: unknown, depth: number): void => {
         if (budget-- <= 0 || depth > 8) {
           // unscanned remainder could be quoted verbatim: signal,
@@ -115,9 +129,15 @@ export function docAttrText(
           return;
         }
         if (typeof value === 'string') {
-          if (value.trim()) parts.push(revisionPlainText(value));
+          if (value.trim() && charge(value)) parts.push(revisionPlainText(value));
         } else if (Array.isArray(value)) {
-          for (const item of value) deep(item, depth + 1);
+          for (const item of value) {
+            if (budget <= 0) {
+              if (overflow) overflow.value = true;
+              return;
+            }
+            deep(item, depth + 1);
+          }
         } else if (value && typeof value === 'object') {
           // wording can sit in a key name as well as a value;
           // patrol 1422 P2: once the budget is spent overflow is
@@ -128,7 +148,7 @@ export function docAttrText(
               if (overflow) overflow.value = true;
               return;
             }
-            if (key.trim()) parts.push(revisionPlainText(key));
+            if (key.trim() && charge(key)) parts.push(revisionPlainText(key));
             deep(item, depth + 1);
           }
         }

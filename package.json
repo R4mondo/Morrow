@@ -65,6 +65,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "d3-force": "^3.0.0",
     "emojibase-data": "^17.0.0",
+    "entities": "^8.0.0",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fake-indexeddb": "^6.2.5",

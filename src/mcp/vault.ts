@@ -1,3 +1,4 @@
+import { decodeHTML, decodeHTMLAttribute } from 'entities';
 import MarkdownIt from 'markdown-it';
 import { appDataDir, isMcpConfigEnabled } from './config';
 import { assembledLevel, effectiveLevel, vaultIsSynthetic } from '../shell/ai';
@@ -302,9 +303,11 @@ export class McpVaultManager {
   public scrubHiddenLinks(markdown: string): string {
     // E1 (1232) + F1 (1252) + F1 (1312): judge a link by its decoded
     // target and its label's text content, never by spelling variants
-    // of the hidden name. Decoding is the renderer's own
-    // (markdown-it unescapeAll: every named/numeric entity and
-    // backslash escape), labels are read as text (HTML tags,
+    // of the hidden name. Attribute/dest decoding is HTML attribute
+    // semantics (patrol 1503 F1: numeric references decode without
+    // a semicolon, legacy named ones stay literal against alnum/= —
+    // CommonMark unescapeAll required the semicolon and let
+    // refres&#104 through), labels are read as text (HTML tags,
     // emphasis, brackets and zero-width splits removed), and inline
     // links are found by bracket balancing, so nesting depth does
     // not matter. %-encoding, paths, backslashes, query/fragment,
@@ -322,11 +325,16 @@ export class McpVaultManager {
         if (name.trim()) hidden.add(name.trim().normalize('NFKC').toLowerCase());
     }
     if (hidden.size === 0) return markdown;
-    const unescape = new MarkdownIt().utils.unescapeAll;
+    const utils = new MarkdownIt().utils;
+    const unescape = utils.unescapeAll;
+    // single pass: HTML attribute entities first, then markdown
+    // backslash escapes only — re-running entity decoding would
+    // double-decode &amp;#104; into a refresh the browser never sees
+    const decodeAttr = (value: string): string => utils.unescapeMd(decodeHTMLAttribute(value));
     const normalize = (target: string): string => {
       // browsers strip tab/LF/CR out of URLs before resolving them;
       // CSS escapes decode in style url() (Sec\72 et is Secret)
-      let value = unescape(target.trim())
+      let value = decodeAttr(target.trim())
         .replace(/[\t\n\r]/g, '')
         .replace(/[\p{Cf}\u034f\ufe00-\ufe0f\u{E0100}-\u{E01EF}]/gu, '')
         .replace(/^<|>$/g, '')
@@ -360,16 +368,22 @@ export class McpVaultManager {
     // the invisible set is a character class (format chars,
     // combining grapheme joiner, variation selectors), not a list
     // of the five codepoints last round happened to name
-    const labelText = (text: string): string =>
-      unescape(text)
+    const makeLabelText =
+      (decode: (text: string) => string) =>
+      (text: string): string =>
+        decode(text)
         .replace(/<!--[\s\S]*?-->/g, '')
         .replace(/<\/?[a-zA-Z][^>"']*(?:"[^"]*"|'[^']*')[^>]*>/g, '')
         .replace(/<[^>]*>/g, '')
         .replace(/[*_`~[\]]/g, '')
         .replace(/[\p{Cf}\u034f\ufe00-\ufe0f\u{E0100}-\u{E01EF}]/gu, '')
-        .trim()
-        .normalize('NFKC')
-        .toLowerCase();
+          .trim()
+          .normalize('NFKC')
+          .toLowerCase();
+    // markdown labels decode as CommonMark; an HTML anchor's label
+    // is HTML text, where Sec&#114et renders as Secret (1503)
+    const labelText = makeLabelText(unescape);
+    const htmlLabelText = makeLabelText(decodeHTML);
     const label = (text: string) => {
       const plain = labelText(text);
       return [...hidden].some((name) => plain === name || plain.includes(name)) ? 'withheld' : text;
@@ -435,10 +449,18 @@ export class McpVaultManager {
     // meta refresh, style @import, param), withhold the whole body
     // rather than leak. Plain prose mentions are not dests and stay.
     if (
-      this.parserAuditLeaks(out, isHidden, (renderedText) => {
-        const plain = labelText(renderedText);
-        return [...hidden].some((name) => plain === name || plain.includes(name));
-      })
+      this.parserAuditLeaks(
+        out,
+        isHidden,
+        (renderedText) => {
+          const plain = labelText(renderedText);
+          return [...hidden].some((name) => plain === name || plain.includes(name));
+        },
+        (renderedText) => {
+          const plain = htmlLabelText(renderedText);
+          return [...hidden].some((name) => plain === name || plain.includes(name));
+        },
+      )
     )
       return '[withheld: this page links to material that cannot be disclosed over MCP]';
     return out;
@@ -464,9 +486,13 @@ export class McpVaultManager {
     markdown: string,
     isHidden: (target: string) => boolean,
     hiddenLabel: (renderedText: string) => boolean,
+    htmlHiddenLabel: (renderedText: string) => boolean,
   ): boolean {
     const md = new MarkdownIt({ html: true });
-    const unescape = md.utils.unescapeAll;
+    // patrol 1503 F1: HTML attribute entity semantics, single pass
+    // (see scrubHiddenLinks decodeAttr)
+    const decodeAttr = (value: string): string =>
+      md.utils.unescapeMd(decodeHTMLAttribute(value));
     const env: { references?: Record<string, { href: string; title: string }> } = {};
     const tokens = md.parse(markdown, env);
     for (const ref of Object.values(env.references ?? {}))
@@ -482,6 +508,10 @@ export class McpVaultManager {
     // whitespace first judged two harmless halves
     const cssUnescape = (css: string): string =>
       css
+        // patrol 1503: CSS input preprocessing folds FF/CR/CRLF to
+        // LF first, so a string continuation \<FF> deletes like
+        // \<LF> instead of leaving FF as a token separator
+        .replace(/\r\n?|\f/g, '\n')
         .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[\s])?/g, (_whole, hex: string) => {
           const code = parseInt(hex, 16);
           return code === 0 || code > 0x10ffff ? '\uFFFD' : String.fromCodePoint(code);
@@ -504,15 +534,16 @@ export class McpVaultManager {
       if (TEXT_ATTRS.has(attr) && !(tag === 'param' && attr === 'value')) return false;
       // patrol 1422 F1: the browser entity-decodes the attribute
       // value before CSS/meta parsing (&quot; is a quote by then,
-      // refres&#104; is refresh) — judge the decoded value
-      const value = unescape(rawValue);
+      // refres&#104; is refresh) — judge the decoded value, with
+      // HTML attribute semantics (1503: refres&#104 too)
+      const value = decodeAttr(rawValue);
       if (attr === 'style') return cssLeaks(value);
       // a value that decodes to markup is a nested document (srcdoc)
-      if (value.includes('<') && htmlLeaks(value)) return true;
+      if (value.includes('<') && htmlLeaks(value, [])) return true;
       if (
         tag === 'meta' &&
         attr === 'content' &&
-        unescape(attrs.get('http-equiv') ?? '').trim().toLowerCase() === 'refresh'
+        decodeAttr(attrs.get('http-equiv') ?? '').trim().toLowerCase() === 'refresh'
       ) {
         // HTML spec: after the delay and its ; or , separator the
         // rest is the target, with or without a url= prefix
@@ -530,11 +561,27 @@ export class McpVaultManager {
           : [value, ...value.split(/[\s;,]+/)];
       return candidates.some((c) => c && isHidden(c));
     };
-    const htmlLeaks = (html: string): boolean => {
+    // patrol 1503: an HTML anchor whose dest was scrubbed to
+    // withheld still leaks through its label text, the markdown
+    // link口径 — track open anchors across tokens (markdown-it
+    // splits <a>, label, </a>) and judge the label at the close
+    // (or at end of input for an unclosed anchor). An open dest
+    // with the same label is own wording and stays.
+    type Anchor = { href: string; text: string };
+    const anchors: Anchor[] = [];
+    const anchorLeaks = (stack: Anchor[]): boolean =>
+      stack.some((anchor) => anchor.href === 'withheld' && htmlHiddenLabel(anchor.text));
+    const htmlLeaks = (html: string, stack: Anchor[] = anchors): boolean => {
       let i = 0;
       while (i < html.length) {
         const open = html.indexOf('<', i);
-        if (open === -1) return false;
+        if (open === -1) {
+          if (stack.length) stack[stack.length - 1]!.text += html.slice(i);
+          // a nested document (srcdoc) ends here; the top-level
+          // stack is judged after the token walk
+          return stack === anchors ? false : anchorLeaks(stack);
+        }
+        if (stack.length && open > i) stack[stack.length - 1]!.text += html.slice(i, open);
         if (html.startsWith('<!--', open)) {
           const close = html.indexOf('-->', open + 4);
           i = close === -1 ? html.length : close + 3;
@@ -571,6 +618,18 @@ export class McpVaultManager {
         }
         for (const [attr, value] of attrs)
           if (attrLeaks(tag, attr, value, attrs)) return true;
+        if (tag === 'a') {
+          if (html.startsWith('</', open)) {
+            const anchor = stack.pop();
+            if (anchor && anchor.href === 'withheld' && htmlHiddenLabel(anchor.text))
+              return true;
+          } else {
+            stack.push({
+              href: decodeAttr(attrs.get('href') ?? '').trim(),
+              text: '',
+            });
+          }
+        }
         i = j + 1;
         if (tag === 'style' && !html.startsWith('</', open)) {
           const close = html.toLowerCase().indexOf('</style', i);
@@ -579,7 +638,7 @@ export class McpVaultManager {
           i = close === -1 ? html.length : close;
         }
       }
-      return false;
+      return stack === anchors ? false : anchorLeaks(stack);
     };
     type Token = (typeof tokens)[number];
     // rendered label text of the link/image being walked: a label
@@ -593,6 +652,12 @@ export class McpVaultManager {
           labelStack.length
         )
           labelStack[labelStack.length - 1]![1] += token.content;
+        if (
+          anchors.length &&
+          (token.type === 'code_inline' ||
+            (token.type === 'text' && !token.content.includes('<')))
+        )
+          anchors[anchors.length - 1]!.text += token.content;
         if (token.type === 'link_open') {
           const href = String(token.attrGet('href') ?? '');
           if (isHidden(href)) return true;
@@ -606,6 +671,7 @@ export class McpVaultManager {
           const alt = (token.children ?? []).map((child) => child.content).join('');
           if (src === 'withheld' && hiddenLabel(alt)) return true;
           if (labelStack.length) labelStack[labelStack.length - 1]![1] += alt;
+          if (anchors.length) anchors[anchors.length - 1]!.text += alt;
         } else if (
           (token.type === 'html_inline' ||
             token.type === 'html_block' ||
@@ -623,7 +689,7 @@ export class McpVaultManager {
       }
       return false;
     };
-    return walk(tokens, []);
+    return walk(tokens, []) || anchorLeaks(anchors);
   }
 
   /**
