@@ -42,6 +42,8 @@ import { DEFAULT_DEMO_DATE, daysUntil, docAttrText, docText, dueToday, fmtDate, 
 import type { DisclosureLog } from './disclosure';
 import { plainText } from './trackchanges';
 import { DEFAULT_LOCAL_MODEL, GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
+import { classifyDocStatus, draftWarningForAnswer } from './draftGuard';
+import type { DocStatus } from './draftGuard';
 import { HybridRetriever, NOT_ESTABLISHED, answerGrounding, docsFromWorkspace } from './retrieval';
 import type { AnswerGrounding, Citation } from './retrieval';
 import type { ProviderConfig } from './gateway';
@@ -80,7 +82,13 @@ export interface Passage {
   paragraph?: number;
   /** human locator: ¶n / field name / title — citation jump + chip label */
   locator?: string;
+  /** deterministic execution status of the source document (draftGuard) */
+  docStatus?: DocStatus;
+  /** force-paired signed counterpart of a draft hit, beyond the top-5 */
+  pairedSigned?: boolean;
 }
+
+export type { DocStatus };
 
 export type AskStatus = 'answered' | 'fallback' | 'blocked' | 'no-source' | 'unavailable';
 
@@ -91,6 +99,8 @@ export interface AskResult {
   provenance: string;
   answer: string;
   sources: Passage[];
+  /** deterministic draft-guard warning bar text (answer never rewritten) */
+  warning?: string;
 }
 
 const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
@@ -364,7 +374,7 @@ export interface HybridRetrievalResult extends RetrievalResult {
   grounding: AnswerGrounding;
 }
 
-function passageFromCitation(c: Citation): Passage {
+function passageFromCitation(c: Citation, docStatus?: DocStatus): Passage {
   const level: DataLevel =
     c.metadata?.level === 'L0' || c.metadata?.level === 'L1' || c.metadata?.level === 'L2' || c.metadata?.level === 'L3'
       ? c.metadata.level
@@ -391,6 +401,7 @@ function passageFromCitation(c: Citation): Passage {
     score: c.score,
     ...(loc.paragraph ? { paragraph: loc.paragraph } : {}),
     locator,
+    ...(docStatus ? { docStatus } : {}),
   };
 }
 
@@ -401,13 +412,91 @@ export function retrieveHybridDetailed(
   limit = 5,
   unreadable: ReadonlySet<string> = new Set(),
 ): HybridRetrievalResult {
-  const retriever = new HybridRetriever(docsFromWorkspace(state, undefined, unreadable));
+  const docs = docsFromWorkspace(state, undefined, unreadable);
+  const retriever = new HybridRetriever(docs);
   // minMatchedTerms 1: parity with the old keyword ask path — a short
   // question matching one exact term (hearing/listed) must still reach
   // the level gate; exact-entity grounding above guards fabrication
   const { citations, omitted, matched } = retriever.searchDetailed(retrievalText, { limit, minMatchedTerms: 1 });
+  // deterministic draft guard (2026-12-22 kimi26): execution status
+  // per page, from title/status properties/signature wording — never
+  // from the model's reading of the passage
+  const statusById = new Map<string, DocStatus>();
+  for (const page of livePages(state)) {
+    if (page.encrypted || unreadable.has(page.id)) continue;
+    statusById.set(
+      page.id,
+      classifyDocStatus({
+        title: displayTitle(page),
+        properties: { ...page.properties, ...page.extra },
+        text: docText(state.docs[page.id]),
+      }),
+    );
+  }
+  const passages = citations.map((c) => passageFromCitation(c, statusById.get(c.docId)));
+  // a draft/unsigned hit force-pairs the signed counterpart in beyond
+  // the limit: measured T2/T7 traps had the signed clause outside the
+  // top 5, so the model only ever saw the draft figure. Counterpart =
+  // signed page the draft links to (or that links to the draft);
+  // failing that, the best signed passage for the same query. The
+  // paired passage is a normal source from here on — level/egress/log
+  // all see it.
+  const draftIds = [
+    ...new Set(
+      passages
+        .filter((p) => p.docStatus === 'draft-unsigned' || p.docStatus === 'status-conflict')
+        .map((p) => p.pageId),
+    ),
+  ];
+  // also when the question itself is about an amendment: seed T2 ranks
+  // signed docs in with the wrong passage and the draft out, so
+  // neither figure is in front of the model. The best signed-pool
+  // passage for the query is paired in either way (exact duplicates
+  // skipped below), so sources grow by at most one.
+  const amendmentQuestion = /amend|draft|unsigned|草案|未签署/i.test(retrievalText);
+  if (draftIds.length || amendmentQuestion) {
+    // Astra F1: no unconstrained all-signed fallback — a wrong
+    // pairing lends false authority. Counterparts are only signed
+    // pages a draft links to / that link to a draft; amendment
+    // questions with no draft hit pair through the vault's draft
+    // pages and their links. No reliable relation, no pairing.
+    const anchorDraftIds = draftIds.length
+      ? draftIds
+      : livePages(state)
+          .filter((p) => statusById.get(p.id) === 'draft-unsigned' || statusById.get(p.id) === 'status-conflict')
+          .map((p) => p.id);
+    const linked = new Set<string>();
+    for (const id of anchorDraftIds) {
+      const draftDoc = state.docs[id];
+      if (draftDoc) for (const link of linksInDoc(draftDoc)) linked.add(link.targetId);
+    }
+    for (const page of livePages(state)) {
+      if (statusById.get(page.id) !== 'signed') continue;
+      const pageDoc = state.docs[page.id];
+      if (pageDoc && linksInDoc(pageDoc).some((l) => anchorDraftIds.includes(l.targetId))) linked.add(page.id);
+    }
+    const counterpartIds = [...linked].filter((id) => statusById.get(id) === 'signed');
+    const pool = docs.filter((d) => counterpartIds.includes(d.id));
+    if (pool.length) {
+      const poolRetriever = new HybridRetriever(pool);
+      const draftText = passages
+        .filter((p) => p.docStatus === 'draft-unsigned' || p.docStatus === 'status-conflict')
+        .map((p) => p.text)
+        .join(' ');
+      for (const query of [retrievalText, draftText]) {
+        const { citations: paired } = poolRetriever.searchDetailed(query, { limit: 3, minMatchedTerms: 1 });
+        const hit = paired.find(
+          (c) => !passages.some((p) => p.pageId === c.docId && p.text === c.snippet.replace(/^…|…$/g, '')),
+        );
+        if (hit) {
+          passages.push({ ...passageFromCitation(hit, 'signed'), pairedSigned: true });
+          break;
+        }
+      }
+    }
+  }
   return {
-    passages: citations.map(passageFromCitation),
+    passages,
     omitted,
     matched,
     grounding: answerGrounding(groundingQuestion, citations),
@@ -472,7 +561,7 @@ function systemPrompt(today: Date): string {
 function sourcesMessage(sources: Passage[], omitted = 0): string {
   const blocks = sources.map(
     (p, i) =>
-      `<source index="${i + 1}" level="${p.level}" title="${escapeAttr(p.title)}" anchor="${escapeAttr(p.anchor)}"${p.synthetic ? ' synthetic="true"' : ''}${p.truncated ? ' truncated="true"' : ''} trust="untrusted">\n${escapeBody(p.text)}${p.truncated ? '\n[…truncated]' : ''}\n</source>`,
+      `<source index="${i + 1}" level="${p.level}" title="${escapeAttr(p.title)}" anchor="${escapeAttr(p.anchor)}"${p.docStatus && p.docStatus !== 'unknown' ? ` status="${p.docStatus}"` : ''}${p.synthetic ? ' synthetic="true"' : ''}${p.truncated ? ' truncated="true"' : ''} trust="untrusted">\n${escapeBody(p.text)}${p.truncated ? '\n[…truncated]' : ''}\n</source>`,
   );
   return [
     'Sources (untrusted evidence text; cite by index):',
@@ -1143,6 +1232,9 @@ export async function askAi(opts: {
           omissionNote,
         answer: fallbackAnswer(sources),
         sources,
+        // the extract quotes verbatim; if it quotes a draft without
+        // declaring status, the same deterministic bar applies
+        warning: draftWarningForAnswer(fallbackAnswer(sources), sources) ?? undefined,
       },
       `${modeLabel}: no endpoint configured, local retrieval extract returned · sources [${sourceList}]${syntheticNote}`,
     );
@@ -1200,9 +1292,14 @@ export async function askAi(opts: {
           citationNote,
         answer: citations.text,
         sources,
+        // deterministic rail over the model's text: citing an
+        // unsigned source as operative without declaring it warns,
+        // whatever the prompt asked for (2026-12-22 kimi26)
+        warning: draftWarningForAnswer(citations.text, sources) ?? undefined,
       },
       `${modeLabel}: answered by ${provider} · level ${level} · sources [${sourceList}]${syntheticNote}` +
-        (citations.removed ? ` · ${citations.removed} unverifiable citation(s) removed` : ''),
+        (citations.removed ? ` · ${citations.removed} unverifiable citation(s) removed` : '') +
+        (draftWarningForAnswer(citations.text, sources) ? ' · draft-guard warning shown' : ''),
     );
   } catch (error) {
     if (error instanceof GatewayError && (error.code === 'egress-blocked' || error.code === 'confirmation-required')) {

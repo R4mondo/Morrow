@@ -1793,6 +1793,12 @@ function AiTabView({
                     </span>
                   )}
                 </div>
+                {m.result?.warning && (
+                  <p className="rp-draft-warning" role="alert">
+                    <ShieldAlert size={12} aria-hidden />
+                    <span>{m.result.warning}</span>
+                  </p>
+                )}
                 <AnswerText text={m.text} sources={m.result?.sources ?? []} onOpenDoc={onOpenDoc} />
                 {m.result && m.result.sources.length > 0 && (
                   <div className="rp-sources" aria-label="Sources">
@@ -1811,6 +1817,9 @@ function AiTabView({
                           [{n + 1}] {s.title}
                           {s.anchor !== 'properties' && ` · ${s.anchor}`}
                           {s.paragraph ? ` · ¶${s.paragraph}` : ''}
+                          {s.docStatus === 'draft-unsigned' && ' · unsigned'}
+                          {s.docStatus === 'status-conflict' && ' · status to verify'}
+                          {s.pairedSigned && ' · signed counterpart'}
                           {s.synthetic && ' · synthetic'}
                           {s.truncated && ' · truncated…'}
                           {!cited && ' · not cited'}
