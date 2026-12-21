@@ -176,6 +176,12 @@ export const PageLink = Node.create<PageLinkOptions>({
         }
         dom.href = id ? `#/page/${id}` : '#';
         dom.dataset.pageId = id ?? '';
+        // patrol 1712: the stored id, resolved or not, so the print
+        // scrub can judge a trashed id-only link whose label is the
+        // stored title. pageId stays resolved-only (tab clicks).
+        const storedId = typeof current.attrs.id === 'string' ? current.attrs.id : '';
+        if (storedId) dom.dataset.linkId = storedId;
+        else delete dom.dataset.linkId;
         // patrol 1652: print scrub keeps author alias, masks labels
         if (alias) dom.dataset.alias = '1';
         else delete dom.dataset.alias;

@@ -501,8 +501,11 @@ export function wikiLink(node: DocNode, options: SerializeOptions, inTable = fal
   // stored label, which may be the concealed page's old title
   const target =
     resolved ?? (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
+  // patrol 1712: the anchor is the concealed page's heading name —
+  // it drops with the masked target, never rides along as
+  // [[Missing page#Settlement Terms]]
   const anchor =
-    typeof node.attrs?.anchor === 'string'
+    typeof node.attrs?.anchor === 'string' && !(options.safeExport && id && !resolved)
       ? `#${options.safeExport ? inertAttr(node.attrs.anchor) : node.attrs.anchor}`
       : '';
   const alias =

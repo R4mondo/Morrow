@@ -994,7 +994,17 @@ export function applyPlainTextChangeToDoc(
     // an empty doc / single empty paragraph reads as no lines
     const flatIsBase =
       flat.length === baseLines.length && flat.every((line, i) => line === baseLines[i]);
-    const emptyBase = baseLines.length === 0 && flat.every((line) => line === '');
+    // patrol 1712: flat '' lines alone do not make an empty doc —
+    // an image/horizontalRule block also reads as '' and the splice
+    // would delete it. Every block must be an empty text block.
+    const emptyBase =
+      baseLines.length === 0 &&
+      flat.every((line) => line === '') &&
+      blocks.every(
+        (block) =>
+          (block.type === 'paragraph' || block.type === 'heading') &&
+          !(block.content ?? []).some((child) => child.type !== 'text' || child.text),
+      );
     if (flatIsBase || emptyBase) {
       let head = 0;
       while (

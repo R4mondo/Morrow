@@ -6,9 +6,15 @@
  * unreadable / trashed) still shows its stored label — every other
  * export masks it to "Missing page". Scrub those labels for the
  * print, keep author aliases and visible titles, restore after.
- * Covers editor node views (data-page-id) and embed html links
+ * Covers editor node views (data-link-id: the stored id, stamped
+ * whether or not it resolves — patrol 1712: a trashed id-only link
+ * renders its stored label with data-page-id='' and href='#', so
+ * keying on the resolved id alone skipped exactly that shape; an
+ * is-missing link with no id at all masks too) and embed html links
  * (href="#/page/<id>", no alias marker — embed html is concealed
  * at render, so a concealed label there is masked again harmlessly).
+ * href/title are stripped for the print as well, so no internal
+ * link annotation or tooltip carries the concealed id/title.
  */
 export function scrubPrintPageLinks(
   root: ParentNode,
@@ -19,15 +25,24 @@ export function scrubPrintPageLinks(
     if (el.dataset.alias) return;
     const href = el.getAttribute('href') ?? '';
     const id =
-      el.dataset.pageId || (href.startsWith('#/page/') ? href.slice('#/page/'.length) : '');
-    if (!id || titleOf(id) !== null) return;
+      el.dataset.linkId ||
+      el.dataset.pageId ||
+      (href.startsWith('#/page/') ? href.slice('#/page/'.length) : '');
+    const concealed = id ? titleOf(id) === null : el.classList.contains('is-missing');
+    if (!concealed) return;
     const original = el.textContent;
+    const originalTitle = el.getAttribute('title');
     const icon = el.querySelector('.page-link-icon');
     el.textContent = 'Missing page';
     if (icon) el.prepend(icon);
+    el.setAttribute('href', '#');
+    el.removeAttribute('title');
     restore.push(() => {
       el.textContent = original;
       if (icon) el.prepend(icon);
+      if (href) el.setAttribute('href', href);
+      else el.removeAttribute('href');
+      if (originalTitle !== null) el.setAttribute('title', originalTitle);
     });
   });
   return () => restore.forEach((undo) => undo());
