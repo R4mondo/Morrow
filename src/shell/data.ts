@@ -119,8 +119,15 @@ export function docAttrText(
         } else if (Array.isArray(value)) {
           for (const item of value) deep(item, depth + 1);
         } else if (value && typeof value === 'object') {
-          // wording can sit in a key name as well as a value
+          // wording can sit in a key name as well as a value;
+          // patrol 1422 P2: once the budget is spent overflow is
+          // already signalled — stop collecting instead of pushing
+          // every remaining key name into parts unbounded
           for (const [key, item] of Object.entries(value)) {
+            if (budget <= 0) {
+              if (overflow) overflow.value = true;
+              return;
+            }
             if (key.trim()) parts.push(revisionPlainText(key));
             deep(item, depth + 1);
           }

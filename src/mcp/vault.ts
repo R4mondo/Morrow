@@ -476,22 +476,44 @@ export class McpVaultManager {
       'placeholder', 'name', 'id', 'class', 'for', 'value', 'abbr',
       'summary', 'headers', 'aria-valuetext',
     ]);
+    // patrol 1422 F1: decode before tokenizing, the order a
+    // browser uses — a CSS escape's whitespace terminator is part
+    // of the escape (Sec\72 et.md is Secret.md), so splitting on
+    // whitespace first judged two harmless halves
+    const cssUnescape = (css: string): string =>
+      css
+        .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[\s])?/g, (_whole, hex: string) => {
+          const code = parseInt(hex, 16);
+          return code === 0 || code > 0x10ffff ? '\uFFFD' : String.fromCodePoint(code);
+        })
+        .replace(/\\\r?\n/g, '')
+        .replace(/\\(.)/g, '$1');
     const cssLeaks = (css: string): boolean => {
-      const text = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
-      const candidates = [
-        ...[...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? ''),
-        ...[...text.matchAll(/url\(\s*([^'")\s]+)\s*\)/gi)].map((m) => m[1]!),
-        ...text.split(/[\s{}():;,]+/),
-      ];
+      const raw = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+      const candidates: string[] = [];
+      for (const text of [raw, cssUnescape(raw)]) {
+        candidates.push(
+          ...[...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? ''),
+          ...[...text.matchAll(/url\(\s*([^'")\s]+)\s*\)/gi)].map((m) => m[1]!),
+          ...text.split(/[\s{}():;,]+/),
+        );
+      }
       return candidates.some((c) => c && isHidden(c));
     };
-    const attrLeaks = (tag: string, attr: string, value: string, attrs: Map<string, string>): boolean => {
-      if (attr === 'style') return cssLeaks(value);
+    const attrLeaks = (tag: string, attr: string, rawValue: string, attrs: Map<string, string>): boolean => {
       if (TEXT_ATTRS.has(attr) && !(tag === 'param' && attr === 'value')) return false;
+      // patrol 1422 F1: the browser entity-decodes the attribute
+      // value before CSS/meta parsing (&quot; is a quote by then,
+      // refres&#104; is refresh) — judge the decoded value
+      const value = unescape(rawValue);
+      if (attr === 'style') return cssLeaks(value);
       // a value that decodes to markup is a nested document (srcdoc)
-      const decoded = unescape(value);
-      if (decoded.includes('<') && htmlLeaks(decoded)) return true;
-      if (tag === 'meta' && attr === 'content' && attrs.get('http-equiv')?.toLowerCase() === 'refresh') {
+      if (value.includes('<') && htmlLeaks(value)) return true;
+      if (
+        tag === 'meta' &&
+        attr === 'content' &&
+        unescape(attrs.get('http-equiv') ?? '').trim().toLowerCase() === 'refresh'
+      ) {
         // HTML spec: after the delay and its ; or , separator the
         // rest is the target, with or without a url= prefix
         const target = value
