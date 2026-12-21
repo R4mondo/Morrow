@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { backlinksTo } from '../core/links';
+import { buildCrossRefIndex, referencedBy } from './crossRef';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
 import { getSession, getState, run, useSaveStatus, useWorkspace } from '../app/workspace';
@@ -2449,11 +2449,26 @@ export function Shell({ webDemo }: ShellProps) {
             key={open.id}
             page={open}
             doc={state.docs[open.id]}
-            backlinks={backlinksTo(state, open.id, getSession().unreadable).map((b) => ({
-              id: b.source.id,
-              title: displayTitle(b.source),
-              contexts: b.contexts,
-            }))}
+            backlinks={(() => {
+              // bidirectional index, local scope (owner's view, the
+              // backlinksTo口径): body links plus chronology/timetable
+              // [[source]] and other property references, each with
+              // its ¶/field locator; own-document revisions are not
+              // "linked from" and stay in the revision rail
+              const refs = referencedBy(
+                buildCrossRefIndex(state, { scope: 'local', unreadable: getSession().unreadable }),
+                open.id,
+              ).filter((e) => e.sourceId !== open.id);
+              const grouped = new Map<string, { id: string; title: string; contexts: string[] }>();
+              for (const e of refs) {
+                const where =
+                  e.locator.kind === 'field' ? e.locator.field : `¶${e.locator.paragraph ?? ''}`;
+                const row = grouped.get(e.sourceId) ?? { id: e.sourceId, title: e.sourceTitle, contexts: [] };
+                row.contexts.push(`${where} · ${e.context}`);
+                grouped.set(e.sourceId, row);
+              }
+              return [...grouped.values()];
+            })()}
             onOpen={(id) => {
               const target = state.pages[id];
               if (target) openDoc(target);
