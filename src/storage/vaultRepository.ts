@@ -16,7 +16,7 @@ import {
 } from '../core/crypto';
 import type { PageKey } from '../core/crypto';
 import { fileIdsInDoc, isDocEmpty, isRecord, mapFileIdsInDoc, validateDoc, walk } from '../core/doc';
-import { snapshotsToPrune } from '../core/history';
+import { boundedSnapshotTags, snapshotsToPrune } from '../core/history';
 import { parseWikiLink } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
 import { markdownToDoc } from '../core/markdown/parse';
@@ -688,21 +688,34 @@ export class VaultRepository implements WorkspaceRepository {
   private async historyOf(pageId: PageId): Promise<Snapshot[]> {
     const cached = this.history.get(pageId);
     if (cached) return cached;
-    let list: Snapshot[];
-    try {
-      const text = await this.bridge.readText(this.historyPath(pageId));
-      const raw: unknown = text ? JSON.parse(text) : null;
-      const items =
-        raw && typeof raw === 'object' && Array.isArray((raw as { snapshots?: unknown }).snapshots)
-          ? (raw as { snapshots: unknown[] }).snapshots
-          : [];
-      list = items.flatMap((item) => {
-        if (!item || typeof item !== 'object') return [];
+    // patrol 1412 B2: a missing history file is an empty history;
+    // a present-but-unreadable one (corrupt JSON, wrong shape,
+    // malformed snapshot) throws, so carrier callers fail closed
+    // instead of scanning an empty set. Not cached on failure.
+    const text = await this.bridge.readText(this.historyPath(pageId));
+    if (!text) {
+      this.history.set(pageId, []);
+      return [];
+    }
+    const raw: unknown = JSON.parse(text);
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      !Array.isArray((raw as { snapshots?: unknown }).snapshots)
+    ) {
+      throw new Error(`Page history for ${pageId} is unreadable.`);
+    }
+    const items = (raw as { snapshots: unknown[] }).snapshots;
+    const list: Snapshot[] = items.map((item) => {
+        if (!item || typeof item !== 'object') {
+          throw new Error(`Page history for ${pageId} is unreadable.`);
+        }
         const snapshot = item as Partial<Snapshot>;
         const doc = validateDoc(snapshot.doc);
-        if (typeof snapshot.id !== 'string' || typeof snapshot.createdAt !== 'number' || !doc.ok) return [];
-        return [
-          {
+        if (typeof snapshot.id !== 'string' || typeof snapshot.createdAt !== 'number' || !doc.ok) {
+          throw new Error(`Page history for ${pageId} is unreadable.`);
+        }
+        return {
             id: snapshot.id,
             pageId,
             title: String(snapshot.title ?? ''),
@@ -733,14 +746,10 @@ export class VaultRepository implements WorkspaceRepository {
             // fileProperties; absent stays absent (carrier fails closed)
             ...(Array.isArray(snapshot.tags) &&
             snapshot.tags.every((tag) => typeof tag === 'string' && tag.length <= 128)
-              ? { tags: snapshot.tags.slice(0, 512) }
+              ? { tags: boundedSnapshotTags(snapshot.tags) }
               : {}),
-          },
-        ];
+        };
       });
-    } catch {
-      list = [];
-    }
     this.history.set(pageId, list);
     return list;
   }
@@ -1065,7 +1074,13 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async allSnapshots(): Promise<Snapshot[]> {
-    const files = await this.bridge.listFiles(HISTORY_DIR).catch(() => []);
+    // patrol 1412 B2: listing failure with the history dir present
+    // is unreadable history (throw, carrier fails closed); only a
+    // genuinely absent dir is an empty history
+    const files = await this.bridge.listFiles(HISTORY_DIR).catch(async (error: unknown) => {
+      if (await this.bridge.exists(HISTORY_DIR).catch(() => true)) throw error;
+      return [];
+    });
     const all: Snapshot[] = [];
     for (const file of files) {
       const id = basename(stripExtension(file.path));

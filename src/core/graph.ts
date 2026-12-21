@@ -70,14 +70,19 @@ export function buildGraph(
     // root (or the page itself) is concealed — hierarchy the edges
     // already withhold. Concealed-rooted nodes group under themselves.
     const root = rootOf(page.id);
-    const rootPage = state.pages[root];
+    // patrol 1412 P1: a concealed mid-ancestor leaks the same
+    // hierarchy through group=root; any concealed ancestor groups
+    // the node under itself
+    const concealedAncestor = ancestorsOf(state.pages, page.id).some((ancestor) =>
+      concealed(ancestor),
+    );
     nodes.set(page.id, {
       id: page.id,
       label: displayTitle(page),
       kind: 'page',
       pageId: page.id,
       degree: 0,
-      group: concealed(page) || (rootPage && concealed(rootPage)) ? page.id : root,
+      group: concealed(page) || concealedAncestor ? page.id : root,
     });
   }
   for (const page of pages) {

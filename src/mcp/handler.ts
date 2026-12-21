@@ -55,6 +55,21 @@ async function recordRefusal(vault: McpVaultManager, kind: string, what: string)
   await vault.record(kind, 'L3', '', `MCP ${kind}: ${what} (details withheld)`).catch(() => {});
 }
 
+/** patrol 1412 P1: a registry flush failure after the disclosure
+ * line landed is still a disclosure-surface failure — type it so
+ * callers that rethrow DisclosureRecordError do not swallow it */
+async function flushOrThrow(vault: McpVaultManager, kind: string): Promise<void> {
+  try {
+    await vault.flushRegistry();
+  } catch (error) {
+    throw new DisclosureRecordError(
+      `MCP ${kind} was recorded, but the registry flush failed ` +
+        `(${error instanceof Error ? error.message : String(error)}).`,
+      { cause: error },
+    );
+  }
+}
+
 /** a read: compute, record, only then hand the result to the caller */
 export async function recordedRead<T>(
   vault: McpVaultManager,
@@ -70,7 +85,7 @@ export async function recordedRead<T>(
     throw error;
   }
   await recordOrThrow(vault, kind, recorded.level, recorded.full, recorded.withheld);
-  await vault.flushRegistry();
+  await flushOrThrow(vault, kind);
   return recorded.value;
 }
 
@@ -95,7 +110,7 @@ export async function recordedMutation<T>(
     throw error;
   }
   await recordOrThrow(vault, kind, planned.level, planned.full, planned.withheld);
-  await vault.flushRegistry();
+  await flushOrThrow(vault, kind);
   let value: T;
   try {
     value = await run();

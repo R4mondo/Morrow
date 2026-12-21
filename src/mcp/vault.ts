@@ -14,6 +14,7 @@ import {
 import { lstat, mkdir, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { boundedSnapshotTags } from '../core/history';
 import { displayTitle, emptyDoc } from '../core/model';
 import type { PageId, PageMeta, Snapshot, WorkspaceState } from '../core/model';
 import { applyCommand } from '../core/commands';
@@ -723,15 +724,24 @@ export class McpVaultManager {
     this.history = [];
     this.historyUnavailable = false;
     const dir = path.join(this.vaultPath, MORROW_DIR, 'history');
+    // patrol 1412 B2: only ENOENT means "no history yet" — any
+    // other failure (history path is a file, permissions) is
+    // unreadable history and fails closed, never an empty set
+    const missing = (error: unknown) =>
+      (error as NodeJS.ErrnoException)?.code === 'ENOENT';
     const linked = await lstat(path.join(this.vaultPath, MORROW_DIR))
       .then((info) => info.isSymbolicLink())
-      .catch(() => false);
+      .catch((error: unknown) => (missing(error) ? false : true));
     if (linked) {
       this.historyUnavailable = true;
       return;
     }
-    const entries = await readdir(dir).catch(() => null);
-    if (entries === null) return; // no history yet
+    const entries = await readdir(dir).catch((error: unknown) => {
+      if (missing(error)) return null;
+      this.historyUnavailable = true;
+      return null;
+    });
+    if (entries === null) return; // no history yet, or unavailable above
     const files = entries.filter((name) => name.endsWith('.json'));
     if (files.length > 5_000) {
       this.historyUnavailable = true;
@@ -787,7 +797,7 @@ export class McpVaultManager {
           ...(snap.extra && typeof snap.extra === 'object' ? { extra: snap.extra } : {}),
           ...(Array.isArray(snap.tags) &&
           snap.tags.every((tag) => typeof tag === 'string' && tag.length <= 128)
-            ? { tags: snap.tags.slice(0, 512) }
+            ? { tags: boundedSnapshotTags(snap.tags) }
             : {}),
         });
       }

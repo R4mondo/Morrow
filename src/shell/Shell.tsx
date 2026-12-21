@@ -1081,9 +1081,22 @@ export function Shell({ webDemo }: ShellProps) {
   // rewrites the chronology under the user's own demo edits.
   const wasSynthetic = useRef(syntheticVault);
   useEffect(() => {
-    if (wasSynthetic.current && !syntheticVault) setAiMode('local');
+    if (wasSynthetic.current && !syntheticVault) {
+      setAiMode('local');
+      // patrol 1412 B3: persist the flip — state-only left stored
+      // 'demo' in place, and a remount revived Demo (cloud) on the
+      // now-real vault. The demo clock unpins on disk too, so the
+      // stored seed date does not re-pin the board after remount;
+      // mid-session board maths still does not move.
+      try {
+        localStorage.setItem(aiModeKey(scope), 'local');
+        localStorage.setItem(demoClockKey(scope), REAL_TODAY);
+      } catch {
+        // storage unavailable: the flip still applies this session
+      }
+    }
     wasSynthetic.current = syntheticVault;
-  }, [syntheticVault]);
+  }, [syntheticVault, scope]);
   const [railWidth, setRailWidth] = useState(readRailWidth);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try {

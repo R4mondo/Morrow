@@ -115,9 +115,33 @@ export function applyRevisionDecision(
       .filter((rev) => !rev.idSynthetic)
       .map((rev) => rev.id),
   );
-  const remaining = parseRevisions(next).filter(
-    (rev) => !rev.idSynthetic && markedIds.has(rev.id) && !event.revisionIds.includes(rev.id),
-  );
+  // patrol 1412 P1: deduct decided revisions by count, not by id
+  // set — two revisions sharing an id, deciding one must keep the
+  // other pending or the sidecar desyncs and reopen drops both
+  // parseRevisions renames a duplicate id to `id#2`, so count by
+  // base id on both sides; the emitted remaining ids are the ones
+  // parseRevisions(next) yields, keeping sidecar/marked coherent
+  const baseId = (id: string) => id.replace(/#\d+$/, '');
+  const keepCounts = new Map<string, number>();
+  for (const rev of parseRevisions(state.marked ?? '')) {
+    if (!rev.idSynthetic) {
+      const base = baseId(rev.id);
+      keepCounts.set(base, (keepCounts.get(base) ?? 0) + 1);
+    }
+  }
+  for (const id of event.revisionIds) {
+    const base = baseId(id);
+    keepCounts.set(base, Math.max(0, (keepCounts.get(base) ?? 0) - 1));
+  }
+  const markedBaseIds = new Set([...markedIds].map(baseId));
+  const remaining = parseRevisions(next).filter((rev) => {
+    if (rev.idSynthetic || !markedBaseIds.has(baseId(rev.id))) return false;
+    const base = baseId(rev.id);
+    const keep = keepCounts.get(base) ?? 0;
+    if (keep <= 0) return false;
+    keepCounts.set(base, keep - 1);
+    return true;
+  });
   if (remaining.length === 0) {
     return pendingIds.every((id) => event.revisionIds.includes(id))
       ? { action: 'resolve', target: next }
