@@ -34,6 +34,7 @@ import type { DocNode, PageMeta, WorkspaceState } from '../core/model';
 import { effectiveLevel, pageIsSynthetic } from './ai';
 import type { DataLevel } from './ai';
 import { docAttrText, docText, livePages, propLabel } from './data';
+import { plainText } from './trackchanges';
 
 // ---------------------------------------------------------------- types
 
@@ -851,13 +852,18 @@ export function docsFromWorkspace(
       : page.kind;
     const fields: RetrievalDoc['fields'] = {};
     for (const [key, value] of Object.entries(page.properties)) {
-      if (value === null || value === '' || value === false || key === 'classification') continue;
-      fields[key] =
+      // S7 (0432 D2c/U1): stamp keys never index under any case, and
+      // property wording is final-view — deleted revision wording in
+      // a property must not revive as a retrieval passage
+      if (value === null || value === '' || value === false || /^(classification|synthetic)$/i.test(key))
+        continue;
+      const raw =
         typeof value === 'string' || Array.isArray(value)
           ? propLabel(page, parent, key) || (Array.isArray(value) ? value.join(', ') : value)
           : typeof value === 'number'
             ? value
             : String(value);
+      fields[key] = typeof raw === 'string' ? plainText(raw) : raw;
     }
     out.push({
       id: page.id,

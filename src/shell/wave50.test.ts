@@ -28,7 +28,7 @@ const doc = (text: string): DocNode => ({
 const page = (id: string, fields: Partial<PageMeta> = {}): PageMeta =>
   newPageMeta({ id, parentId: null, title: id, ...fields });
 
-describe('wave50 owner-UI search encodes no encrypted/unreadable exclusion (registered, not fixed)', () => {
+describe('wave50 owner-UI search (unreadable excluded since S7; unlocked-encrypted still answers)', () => {
   const state: WorkspaceState = {
     pages: Object.fromEntries(
       [
@@ -68,11 +68,13 @@ describe('wave50 owner-UI search encodes no encrypted/unreadable exclusion (regi
     expect(searchWorkspace(state, '#vaultsecret').map((r) => r.page.id)).toEqual(['vault']);
   });
 
-  it('neither UI caller passes exclude or references encrypted/unreadable', () => {
+  it('both UI callers exclude unreadable retained docs (S7, 0432 D1)', () => {
     for (const file of ['src/app/components/SearchView.tsx', 'src/app/components/CommandPalette.tsx']) {
       const source = readFileSync(file, 'utf8');
-      // (SearchView's `exclude:` is an i18n tip key, not the search option)
-      expect(source).not.toMatch(/exclude:\s*\(|encrypted|unreadable/);
+      expect(source).toMatch(/exclude: \(page\) => getSession\(\)\.unreadable\.has\(page\.id\)/);
+      // unlocked-encrypted owner search is still undecided (0912 U4):
+      // no encrypted exclusion is encoded in either caller
+      expect(source).not.toMatch(/page\.encrypted/);
     }
   });
 

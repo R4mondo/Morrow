@@ -2126,7 +2126,13 @@ export function Shell({ webDemo }: ShellProps) {
       <DotNav items={dotItems} />
       {searchOpen && (
         <SearchOverlay
-          pages={evidence.map((p) => ({ id: p.id, title: displayTitle(p), text: docText(state.docs[p.id]) }))}
+          pages={evidence.map((p) => ({
+            id: p.id,
+            title: displayTitle(p),
+            // S7 (0432 D1): encrypted/unreadable bodies are not a
+            // search oracle — title stays findable, text does not
+            text: p.encrypted || getSession().unreadable.has(p.id) ? '' : docText(state.docs[p.id]),
+          }))}
           onClose={() => setSearchOpen(false)}
           onOpen={(id) => {
             const target = state.pages[id];
@@ -2309,7 +2315,7 @@ export function Shell({ webDemo }: ShellProps) {
             key={open.id}
             page={open}
             doc={state.docs[open.id]}
-            backlinks={backlinksTo(state, open.id).map((b) => ({
+            backlinks={backlinksTo(state, open.id, getSession().unreadable).map((b) => ({
               id: b.source.id,
               title: displayTitle(b.source),
               contexts: b.contexts,

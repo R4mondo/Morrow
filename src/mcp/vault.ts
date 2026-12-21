@@ -178,12 +178,14 @@ export class McpVaultManager {
    * page's own wording at its own level.
    */
   public scrubHiddenLinks(markdown: string): string {
-    // E1 (1232): judge a link by its normalized target, not by
-    // regex variants of the hidden name — %-encoding (UTF-8 bytes),
-    // paths, backslashes, query/fragment, .markdown, quoted or
-    // parenthesised titles and reference definitions all normalize
-    // to the same name before comparison. A label that is itself
-    // the hidden name is withheld with the target.
+    // E1 (1232) + F1 (1252): judge a link by its normalized target,
+    // not by regex variants of the hidden name — %-encoding (UTF-8
+    // bytes), paths, backslashes, query/fragment, .markdown, quoted
+    // or parenthesised titles, reference definitions (dest on the
+    // next line included), bare/entity hrefs and NFD spellings all
+    // normalize to the same name before comparison. A label whose
+    // text content (emphasis/entities stripped) is or contains the
+    // hidden name is withheld with the target.
     const hidden = new Set<string>();
     for (const page of livePages(this.state.pages)) {
       if (this.isVisible(page)) continue;
@@ -192,11 +194,20 @@ export class McpVaultManager {
         page.id,
         ...(Array.isArray(page.extra?.aliases) ? page.extra.aliases.map(String) : []),
       ])
-        if (name.trim()) hidden.add(name.trim().toLowerCase());
+        if (name.trim()) hidden.add(name.trim().normalize('NFC').toLowerCase());
     }
     if (hidden.size === 0) return markdown;
+    // HTML entities decode before judging: Secret&#46;md is
+    // Secret.md to every renderer, and Sec&#114;et is the label
+    const decodeEntities = (value: string): string =>
+      value
+        .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+        .replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) =>
+          ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[name as 'amp']!,
+        );
     const normalize = (target: string): string => {
-      let value = target.trim().replace(/^<|>$/g, '').replace(/\\/g, '/');
+      let value = decodeEntities(target.trim()).replace(/^<|>$/g, '').replace(/\\/g, '/');
       for (let round = 0; round < 3; round++) {
         try {
           const decoded = decodeURIComponent(value);
@@ -209,24 +220,38 @@ export class McpVaultManager {
       value = value.split(/[?#]/)[0]!;
       value = value.slice(value.lastIndexOf('/') + 1);
       value = value.replace(/\.(md|markdown|canvas)$/i, '');
-      return value.trim().toLowerCase();
+      return value.trim().normalize('NFC').toLowerCase();
     };
     const isHidden = (target: string) => hidden.has(normalize(target));
-    const label = (text: string) => (hidden.has(text.trim().toLowerCase()) ? 'withheld' : text);
+    // label text content: [**Secret**], [Sec&#114;et] and
+    // [a [Secret] b] all read as the hidden name to a renderer
+    const labelText = (text: string): string =>
+      decodeEntities(text)
+        .replace(/[*_`~]/g, '')
+        .replace(/[[\]]/g, '')
+        .trim()
+        .normalize('NFC')
+        .toLowerCase();
+    const label = (text: string) => {
+      const plain = labelText(text);
+      return [...hidden].some((name) => plain === name || plain.includes(name)) ? 'withheld' : text;
+    };
     let out = markdown;
     // wiki links, pathed or padded, alias and anchor included
     out = out.replace(/(!?)\[\[([^\]]*)\]\]/g, (whole, bang: string, inner: string) =>
       isHidden(inner.split('|')[0]!) ? `${bang}[[withheld]]` : whole,
     );
-    // reference definitions: [r1]: target "title"
+    // reference definitions: [r1]: target "title" — CommonMark also
+    // allows the destination on the following indented line
     out = out.replace(
-      /^([ ]{0,3})\[([^\]]+)\]:[ \t]*(<[^>\s]+>|\S+)([^\n]*)$/gm,
+      /^([ ]{0,3})\[([^\]]+)\]:[ \t]*(?:\n[ \t]+)?(<[^>\s]+>|\S+)([^\n]*)$/gm,
       (whole, indent: string, ref: string, dest: string) =>
         isHidden(dest) ? `${indent}[${label(ref)}]: withheld` : whole,
     );
-    // inline links/images, any title quoting, one paren level inside
+    // inline links/images, any title quoting, one paren level inside,
+    // one bracket level inside the label ([a [Secret] b](...))
     out = out.replace(
-      /(!?)\[([^\]]*)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g,
+      /(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g,
       (whole, bang: string, text: string, inner: string) => {
         const trimmed = inner.trim();
         const dest = trimmed.startsWith('<')
@@ -235,20 +260,27 @@ export class McpVaultManager {
         return isHidden(dest) ? `${bang}[${label(text)}](withheld)` : whole;
       },
     );
-    // reference usages whose label is the hidden name itself
+    // reference usages whose label reads as the hidden name
     out = out.replace(
       /(!?)\[([^\]]+)\]\[([^\]]*)\]/g,
       (whole, bang: string, text: string, ref: string) =>
-        hidden.has(text.trim().toLowerCase()) ? `${bang}[withheld][${ref}]` : whole,
+        label(text) === 'withheld' ? `${bang}[withheld][${ref}]` : whole,
+    );
+    // shortcut references: [Secret] with its definition scrubbed
+    // above still names the hidden page in plain sight
+    out = out.replace(/(!?)\[([^[\]]+)\](?![[(])/g, (whole, bang: string, text: string) =>
+      labelText(text) !== '' && hidden.has(labelText(text)) ? `${bang}[withheld]` : whole,
     );
     // autolinks and html href/src pointing at a hidden page file
     out = out.replace(/<([^<>\s]+)>/g, (whole, dest: string) =>
       /[/.]/.test(dest) && isHidden(dest) ? '<withheld>' : whole,
     );
     out = out.replace(
-      /\b(href|src)(\s*=\s*)("[^"]*"|'[^']*')/gi,
-      (whole, attr: string, eq: string, quoted: string) =>
-        isHidden(quoted.slice(1, -1)) ? `${attr}${eq}"withheld"` : whole,
+      /\b(href|src)(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
+      (whole, attr: string, eq: string, raw: string) => {
+        const dest = raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : raw;
+        return isHidden(dest) ? `${attr}${eq}"withheld"` : whole;
+      },
     );
     return out;
   }
@@ -624,7 +656,7 @@ export class McpVaultManager {
     // and unreadable pages are not nodes, links to them do not
     // exist, degrees count only visible links, and a group naming a
     // hidden ancestor collapses to the node itself
-    const graph = buildGraph(this.state, { ...DEFAULT_GRAPH_OPTIONS, ...options });
+    const graph = buildGraph(this.state, { ...DEFAULT_GRAPH_OPTIONS, ...options }, this.unreadable);
     const visible = new Set(this.visiblePages().map((page) => page.id));
     const keptPages = new Set(
       graph.nodes

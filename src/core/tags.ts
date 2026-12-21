@@ -4,6 +4,7 @@ import { AUTO_COLORS } from './model';
 import type { ColorName, DocNode, PageId, PageMeta, WorkspaceState } from './model';
 import { activePages } from './tree';
 import { normalizeTag } from './vault/frontmatter';
+import { plainText } from '../shell/trackchanges';
 
 const INLINE_TAG = /(?:^|[\s(])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
 
@@ -18,7 +19,9 @@ export function inlineTags(doc: DocNode | undefined): string[] {
     if (node.type === 'codeBlock' || node.type === 'rawBlock') return false;
     if (node.type !== 'text' || !node.text || parent?.type === 'codeBlock') return;
     if (node.marks?.some((mark) => mark.type === 'code' || mark.type === 'link')) return;
-    for (const match of node.text.matchAll(INLINE_TAG)) {
+    // S7 (0432 D2d): a #tag inside deleted revision wording is not
+    // a tag — aggregate/search read the final view like body text
+    for (const match of plainText(node.text).matchAll(INLINE_TAG)) {
       const tag = normalizeTag(match[1]!);
       if (tag) tags.add(tag);
     }

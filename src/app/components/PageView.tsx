@@ -430,7 +430,10 @@ export function PageView({ id, find, anchor }: { id: PageId; find: string | null
             <Subpages parentId={id} folded={prefs.subpagesSection === 'folded'} />
           )}
           {page.dailyDate && <MadeThisDay dailyDate={page.dailyDate} />}
-          <Backlinks id={id} mode={prefs.backlinksSection} mentions={prefs.mentionsButton} />
+          {/* S7 (0712 P1-1): no backlinks/mentions outside the password gate */}
+          {!unreadable && (
+            <Backlinks id={id} mode={prefs.backlinksSection} mentions={prefs.mentionsButton} />
+          )}
         </article>
       </div>
     </div>
@@ -773,11 +776,11 @@ function Backlinks({
 }) {
   // links from other pages are worked out after typing, never in its way
   const state = useDeferredValue(useWorkspace());
-  const backlinks = useMemo(() => backlinksTo(state, id), [state, id]);
+  const backlinks = useMemo(() => backlinksTo(state, id, getSession().unreadable), [state, id]);
   const linked = useShowMore(backlinks, 30);
   const [showMentions, setShowMentions] = useState(false);
   const mentions = useMemo(
-    () => (showMentions ? unlinkedMentions(state, id) : []),
+    () => (showMentions ? unlinkedMentions(state, id, 20, getSession().unreadable) : []),
     [state, id, showMentions],
   );
   const title = displayTitle(state.pages[id]);

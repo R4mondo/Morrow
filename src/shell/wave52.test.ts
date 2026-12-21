@@ -160,7 +160,9 @@ describe('wave52 Home vs palette recent kind fork (registered, not fixed)', () =
     expect(home.match(/unreadable/g)).toHaveLength(2);
     expect(home).toMatch(/collectTasks\(state, getSession\(\)\.unreadable\)/);
     const palette = readFileSync('src/app/components/CommandPalette.tsx', 'utf8');
-    expect(palette).not.toMatch(/kind|encrypted|unreadable/);
+    // S7: palette search excludes unreadable; recent titles unchanged
+    expect(palette).not.toMatch(/kind|encrypted/);
+    expect(palette).toMatch(/getSession\(\)\.unreadable\.has\(page\.id\)/);
     expect(palette).toMatch(/icon: pageIcon\(page\)/);
     // marking fork (wave51): Home cards lock-mark via PageIcon
     expect(home).toMatch(/<PageIcon page=\{page\} \/>/);

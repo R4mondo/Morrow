@@ -67,11 +67,13 @@ export function docAttrText(node: DocNode | undefined): string {
   const walk = (n: DocNode) => {
     for (const key of ATTR_TEXT_KEYS) {
       const v = n.attrs?.[key];
-      if (typeof v === 'string' && v.trim()) parts.push(v);
+      // S7 (0432 D2b): attr wording is final-view like docText —
+      // deleted revision wording in an alt/label must not revive
+      if (typeof v === 'string' && v.trim()) parts.push(revisionPlainText(v));
     }
     for (const mark of n.marks ?? []) {
       const href = (mark as { attrs?: Record<string, unknown> }).attrs?.href;
-      if (typeof href === 'string' && href.trim()) parts.push(href);
+      if (typeof href === 'string' && href.trim()) parts.push(revisionPlainText(href));
     }
     n.content?.forEach(walk);
   };

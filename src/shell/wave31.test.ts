@@ -104,7 +104,7 @@ describe('wave31 unresolved doc links follow a rename', () => {
     expect(targetsIn(updates.docs[0]!.doc)).toEqual(['Beta', 'Alpha']);
   });
 
-  it('trashed holders follow, encrypted holders are never rewritten', () => {
+  it('trashed holders follow; an unlocked encrypted holder (doc in memory) follows too (S7)', () => {
     const prior = state(
       [
         page('garden', 'Garden'),
@@ -117,7 +117,7 @@ describe('wave31 unresolved doc links follow a rename', () => {
       },
     );
     const updates = wikiRenameUpdates(prior, renamed(prior, ['garden', 'Orchard']), ['garden']);
-    expect(updates.docs.map((entry) => entry.id)).toEqual(['bin']);
+    expect(updates.docs.map((entry) => entry.id).sort()).toEqual(['bin', 'vault']);
   });
 
   it('rename to and from Untitled follows the display title', () => {

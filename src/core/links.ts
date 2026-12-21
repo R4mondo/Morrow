@@ -1,4 +1,5 @@
 import { docToPlainText, inlineText } from './doc';
+import { finalDoc, plainText } from '../shell/trackchanges';
 import { displayTitle } from './model';
 import type { DocNode, PageId, PageMeta, WorkspaceState } from './model';
 import { livePages } from './tree';
@@ -42,7 +43,9 @@ function findLinks(doc: DocNode): LinkOccurrence[] {
     };
     collect(block);
     if (targets.length === 0) return;
-    const context = inlineText(block).trim();
+    // S7: context is shown on other pages — final view, so deleted
+    // revision wording in the linking sentence does not surface there
+    const context = plainText(inlineText(block)).trim();
     for (const targetId of new Set(targets)) result.push({ targetId, context });
   };
   const visit = (node: DocNode) => {
@@ -58,10 +61,33 @@ export interface Backlink {
   contexts: string[];
 }
 
-export function backlinksTo(state: WorkspaceState, targetId: PageId): Backlink[] {
+// S7 (0712 P0-1): same口径 as the tags/tasks/cards collectors — an
+// encrypted (even unlocked) or unreadable page's retained doc never
+// contributes contexts, mentions or block ids to other pages' panels
+const concealedSource = (page: PageMeta, unreadable: ReadonlySet<PageId>): boolean =>
+  page.encrypted || unreadable.has(page.id);
+
+// a locked (encrypted, no doc) or unreadable target shows nothing
+// before unlock (0712 P1-1); an unlocked encrypted target is the
+// page its owner opened, so its panel works with sources filtered
+const concealedTarget = (
+  state: WorkspaceState,
+  targetId: PageId,
+  unreadable: ReadonlySet<PageId>,
+): boolean => {
+  const target = state.pages[targetId];
+  return unreadable.has(targetId) || (!!target?.encrypted && !state.docs[targetId]);
+};
+
+export function backlinksTo(
+  state: WorkspaceState,
+  targetId: PageId,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): Backlink[] {
+  if (concealedTarget(state, targetId, unreadable)) return [];
   const result: Backlink[] = [];
   for (const page of livePages(state.pages)) {
-    if (page.id === targetId) continue;
+    if (page.id === targetId || concealedSource(page, unreadable)) continue;
     const doc = state.docs[page.id];
     if (!doc) continue;
     const contexts = linksInDoc(doc)
@@ -91,7 +117,13 @@ export interface Mention {
 }
 
 // pages that name this page in their text without linking to it, so a link is easy to add
-export function unlinkedMentions(state: WorkspaceState, targetId: PageId, limit = 20): Mention[] {
+export function unlinkedMentions(
+  state: WorkspaceState,
+  targetId: PageId,
+  limit = 20,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): Mention[] {
+  if (concealedTarget(state, targetId, unreadable)) return [];
   const target = state.pages[targetId];
   const title = target ? displayTitle(target).trim() : '';
   if (title.length < 3 || title === 'Untitled') return [];
@@ -101,10 +133,10 @@ export function unlinkedMentions(state: WorkspaceState, targetId: PageId, limit 
   );
   const result: Mention[] = [];
   for (const page of livePages(state.pages)) {
-    if (page.id === targetId || result.length >= limit) continue;
+    if (page.id === targetId || result.length >= limit || concealedSource(page, unreadable)) continue;
     const doc = state.docs[page.id];
     if (!doc || linksInDoc(doc).some((link) => link.targetId === targetId)) continue;
-    const text = docToPlainText(doc);
+    const text = docToPlainText(finalDoc(doc));
     const match = pattern.exec(text);
     if (!match) continue;
     const at = match.index + match[1]!.length;
@@ -119,7 +151,11 @@ export function unlinkedMentions(state: WorkspaceState, targetId: PageId, limit 
 }
 
 // the ^ids of blocks in a page that some page links to, [[Page#^id]]
-export function linkedBlockIds(state: WorkspaceState, pageId: PageId): Set<string> {
+export function linkedBlockIds(
+  state: WorkspaceState,
+  pageId: PageId,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): Set<string> {
   const ids = new Set<string>();
   const visit = (node: DocNode) => {
     if (node.type === 'pageLink' && node.attrs?.id === pageId) {
@@ -129,6 +165,7 @@ export function linkedBlockIds(state: WorkspaceState, pageId: PageId): Set<strin
     for (const child of node.content ?? []) visit(child);
   };
   for (const page of livePages(state.pages)) {
+    if (concealedSource(page, unreadable)) continue;
     const doc = state.docs[page.id];
     if (doc) visit(doc);
   }

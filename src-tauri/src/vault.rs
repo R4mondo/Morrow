@@ -1435,6 +1435,15 @@ fn stamp_key(raw: &str) -> String {
         .to_lowercase()
 }
 
+// F2 (1252): a double-quoted key decodes escapes in YAML, so
+// "classific\u0061tion" IS the classification key to a parser
+// while a line scanner sees a stranger. Any escaped quoted key is
+// ambiguous — this scanner does not guess what it names.
+fn escaped_quoted_key(raw: &str) -> bool {
+    let key = raw.trim();
+    key.starts_with('"') && key.contains('\\')
+}
+
 fn is_stamp_key(key: &str) -> bool {
     matches!(
         key,
@@ -1528,7 +1537,9 @@ fn peer_may_receive_page(text: &str) -> bool {
         }
         // an explicit key (`? classification`) is not judged here
         if trimmed == "?" || trimmed.starts_with("? ") {
-            if is_stamp_key(&stamp_key(trimmed[1..].trim())) {
+            if is_stamp_key(&stamp_key(trimmed[1..].trim()))
+                || escaped_quoted_key(trimmed[1..].trim())
+            {
                 ambiguous = true;
             }
             in_tags = false;
@@ -1550,7 +1561,9 @@ fn peer_may_receive_page(text: &str) -> bool {
                     consider(value, &mut explicit);
                 }
             } else if let Some((key, _)) = trimmed.split_once(':') {
-                if is_stamp_key(&stamp_key(key))
+                if escaped_quoted_key(key) {
+                    ambiguous = true;
+                } else if is_stamp_key(&stamp_key(key))
                     && parent_key
                         .as_deref()
                         .is_none_or(|parent| is_stamp_key(parent))
@@ -1566,6 +1579,9 @@ fn peer_may_receive_page(text: &str) -> bool {
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
+        if escaped_quoted_key(key) {
+            ambiguous = true;
+        }
         let key = stamp_key(key);
         if key == "<<" {
             // a merge key can pull stamps in from an anchor
@@ -1573,6 +1589,10 @@ fn peer_may_receive_page(text: &str) -> bool {
         }
         parent_key = Some(key.clone());
         let value = strip_comment(value.trim());
+        if is_stamp_key(&key) && value.contains('\\') {
+            // an escaped stamp value ("l\u0033") is not judged here
+            ambiguous = true;
+        }
         match key.as_str() {
             "morrow-encrypted" => {
                 if value.trim_matches(|c| c == '"' || c == '\'') == "aes-256-gcm" {
@@ -2110,6 +2130,12 @@ mod tests {
             "---\nclassification: L1\ntags: *shared\n---\nsecret\n",
             "---\nclassification: L1\n<<: *base\n---\nsecret\n",
             "---\nclassification: L1\n",
+            // F2 (1252): escaped double-quoted keys decode to stamp
+            // keys in YAML; the scanner must not serve beside them
+            "---\n\"classific\\u0061tion\": L3\nclassification: L1\n---\nsecret\n",
+            "---\n\"classific\\x61tion\": L3\nclassification: L1\n---\nsecret\n",
+            "---\n\"ta\\u0067s\": [l3]\nclassification: L1\n---\nsecret\n",
+            "---\nclassification: L1\ntags: [\"l\\u0033\"]\n---\nsecret\n",
         ] {
             assert!(!peer_may_receive_page(text), "served: {text:?}");
         }

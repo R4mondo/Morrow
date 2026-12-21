@@ -206,6 +206,30 @@ describe('B1/B2 MCP gate variants', () => {
     expect(open.markdown).toContain('[visible](Open.md)');
   });
 
+  it('F1 (1252): scrub survives nested labels, split reference dests, bare/entity hrefs, NFD, decorated labels', async () => {
+    await put('Secret.md', '---\nclassification: L3\n---\nsecret body\n');
+    await put('Caf\u00e9 Plan.md', '---\nclassification: L3\n---\nsecret body\n');
+    const variants = [
+      '[a [Secret] b](Secret.md)',
+      '[x][r1]\n\n[r1]:\n  Secret.md',
+      '<a href=Secret.md>go</a>',
+      '<a href="Secret&#46;md">go</a>',
+      '[x](Cafe\u0301%20Plan.md)',
+      '[**Secret**](Secret.md)',
+      '[Sec&#114;et](Secret.md)',
+      '[Secret]\n\n[Secret]: Secret.md',
+      '[visible](Open.md)',
+    ].join('\n');
+    await put('Open.md', `---\nclassification: L1\n---\n${variants}\n`);
+    const vault = await McpVaultManager.open(dir);
+    const open = vault.readPage('Open');
+    expect(open.markdown).not.toContain('Secret');
+    expect(open.markdown).not.toContain('Sec&#114;et');
+    expect(open.markdown).not.toContain('Cafe\u0301');
+    expect(open.markdown).not.toContain('Caf\u00e9 Plan');
+    expect(open.markdown).toContain('[visible](Open.md)');
+  });
+
   it('B2: NODE_ENV=test / VITEST no longer bypass the switch or the veto', async () => {
     delete process.env.MORROW_MCP_ENABLED;
     process.env.NODE_ENV = 'test';

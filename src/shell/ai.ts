@@ -40,6 +40,7 @@ import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, Snapshot, WorkspaceState } from '../core/model';
 import { daysUntil, docAttrText, docText, dueToday, fmtDate, livePages, nextMilestone, overdue, pageByTitle, propLabel, rowsOfTitle, stripDatePrefix } from './data';
 import type { DisclosureLog } from './disclosure';
+import { plainText } from './trackchanges';
 import { DEFAULT_LOCAL_MODEL, GatewayError, chatCompletion, highestLevel, providerLocality } from './gateway';
 import { HybridRetriever, NOT_ESTABLISHED, answerGrounding, docsFromWorkspace } from './retrieval';
 import type { AnswerGrounding, Citation } from './retrieval';
@@ -281,8 +282,8 @@ export function retrieveDetailed(
     const titleHits = terms.filter((t) => title.toLowerCase().includes(t)).length;
     // database rows carry their facts in properties, not only in the body
     const props = Object.entries(page.properties)
-      .filter(([, v]) => v !== null && v !== '' && v !== false)
-      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+      .filter(([k, v]) => v !== null && v !== '' && v !== false && !/^(classification|synthetic)$/i.test(k))
+      .map(([k, v]) => `${k}: ${plainText(Array.isArray(v) ? v.join(', ') : String(v))}`)
       .join(' · ');
     const blocks = docBlocks(state.docs[page.id]);
     if (props) blocks.unshift({ anchor: 'properties', text: `${title} — ${props}` });

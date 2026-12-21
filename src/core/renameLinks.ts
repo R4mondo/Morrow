@@ -9,8 +9,12 @@
 // the user's own text, so neither is touched. Every decision is made
 // against the prior state in one pass, so a batch title swap crosses
 // both references instead of double-rewriting one. Trashed holders
-// follow, so a restored page's links still land; encrypted holders
-// are never rewritten by a plain rename.
+// follow, so a restored page's links still land. S7 (0712 P1-2): an
+// unlocked encrypted holder's doc is in memory and its write goes
+// back through the encrypted path, so it follows too — skipping it
+// left target-string links dangling into a forked same-name page.
+// A locked holder has no doc here and applySync drops unreadable
+// extras, so nothing is rewritten outside the password gate.
 import { displayTitle } from './model';
 import type { DocNode, PageId, WorkspaceState } from './model';
 import { INTO_KEY, pageAtPath, pagePath } from './recurring';
@@ -45,7 +49,7 @@ function docUpdates(prior: WorkspaceState, renames: Map<PageId, Rename>): WikiRe
   const updates: WikiRenameUpdates['docs'] = [];
   for (const [id, doc] of Object.entries(prior.docs)) {
     const holder = prior.pages[id];
-    if (!holder || holder.encrypted) continue;
+    if (!holder) continue;
     let changed = false;
     const visit = (node: DocNode): DocNode => {
       if (
@@ -94,7 +98,7 @@ function extraUpdates(
 ): WikiRenameUpdates['extras'] {
   const updates: WikiRenameUpdates['extras'] = [];
   for (const holder of Object.values(prior.pages)) {
-    if (holder.encrypted) continue;
+    if (holder.encrypted && !prior.docs[holder.id]) continue;
     let extra: Record<string, unknown> | null = null;
     const set = (key: string, value: unknown) => {
       extra = { ...(extra ?? holder.extra), [key]: value };
@@ -187,7 +191,7 @@ export function wikiMoveUpdates(
   const liveNext = new Set(livePages(next.pages).map((page) => page.id));
   const updates: WikiRenameUpdates['extras'] = [];
   for (const holder of Object.values(prior.pages)) {
-    if (holder.encrypted) continue;
+    if (holder.encrypted && !prior.docs[holder.id]) continue;
     const intoKey = findKey(holder.extra, INTO_KEY);
     const priorInto = intoKey ? holder.extra[intoKey] : undefined;
     if (!intoKey || typeof priorInto !== 'string') continue;

@@ -82,7 +82,9 @@ describe('wave51 palette recent titles encode no encrypted/unreadable exclusion 
   it('the palette derivation filters only trashed/never-opened and marks nothing', () => {
     const source = readFileSync('src/app/components/CommandPalette.tsx', 'utf8');
     expect(source).toMatch(/livePages\(state\.pages\)\s*\.filter\(\(page\) => page\.lastOpenedAt !== null\)/);
-    expect(source).not.toMatch(/encrypted|unreadable/);
+    // S7: palette search excludes unreadable retained docs; the
+    // recent list itself still shows titles (sidebar-visible)
+    expect(source).toMatch(/exclude: \(page\) => getSession\(\)\.unreadable\.has\(page\.id\)/);
     // kind-only icon: no lock marking, unlike PageIcon everywhere else
     expect(source).toMatch(/icon: pageIcon\(page\)/);
     expect(source).not.toMatch(/PageIcon/);
@@ -106,6 +108,8 @@ describe('wave51 palette recent titles encode no encrypted/unreadable exclusion 
     // graph node labels are displayTitle over activePages, no class filter
     const graph = readFileSync('src/core/graph.ts', 'utf8');
     expect(graph).toMatch(/label: displayTitle\(page\)/);
-    expect(graph).not.toMatch(/encrypted|unreadable/);
+    // S7: graph sources are gated — encrypted/unreadable pages keep
+    // their node but contribute no edges or tag nodes
+    expect(graph).toMatch(/concealed\(page\)/);
   });
 });

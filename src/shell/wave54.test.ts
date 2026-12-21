@@ -87,15 +87,21 @@ const state: WorkspaceState = {
 };
 const unreadable = new Set(['acme', 'd-acme']);
 
-describe('wave54 graph/journal encode no encrypted/unreadable exclusion (registered, not fixed)', () => {
-  it('graph: encrypted + unreadable-retained are nodes with edges and tag nodes; archived/trashed out by derivation', () => {
+describe('wave54 graph/journal (graph gated in S7; journal still registered)', () => {
+  it('graph: encrypted + unreadable-retained are nodes; concealed sources give no edges/tag nodes', () => {
     const graph = buildGraph(state, { ...DEFAULT_GRAPH_OPTIONS, tags: true, hierarchy: true });
     const ids = graph.nodes.map((node) => node.id).sort();
     expect(ids).toContain('vault');
     expect(ids).toContain('locked');
     expect(ids).toContain('acme');
-    expect(ids).toContain('#vaultsecret');
+    // S7: the encrypted page's #tag never becomes a graph node;
+    // unreadable needs the set passed (GraphView/MCP pass it)
+    expect(ids).not.toContain('#vaultsecret');
     expect(ids).toContain('#acmesecret');
+    const gated = buildGraph(state, { ...DEFAULT_GRAPH_OPTIONS, tags: true, hierarchy: true }, unreadable);
+    expect(gated.nodes.map((node) => node.id)).not.toContain('#acmesecret');
+    expect(gated.links.some((link) => link.source === 'acme')).toBe(false);
+    expect(gated.links.some((link) => link.source === 'vault')).toBe(false);
     // activePages derivation, not a policy: archived (and its daily
     // sibling d-archived) and trashed never become nodes
     expect(ids).not.toContain('archived');
@@ -128,17 +134,11 @@ describe('wave54 graph/journal encode no encrypted/unreadable exclusion (registe
     expect(journal).toMatch(/childrenOf\(pages, id\)\.filter\(\(page\) => page\.archivedAt === null\)/);
   });
 
-  it('neither surface consults encrypted/unreadable; markers diverge (journal lock, graph label-only)', () => {
-    for (const file of [
-      'src/app/components/GraphView.tsx',
-      'src/app/components/JournalView.tsx',
-      'src/core/graph.ts',
-    ]) {
-      expect(read(file)).not.toMatch(/encrypted|unreadable/);
-    }
-    // buildGraph receives state only — no unreadable set exists to pass
+  it('graph consults encrypted/unreadable since S7; journal still does not', () => {
+    expect(read('src/app/components/JournalView.tsx')).not.toMatch(/encrypted|unreadable/);
+    expect(read('src/core/graph.ts')).toMatch(/concealed/);
     expect(read('src/app/components/GraphView.tsx')).toMatch(
-      /buildGraph\(state, \{ \.\.\.options, focus \}\)/,
+      /buildGraph\(state, \{ \.\.\.options, focus \}, getSession\(\)\.unreadable\)/,
     );
     // journal rows carry PageIcon (lock when encrypted, wave53);
     // graph canvas draws label text only, no lock marker

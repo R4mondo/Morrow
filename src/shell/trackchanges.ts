@@ -490,6 +490,19 @@ export function finalDoc(doc: DocNode): DocNode {
     for (const key of FINAL_ATTR_KEYS) {
       if (typeof attrs[key] === 'string') attrs[key] = plainText(attrs[key] as string);
     }
+    // S7 (0432 D2a): wording also lives nested in attrs — canvas
+    // card text/label/url under attrs.nodes[] revived deleted
+    // revision wording in search/export. Deep-clean nested strings;
+    // plainText is byte-for-byte on text without revision markup.
+    const clean = (value: unknown): unknown => {
+      if (typeof value === 'string') return plainText(value);
+      if (Array.isArray(value)) return value.map(clean);
+      if (value && typeof value === 'object')
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v)]));
+      return value;
+    };
+    for (const [key, value] of Object.entries(attrs))
+      if (value && typeof value === 'object') attrs[key] = clean(value);
     out.attrs = attrs;
   }
   if (doc.marks) {

@@ -453,7 +453,7 @@ function dropUnlinkedBlockIds(editor: Editor, pageId: PageId): void {
   doc.descendants((node, pos) => {
     const id = node.attrs.blockId;
     if (typeof id !== 'string' || !id) return true;
-    linked ??= linkedBlockIds(getState(), pageId);
+    linked ??= linkedBlockIds(getState(), pageId, getSession().unreadable);
     if (!linked.has(id) && !isCopiedBlockId(id))
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, blockId: null });
     return true;
