@@ -106,9 +106,17 @@ describe('F1 (1352): audit judges rendered semantics, not spelling lists', () =>
     await put('Open.md', '---\nclassification: L1\n---\nopen body\n');
     const vault = await McpVaultManager.open(dir);
     for (const name of Object.keys(variants)) {
-      const page = vault.readPage(name);
-      expect(rendered(page.markdown), name).not.toContain('Secret');
-      expect(page.markdown, name).not.toContain('Secret.md');
+      // patrol 1641: a whole-page audit withhold now answers in
+      // the not-found shape instead of returning a marker body
+      let markdown: string;
+      try {
+        markdown = vault.readPage(name).markdown;
+      } catch (error) {
+        expect(String(error), name).toContain(`Page "${name}" not found in vault.`);
+        continue;
+      }
+      expect(rendered(markdown), name).not.toContain('Secret');
+      expect(markdown, name).not.toContain('Secret.md');
     }
     const controls = vault.readPage('Controls');
     expect(controls.markdown).toContain('href="Open.md"');

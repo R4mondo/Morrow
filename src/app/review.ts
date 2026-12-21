@@ -28,15 +28,47 @@ export async function loadReviews(): Promise<void> {
   emit();
 }
 
+// patrol 1641: grading re-collected every card in the vault (and
+// re-scanned every page for the concealed flag) on each grade,
+// just to prune. A review session grades many cards against one
+// unchanged workspace state, so the live set is cached on the
+// state identity — any edit replaces the state object and the
+// next grade re-collects. The session and unreadable size join
+// the key: a vault switch or a lock/unlock (which mutates the
+// unreadable set in place) must not serve the previous answer.
+// Concealed semantics are exactly the pre-cache ones.
+let liveCache: {
+  session: unknown;
+  state: unknown;
+  unreadableSize: number;
+  live: ReadonlySet<string>;
+  concealed: boolean;
+} | null = null;
+
 export function gradeCard(card: Card, grade: Grade): void {
   // S12: each grade also prunes progress for long-deleted cards
-  const unreadable = getSession().unreadable;
-  const live = new Set(collectCards(getState(), unreadable).map((entry) => entry.id));
+  const session = getSession();
+  const state = getState();
+  const unreadable = session.unreadable;
+  if (
+    !liveCache ||
+    liveCache.session !== session ||
+    liveCache.state !== state ||
+    liveCache.unreadableSize !== unreadable.size
+  ) {
+    liveCache = {
+      session,
+      state,
+      unreadableSize: unreadable.size,
+      live: new Set(collectCards(state, unreadable).map((entry) => entry.id)),
+      // 1352r: an encrypted/unreadable page's cards are invisible to
+      // collectCards, so their progress cannot be proven dead
+      concealed: unreadable.size > 0 || Object.values(state.pages).some((page) => page.encrypted),
+    };
+  }
+  const live = new Set(liveCache.live);
   live.add(card.id);
-  // 1352r: an encrypted/unreadable page's cards are invisible to
-  // collectCards, so their progress cannot be proven dead
-  const concealed =
-    unreadable.size > 0 || Object.values(getState().pages).some((page) => page.encrypted);
+  const concealed = liveCache.concealed;
   log = pruneReviewLog(
     { ...log, [card.id]: schedule(log[card.id], grade, new Date()) },
     live,

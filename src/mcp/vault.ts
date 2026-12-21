@@ -81,6 +81,16 @@ const LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
 export const highestMcpLevel = (levels: DataLevel[]): DataLevel =>
   levels.reduce<DataLevel>((best, level) => (LEVEL_RANK[level] > LEVEL_RANK[best] ? level : best), 'L0');
 
+/**
+ * Patrol 1641: the parser audit withheld a visible page's whole
+ * body, and the marker itself told the caller the page exists and
+ * links to undisclosable material. Internal sentinel only — every
+ * surface converts it to the ordinary not-found answer (read) or
+ * drops the result (search), so withheld and missing are the same
+ * shape. Never let this message reach a caller.
+ */
+class AuditWithheldError extends Error {}
+
 /** generic withheld text: no title, id or content of the page */
 export const mcpWithheldText = (level: DataLevel): string =>
   `Withheld: that material is classified ${level} and cannot be read or changed over MCP. ` +
@@ -462,7 +472,7 @@ export class McpVaultManager {
         },
       )
     )
-      return '[withheld: this page links to material that cannot be disclosed over MCP]';
+      throw new AuditWithheldError('audit withheld');
     return out;
   }
 
@@ -1069,7 +1079,16 @@ export class McpVaultManager {
 
   public readPage(identifier: string): { page: PageMeta; markdown: string; path: string } {
     const read = this.readPageRaw(identifier);
-    return { ...read, markdown: this.scrubHiddenLinks(read.markdown) };
+    try {
+      return { ...read, markdown: this.scrubHiddenLinks(read.markdown) };
+    } catch (error) {
+      // patrol 1641: audit-withheld answers exactly as a missing
+      // page does, echoing only the caller's own identifier
+      if (error instanceof AuditWithheldError)
+        // eslint-disable-next-line preserve-caught-error -- the cause is the withheld marker itself; attaching it would re-open the existence oracle
+        throw new Error(`Page "${identifier}" not found in vault.`);
+      throw error;
+    }
   }
 
   // unscrubbed body for internal read-modify-write (append): writing
@@ -1126,19 +1145,30 @@ export class McpVaultManager {
           ),
         ),
       )
-      .map((result) => {
+      .flatMap((result) => {
         const scrub = (s: { before: string; match: string; after: string }) => ({
           ...s,
           before: this.scrubHiddenTitles(s.before),
           match: this.scrubHiddenTitles(s.match),
           after: this.scrubHiddenTitles(s.after),
         });
-        return {
-          ...result,
-          snippet: result.snippet ? scrub(result.snippet) : result.snippet,
-          snippets: result.snippets.map(scrub),
-          firstMatch: result.firstMatch ? this.scrubHiddenTitles(result.firstMatch) : result.firstMatch,
-        };
+        try {
+          return [
+            {
+              ...result,
+              snippet: result.snippet ? scrub(result.snippet) : result.snippet,
+              snippets: result.snippets.map(scrub),
+              firstMatch: result.firstMatch
+                ? this.scrubHiddenTitles(result.firstMatch)
+                : result.firstMatch,
+            },
+          ];
+        } catch (error) {
+          // patrol 1641: an audit-withheld snippet drops the result
+          // whole, same as a page that never matched
+          if (error instanceof AuditWithheldError) return [];
+          throw error;
+        }
       });
   }
 

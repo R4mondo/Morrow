@@ -59,8 +59,9 @@ describe('F1 (1422): decode before tokenizing', () => {
     await put('Open.md', '---\nclassification: L1\n---\nopen body\n');
     const vault = await McpVaultManager.open(dir);
     for (const name of Object.keys(variants)) {
-      const page = vault.readPage(name);
-      expect(page.markdown, name).toContain('[withheld:');
+      // patrol 1641: whole-page audit withhold = not-found shape,
+      // no marker body returned
+      expect(() => vault.readPage(name), name).toThrow(`Page "${name}" not found in vault.`);
     }
     const controls = vault.readPage('Controls');
     expect(controls.markdown).not.toContain('[withheld:');

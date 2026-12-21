@@ -83,8 +83,17 @@ describe('1503 F1 HTML attribute entity / CSS FF / anchor label', () => {
       await put(`${name}.md`, `---\nclassification: L1\n---\n${body}\n`);
     const vault = await McpVaultManager.open(dir);
     for (const name of Object.keys(variants)) {
-      const page = vault.readPage(name);
-      expect(page.markdown, name).toContain('withheld');
+      // patrol 1641: whole-page audit withhold = not-found shape;
+      // a scrubbed dest still reads back containing 'withheld'
+      let markdown: string;
+      try {
+        markdown = vault.readPage(name).markdown;
+      } catch (error) {
+        expect(String(error), name).toContain(`Page "${name}" not found in vault.`);
+        continue;
+      }
+      expect(markdown, name).toContain('withheld');
+      expect(markdown, name).not.toContain('Secret.md');
     }
     for (const name of Object.keys(controls)) {
       const page = vault.readPage(name);
