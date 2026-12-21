@@ -110,6 +110,7 @@ export class WorkspaceSession {
     if (!page.encrypted || this.unreadable.has(id))
       throw new Error('Only an unlocked encrypted page can be locked.');
     if (!(await this.queue.flush())) throw new Error('Save failed; page left unlocked so no edit is lost.');
+    await this.purgeRevisions(id);
     this.repository.lockPage?.(id);
     this.unreadable.add(id);
     const docs = { ...this.state.docs };
@@ -128,6 +129,13 @@ export class WorkspaceSession {
     if (page.encrypted) return fail('This page is already encrypted.');
     if (this.unreadable.has(id)) return fail('This page could not be read, so it is protected from changes.');
     if (!(await this.queue.flush())) return fail('Save failed; page not protected.');
+    try {
+      await this.purgeRevisions(id);
+    } catch (error) {
+      return fail(
+        `Page not protected: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     await this.repository.protectPage(id, password);
     this.protecting = true;
     let result: Result<WorkspaceState>;
@@ -176,7 +184,51 @@ export class WorkspaceSession {
     if (typeof this.repository.writeMeta !== 'function') {
       throw new Error('Repository has no meta storage; refusing to pretend the disclosure log persisted.');
     }
-    await this.repository.writeMeta(name, text);
+    await this.repository.writeMeta(name, this.withoutEncryptedRevisions(name, text));
+  }
+
+  // S5: the pending-revision sidecar holds marked plaintext per page.
+  // An encrypted page's revisions are never persisted there, whatever
+  // the caller asks — the sidecar sits in .morrow next to the
+  // ciphertext and would keep the wording readable after protect/lock.
+  private withoutEncryptedRevisions(name: string, text: string): string {
+    if (name !== 'whoop-revisions.json') return text;
+    try {
+      const raw: unknown = JSON.parse(text);
+      if (!raw || typeof raw !== 'object') return text;
+      const docs = (raw as { docs?: unknown }).docs;
+      if (!docs || typeof docs !== 'object') return text;
+      let changed = false;
+      for (const id of Object.keys(docs as Record<string, unknown>))
+        if (this.state.pages[id]?.encrypted) {
+          delete (docs as Record<string, unknown>)[id];
+          changed = true;
+        }
+      return changed ? JSON.stringify(raw) : text;
+    } catch {
+      return text;
+    }
+  }
+
+  // S5: protecting or locking a page first purges its pending
+  // revisions from the sidecar; a sidecar that cannot be read or
+  // rewritten fails the operation closed instead of leaving marked
+  // plaintext behind the ciphertext.
+  private async purgeRevisions(id: PageId): Promise<void> {
+    const text = await this.readMeta('whoop-revisions.json').catch(() => null);
+    if (!text) return;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error('Pending revisions could not be read, so they could not be purged.');
+    }
+    const docs =
+      raw && typeof raw === 'object' ? (raw as { docs?: unknown }).docs : undefined;
+    if (!docs || typeof docs !== 'object' || !(id in (docs as Record<string, unknown>)))
+      return;
+    delete (docs as Record<string, unknown>)[id];
+    await this.repository.writeMeta('whoop-revisions.json', JSON.stringify(raw));
   }
 
   activity(): Record<string, number> {
@@ -223,6 +275,7 @@ export class WorkspaceSession {
     const pages = { ...this.state.pages };
     const docs = { ...this.state.docs };
     const accepted: PageId[] = [];
+    const restamp: PageId[] = [];
     for (const page of patch.pages) {
       if (this.queue.isDirty(page.id)) continue;
       // wave6: an external rewrite is an edit like any other — real
@@ -237,6 +290,14 @@ export class WorkspaceSession {
       pages[page.id] =
         before && (docChanged || before.title !== page.title) ? clearSynthetic(guarded) : guarded;
       if (patch.docs[page.id]) docs[page.id] = patch.docs[page.id]!;
+      // S5: the quarantine must reach the file, not just memory — an
+      // external plaintext replacement of a ciphertext page (or a
+      // frontmatter-only downgrade) left on disk as written was
+      // trusted again after a restart. Queue the guarded stamps for
+      // write-back; the watcher echo of that write guards to itself.
+      const stamps = (p: typeof page) => JSON.stringify([p.extra, p.properties, p.tags]);
+      if (docs[page.id] !== undefined && stamps(pages[page.id]!) !== stamps(page))
+        restamp.push(page.id);
       accepted.push(page.id);
     }
     for (const id of patch.removed) {
@@ -260,6 +321,9 @@ export class WorkspaceSession {
       this.state = { pages, docs };
       for (const listener of this.listeners) listener();
     }
+    const writable = restamp.filter((id) => !this.unreadable.has(id) && docs[id] !== undefined);
+    if (writable.length > 0)
+      this.queue.enqueue({ pages: new Set(writable), docs: new Set(), removed: new Set() });
     for (const listener of this.externalListeners) listener(patch, accepted);
     return accepted;
   }
