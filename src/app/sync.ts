@@ -1,8 +1,10 @@
 // pulls changes from your other computers into this vault, the files then flow in like any other outside edit
 import { foldersToTidy, planPull } from '../core/sync';
+import { guardIncomingSyncFile, guardSyncDelete } from '../core/syncGate';
 import { commitEditors } from './editor/commits';
 import { desktop } from './platform/desktop';
 import type { SyncStatus } from './platform/desktop';
+import { recordedImport } from './platform/recordedSave';
 import { t, tp } from './i18n';
 import { toast } from './ui';
 import { getSession } from './workspace';
@@ -14,7 +16,32 @@ export interface SyncResult {
   ok: boolean;
   received: number;
   conflicts: number;
+  // S4: files the classification gate kept from crossing, either way
+  withheld: number;
   error?: string;
+}
+
+// S4: a withheld file keeps its old base, so every auto-sync would
+// plan (and disclosure-record) the same refusal again. Remember the
+// exact peer/path/hash refused; a changed hash is a new question.
+const withheldSeen = new Set<string>();
+
+function decodeText(base64: string): string | null {
+  try {
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function encodeText(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }
 
 let running: Promise<SyncResult> | null = null;
@@ -57,7 +84,7 @@ export async function syncWith(peerId: string, options: { askBack?: boolean } = 
 async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
   const sync = desktop?.sync;
   const vault = desktop?.vault;
-  if (!sync || !vault) return { ok: false, received: 0, conflicts: 0, error: t('toasts.syncNeedsDesktop') };
+  if (!sync || !vault) return { ok: false, received: 0, conflicts: 0, withheld: 0, error: t('toasts.syncNeedsDesktop') };
   try {
     const status = await sync.status();
     const here = await vault.identity();
@@ -71,6 +98,7 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
         ok: false,
         received: 0,
         conflicts: 0,
+        withheld: 0,
         error: hello.vaultId
           ? t('toasts.peerDifferentVault', { name: hello.name, vault: hello.vaultName ?? '' })
           : t('toasts.peerNoVault', { name: hello.name }),
@@ -95,51 +123,113 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
     const nextBase = { ...plan.base };
     let received = 0;
     let conflicts = 0;
+    let withheld = 0;
+    let deleted = 0;
     const removed: string[] = [];
+    const seenKey = (path: string, hash: string) => `${peerId}\n${path}\n${hash}`;
+    const fresh = plan.actions.filter(
+      (action) => !withheldSeen.has(seenKey(action.path, action.hash)),
+    );
+    withheld = plan.actions.length - fresh.length;
     const fetchFile = async (path: string) => {
       const file = (await sync.request(peerId, { op: 'get', vaultId: here.id, path })) as {
         data?: string | null;
+        withheld?: boolean;
       };
-      return file.data ?? null;
+      return file;
     };
-    for (const action of plan.actions) {
-      if (action.kind === 'delete') {
-        const results = (await vault.apply([{ op: 'remove', path: action.path }])) as Array<{ ok: boolean }>;
-        if (!results[0]?.ok) restore(nextBase, base, action.path);
-        else removed.push(action.path);
-        continue;
-      }
-      const data = await fetchFile(action.from ?? action.path);
-      if (data === null) {
-        restore(nextBase, base, action.path);
-        continue;
-      }
-      if (action.kind === 'conflict') {
-        // our version keeps living under a conflict name before theirs takes the file's name
-        const ours = await vault.readSynced(action.path);
-        if (ours === null || !(await vault.writeSynced(action.copy, ours, null)).ok) {
+    const apply = async (): Promise<string | null> => {
+      for (const action of fresh) {
+        const refuse = () => {
+          withheld++;
+          withheldSeen.add(seenKey(action.path, action.hash));
           restore(nextBase, base, action.path);
+        };
+        if (action.kind === 'delete') {
+          // S4: a peer deletion never deletes a local encrypted/L3 page
+          const ours =
+            local[action.path] === undefined ? null : await vault.readSynced(action.path);
+          const localText = ours === null ? null : decodeText(ours);
+          if (!guardSyncDelete(action.path, localText)) {
+            refuse();
+            continue;
+          }
+          const results = (await vault.apply([{ op: 'remove', path: action.path }])) as Array<{
+            ok: boolean;
+          }>;
+          if (!results[0]?.ok) restore(nextBase, base, action.path);
+          else {
+            removed.push(action.path);
+            deleted++;
+          }
           continue;
         }
-        conflicts++;
+        const file = await fetchFile(action.from ?? action.path);
+        if (file.data == null) {
+          // the peer's classification gate withheld it, or it vanished
+          if (file.withheld) refuse();
+          else restore(nextBase, base, action.path);
+          continue;
+        }
+        let data = file.data;
+        if (action.path.toLowerCase().endsWith('.md')) {
+          // S4: stamps are gated on the bytes before anything is
+          // written — downgrades quarantine on disk, plaintext never
+          // replaces ciphertext, synthetic/claim never copy
+          const incoming = decodeText(data);
+          const ours =
+            local[action.path] === undefined ? null : await vault.readSynced(action.path);
+          const localText = ours === null ? null : decodeText(ours);
+          if (incoming === null || (local[action.path] !== undefined && localText === null)) {
+            refuse();
+            continue;
+          }
+          const gated = guardIncomingSyncFile(action.path, incoming, localText);
+          if (gated.action === 'withhold') {
+            refuse();
+            continue;
+          }
+          data = encodeText(gated.text);
+        }
+        if (action.kind === 'conflict') {
+          // our version keeps living under a conflict name before theirs takes the file's name
+          const ours = await vault.readSynced(action.path);
+          if (ours === null || !(await vault.writeSynced(action.copy, ours, null)).ok) {
+            restore(nextBase, base, action.path);
+            continue;
+          }
+          conflicts++;
+        }
+        const written = await vault.writeSynced(action.path, data, local[action.path] ?? null);
+        if (written.ok) received++;
+        // changed here while syncing, the next sync sorts it out
+        else restore(nextBase, base, action.path);
       }
-      const written = await vault.writeSynced(action.path, data, local[action.path] ?? null);
-      if (written.ok) received++;
-      // changed here while syncing, the next sync sorts it out
-      else restore(nextBase, base, action.path);
-    }
+      return fresh.length
+        ? `${received} received, ${deleted} deleted, ${conflicts} conflicts, ${withheld} withheld by classification gate`
+        : null;
+    };
+    // S4: what crosses between computers is disclosure-recorded like
+    // any other import — intent first, counts only, log broken means
+    // nothing is fetched or written
+    if (fresh.length) await recordedImport('LAN sync pull', apply);
+    if (withheld > 0)
+      noteSyncProblem(
+        `${withheld} file(s) withheld by the classification gate during sync with ${hello.name}`,
+      );
     // folders left empty go too, a folder that still holds something stays
     const tidy = foldersToTidy(removed);
     if (tidy.length) await vault.apply(tidy.map((path) => ({ op: 'rmdir', path }))).catch(() => undefined);
     await vault.saveSyncBase(peerId, nextBase);
     await sync.mark(peerId);
     if (askBack) await sync.request(peerId, { op: 'pull' }).catch(() => undefined);
-    return { ok: true, received, conflicts };
+    return { ok: true, received, conflicts, withheld };
   } catch (error) {
     return {
       ok: false,
       received: 0,
       conflicts: 0,
+      withheld: 0,
       error: error instanceof Error ? error.message : String(error),
     };
   }

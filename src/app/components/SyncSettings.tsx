@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { commitEditors } from '../editor/commits';
 import { useTranslation } from '../i18n';
 import { copyText, desktop, isMobile } from '../platform/desktop';
-import { recordedCopy } from '../platform/recordedSave';
+import { recordedCopy, recordedEgress } from '../platform/recordedSave';
 import type { CloudFolder, SyncStatus } from '../platform/desktop';
 import { copyVaultFrom, noteSyncProblem, syncDiagnostics, syncWith } from '../sync';
 import { switchVault } from '../vaults';
@@ -75,9 +75,12 @@ export function NetworkSettings() {
     refresh();
     if (result.ok)
       toast(
-        result.received === 0
+        (result.received === 0
           ? t('settings.sync.upToDate', { name: peerName })
-          : tp('settings.sync.receivedChanges', result.received, { name: peerName }),
+          : tp('settings.sync.receivedChanges', result.received, { name: peerName })) +
+          (result.withheld > 0
+            ? ` ${t('settings.sync.withheldChanges', { count: result.withheld })}`
+            : ''),
       );
     else {
       noteSyncProblem(`Syncing with ${peerName} failed: ${result.error ?? 'no answer'}`);
@@ -255,9 +258,23 @@ function CloudFolders() {
     try {
       commitEditors();
       await getSession().flush();
-      const result = await desktop!.vault!.copyInto(dir);
-      if (result.ok && result.path) await switchVault(result.path);
-      else toast(result.error ?? t('settings.sync.vaultCopyFailed'), { tone: 'error' });
+      // S4: moving the vault into a cloud folder is egress of the
+      // whole vault as plain files — disclosure-recorded intent
+      // first, and a broken log means nothing is copied
+      const holder: { copied: { ok: boolean; path?: string; error?: string } | null } = {
+        copied: null,
+      };
+      const saved = await recordedEgress(
+        'vault copy into cloud folder',
+        async () => {
+          holder.copied = await desktop!.vault!.copyInto(dir);
+          return holder.copied.ok;
+        },
+        { failureWord: 'failed' },
+      );
+      if (saved && holder.copied?.path) await switchVault(holder.copied.path);
+      else if (holder.copied && !holder.copied.ok)
+        toast(holder.copied.error ?? t('settings.sync.vaultCopyFailed'), { tone: 'error' });
     } finally {
       setBusy(false);
     }

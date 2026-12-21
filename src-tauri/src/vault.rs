@@ -249,11 +249,28 @@ pub fn chooser_start(start: Option<String>) -> PathBuf {
         .unwrap_or_else(paths::documents_dir)
 }
 
+// S4: a vault copied into a cloud folder must not carry the plain
+// text history package (or the pending-revision sidecar) with it —
+// the cloud app would upload every kept old version wholesale. They
+// stay on this computer; the copy starts a fresh history there.
+fn copy_excluded(relative: &Path) -> bool {
+    relative == Path::new(".morrow/history")
+        || relative == Path::new(".morrow/whoop-revisions.json")
+}
+
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_tree_at(from, to, Path::new(""))
+}
+
+fn copy_tree_at(from: &Path, to: &Path, relative: &Path) -> std::io::Result<()> {
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let kind = entry.file_type()?;
+        let child = relative.join(entry.file_name());
+        if copy_excluded(&child) {
+            continue;
+        }
         let target = to.join(entry.file_name());
         if kind.is_symlink() {
             let link = fs::read_link(entry.path())?;
@@ -264,7 +281,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
                 let _ = link;
             }
         } else if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
+            copy_tree_at(&entry.path(), &target, &child)?;
         } else {
             fs::copy(entry.path(), &target)?;
         }
@@ -272,7 +289,8 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-// copies the open vault, history and all, into another folder such as a cloud app's, and returns the copy
+// copies the open vault into another folder such as a cloud app's, and returns the copy.
+// page history and the revision sidecar stay behind (copy_excluded)
 pub fn copy_into(parent: &str) -> Value {
     let Some(root) = current() else {
         return json!({ "ok": false, "error": "No vault is open." });
@@ -1159,6 +1177,155 @@ pub fn synced_file_base64(relative: &str) -> Option<String> {
     read_bytes(relative).map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+// S4 (0322+0522): serving a paired peer is egress, so it is
+// classification-gated like every other channel: a plaintext page at
+// L3 (every unmarked page) never leaves this computer, an encrypted
+// page leaves only as ciphertext, and unstamped content (attachments,
+// canvases, bookkeeping that carries titles or calendar addresses) is
+// withheld rather than guessed at. Local reads (synced_file_base64,
+// for conflict copies on this machine) are not gated. The bool says
+// "withheld by the gate" so the puller can tell refusal from absence.
+pub fn peer_file_base64(relative: &str) -> (Option<String>, bool) {
+    use base64::Engine;
+    if !is_synced_path(relative) {
+        return (None, false);
+    }
+    let shared_bookkeeping = relative == IGNORE_FILE
+        || matches!(
+            relative,
+            ".morrow/property-types.json"
+                | ".morrow/tag-colors.json"
+                | ".morrow/sidebar-sections.json"
+        )
+        || relative.starts_with(".morrow/emoji/");
+    if !shared_bookkeeping && !relative.to_lowercase().ends_with(".md") {
+        return (None, true);
+    }
+    let Some(bytes) = read_bytes(relative) else {
+        return (None, false);
+    };
+    if !shared_bookkeeping {
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return (None, true);
+        };
+        if !peer_may_receive_page(text) {
+            return (None, true);
+        }
+    }
+    (
+        Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        false,
+    )
+}
+
+// encrypted ciphertext, or a plaintext page explicitly below L3.
+// Duplicate stamp keys resolve to the highest level, an unparseable
+// classification fails closed at L3, and no stamp means L3.
+fn is_level_tag(token: &str) -> bool {
+    let tag = token.trim_matches(|c| c == '"' || c == '\'' || c == '[' || c == ']' || c == '#');
+    tag.len() == 2
+        && tag[..1].eq_ignore_ascii_case("l")
+        && tag[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+fn peer_may_receive_page(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.first().map(|line| line.trim()) != Some("---") {
+        return false;
+    }
+    let mut explicit: Option<u8> = None;
+    let mut in_tags = false;
+    let mut encrypted_marker = false;
+    let mut body_start = lines.len();
+    let mut consider = |token: &str, explicit: &mut Option<u8>| {
+        let value = token
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'' || c == '[' || c == ']' || c == ',' || c == '#')
+            .to_uppercase();
+        if value.is_empty() {
+            return;
+        }
+        let rank = match value.as_str() {
+            "L0" => 0,
+            "L1" => 1,
+            "L2" => 2,
+            _ => 3,
+        };
+        if explicit.is_none_or(|best| rank > best) {
+            *explicit = Some(rank);
+        }
+    };
+    for (index, line) in lines.iter().enumerate().skip(1) {
+        let trimmed = line.trim();
+        if trimmed == "---" || trimmed == "..." {
+            body_start = index + 1;
+            break;
+        }
+        if in_tags && trimmed.starts_with("- ") {
+            let tag = trimmed[2..].trim();
+            if is_level_tag(tag) {
+                consider(tag, &mut explicit);
+            }
+            continue;
+        }
+        in_tags = false;
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.starts_with(char::is_whitespace) {
+            continue;
+        }
+        match key.trim().to_lowercase().as_str() {
+            "morrow-encrypted" => {
+                if value.trim() == "aes-256-gcm" {
+                    encrypted_marker = true;
+                }
+            }
+            "classification" => {
+                for token in value.split(',') {
+                    consider(token, &mut explicit);
+                }
+            }
+            "tags" | "tag" => {
+                if value.trim().is_empty() {
+                    in_tags = true;
+                } else {
+                    for token in value.split(|c: char| c == ',' || c.is_whitespace()) {
+                        let tag = token.trim();
+                        if is_level_tag(tag) {
+                            consider(tag, &mut explicit);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if encrypted_marker {
+        // the marker is file-authored; only the shape encryptPage
+        // writes (notice line, then base64) is ciphertext, a forged
+        // marker over plaintext is judged as the plaintext page it is
+        let body: Vec<&str> = lines[body_start..]
+            .iter()
+            .map(|line| line.trim())
+            .filter(|line| !line.is_empty())
+            .collect();
+        let payload = match body.first() {
+            Some(first) if first.starts_with("This page is encrypted") => &body[1..],
+            _ => &body[..],
+        };
+        if !payload.is_empty()
+            && payload.iter().all(|line| {
+                line.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+            })
+        {
+            return true;
+        }
+    }
+    explicit.is_some_and(|rank| rank < 3)
+}
+
 // writes a file that came from another computer, only when this computer's copy is still the one the plan saw
 pub fn write_synced(relative: &str, data: &str, expect: Option<String>) -> Result<Value> {
     use base64::Engine;
@@ -1587,6 +1754,42 @@ mod tests {
         assert!(is_synced_path(".morrow/calendars.json"));
         assert!(is_synced_path(".morrow/emoji/party_cat.png"));
         assert!(is_synced_path("Notes/Page.md"));
+    }
+
+    // S4: LAN serving is classification-gated egress
+    #[test]
+    fn peer_gate_withholds_l3_and_unmarked_plaintext() {
+        assert!(!peer_may_receive_page("# Title\n\nbody\n"));
+        assert!(!peer_may_receive_page(
+            "---\nclassification: L3\n---\nsecret\n"
+        ));
+        assert!(!peer_may_receive_page(
+            "---\nclassification: L0\nclassification: L3\n---\nsecret\n"
+        ));
+        assert!(!peer_may_receive_page(
+            "---\nclassification: bogus\n---\nsecret\n"
+        ));
+        assert!(!peer_may_receive_page("---\ntags: [l3]\n---\nsecret\n"));
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page("---\ntags:\n  - l2\n  - matter\n---\nbody\n"));
+        assert!(peer_may_receive_page("---\ntags: [l1, matter]\n---\nbody\n"));
+        // ciphertext leaves; a forged marker over plaintext does not
+        assert!(peer_may_receive_page(
+            "---\nmorrow-encrypted: aes-256-gcm\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n"
+        ));
+        assert!(!peer_may_receive_page(
+            "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\n---\nsecret plaintext body!\n"
+        ));
+    }
+
+    #[test]
+    fn cloud_copy_leaves_history_behind() {
+        assert!(copy_excluded(Path::new(".morrow/history")));
+        assert!(copy_excluded(Path::new(".morrow/whoop-revisions.json")));
+        assert!(!copy_excluded(Path::new(".morrow/workspace.json")));
+        assert!(!copy_excluded(Path::new("Notes/history")));
     }
 
     // one test for the dialog slot: it is process-global, so the cases run

@@ -369,7 +369,9 @@ fn handle(mut request: tiny_http::Request) {
                     Some(path)
                         if payload["vaultId"] == vault["id"] && vault::is_synced_path(path) =>
                     {
-                        json!({ "data": vault::synced_file_base64(path) })
+                        // S4: classification-gated egress, see vault.rs
+                        let (data, withheld) = vault::peer_file_base64(path);
+                        json!({ "data": data, "withheld": withheld })
                     }
                     _ => json!({ "error": "not allowed" }),
                 }
