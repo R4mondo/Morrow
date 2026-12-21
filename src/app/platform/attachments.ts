@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { isEncryptedFilePath } from '../../core/crypto';
 import type { FileId, FileMeta, PageId } from '../../core/model';
 import type { StoredFile } from '../../storage/repository';
@@ -15,6 +16,40 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_STORE_TOTAL_BYTES = 500 * 1024 * 1024;
 
 const urls = new Map<FileId, Promise<string | null>>();
+
+const storedNames = new Map<string, Promise<string | null>>();
+
+// S5 presentation: an encrypted attachment's path is an opaque blob
+// name; the original name lives inside the ciphertext (or the plain
+// container unprotect leaves at the same path). Resolve it for
+// display where the file is already visible — property chips, the
+// canvas file card, the Files list. Locked/tampered reads as null
+// (callers show the locked label, never the opaque name) and is not
+// cached, so unlocking and re-rendering resolves it. Concealment
+// itself is unchanged: this only names what a surface already shows.
+export function useStoredFileName(path: string): string | null {
+  const [resolved, setResolved] = useState<{ path: string; name: string | null } | null>(null);
+  useEffect(() => {
+    if (!isEncryptedFilePath(path)) return;
+    let live = true;
+    let pending = storedNames.get(path);
+    if (!pending) {
+      pending = getSession()
+        .getFile(path)
+        .then((file) => file?.meta.name ?? null)
+        .catch(() => null);
+      storedNames.set(path, pending);
+      void pending.then((value) => {
+        if (!value && storedNames.get(path) === pending) storedNames.delete(path);
+      });
+    }
+    void pending.then((value) => live && setResolved({ path, name: value }));
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  return resolved?.path === path ? resolved.name : null;
+}
 
 // files in a vault load straight from disk, browser storage hands out object urls created once per file
 export function fileUrl(id: FileId): Promise<string | null> {

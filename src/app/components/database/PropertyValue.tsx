@@ -24,7 +24,7 @@ import type {
 } from '../../../core/model';
 import { isEncryptedFilePath } from '../../../core/crypto';
 import { desktop, openExternal } from '../../platform/desktop';
-import { downloadFile, storeFiles } from '../../platform/attachments';
+import { downloadFile, storeFiles, useStoredFileName } from '../../platform/attachments';
 import { Menu } from '../Menu';
 import { Popover } from '../Popover';
 import { PROP_ICONS } from './propIcons';
@@ -106,42 +106,49 @@ function openStoredFile(path: string): void {
 export function FileChips({ paths, onRemove }: { paths: string[]; onRemove?: (path: string) => void }) {
   return (
     <>
-      {paths.map((path) => {
-        const name = fileName(path);
-        const Icon = PICTURE.test(name) ? ImageIcon : FileText;
-        return (
-          <span key={path} className="file-chip" title={path}>
-            <span
-              role="link"
-              tabIndex={0}
-              className="file-chip-name"
-              aria-label={t('database.openFileAria', { name })}
-              onClick={(event) => {
-                event.stopPropagation();
-                openStoredFile(path);
-              }}
-              onKeyDown={(event) => event.key === 'Enter' && openStoredFile(path)}
-            >
-              <Icon size={12} />
-              {name}
-            </span>
-            {onRemove && (
-              <button
-                type="button"
-                className="file-chip-remove"
-                aria-label={t('database.removeFileAria', { name })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRemove(path);
-                }}
-              >
-                <X size={11} />
-              </button>
-            )}
-          </span>
-        );
-      })}
+      {paths.map((path) => (
+        <FileChip key={path} path={path} onRemove={onRemove} />
+      ))}
     </>
+  );
+}
+
+function FileChip({ path, onRemove }: { path: string; onRemove?: (path: string) => void }) {
+  // S5: an encrypted attachment's path is opaque; show the original
+  // name when it resolves, the locked label when it cannot
+  const stored = useStoredFileName(path);
+  const name = stored ?? (isEncryptedFilePath(path) ? t('files.locked') : fileName(path));
+  const Icon = PICTURE.test(name) ? ImageIcon : FileText;
+  return (
+    <span className="file-chip" title={name}>
+      <span
+        role="link"
+        tabIndex={0}
+        className="file-chip-name"
+        aria-label={t('database.openFileAria', { name })}
+        onClick={(event) => {
+          event.stopPropagation();
+          openStoredFile(path);
+        }}
+        onKeyDown={(event) => event.key === 'Enter' && openStoredFile(path)}
+      >
+        <Icon size={12} />
+        {name}
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          className="file-chip-remove"
+          aria-label={t('database.removeFileAria', { name })}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(path);
+          }}
+        >
+          <X size={11} />
+        </button>
+      )}
+    </span>
   );
 }
 

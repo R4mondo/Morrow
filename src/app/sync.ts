@@ -1,5 +1,5 @@
 // pulls changes from your other computers into this vault, the files then flow in like any other outside edit
-import { foldersToTidy, planPull } from '../core/sync';
+import { foldersToTidy, planPull, rememberWithheld, withheldKey } from '../core/sync';
 import { guardIncomingSyncFile, guardSyncDelete } from '../core/syncGate';
 import { commitEditors } from './editor/commits';
 import { desktop } from './platform/desktop';
@@ -77,12 +77,17 @@ export async function syncDiagnostics(): Promise<string> {
   return lines.join('\n');
 }
 
-export async function syncWith(peerId: string, options: { askBack?: boolean } = {}): Promise<SyncResult> {
-  running ??= pullFrom(peerId, options.askBack !== false).finally(() => (running = null));
+export async function syncWith(
+  peerId: string,
+  options: { askBack?: boolean; retryWithheld?: boolean } = {},
+): Promise<SyncResult> {
+  running ??= pullFrom(peerId, options.askBack !== false, options.retryWithheld === true).finally(
+    () => (running = null),
+  );
   return running;
 }
 
-async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
+async function pullFrom(peerId: string, askBack: boolean, retryWithheld = false): Promise<SyncResult> {
   const sync = desktop?.sync;
   const vault = desktop?.vault;
   if (!sync || !vault) return { ok: false, received: 0, conflicts: 0, withheld: 0, error: t('toasts.syncNeedsDesktop') };
@@ -127,10 +132,12 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
     let withheld = 0;
     let deleted = 0;
     const removed: string[] = [];
-    const seenKey = (path: string, hash: string) => `${peerId}\n${path}\n${hash}`;
-    const fresh = plan.actions.filter(
-      (action) => !withheldSeen.has(seenKey(action.path, action.hash)),
-    );
+    const seenKey = (path: string, hash: string) => withheldKey(peerId, path, hash);
+    // a manual sync is the user asking again: withheld files are
+    // re-judged (the gate still decides), auto-sync stays quiet
+    const fresh = retryWithheld
+      ? plan.actions
+      : plan.actions.filter((action) => !withheldSeen.has(seenKey(action.path, action.hash)));
     withheld = plan.actions.length - fresh.length;
     const fetchFile = async (path: string) => {
       const file = (await sync.request(peerId, { op: 'get', vaultId: here.id, path })) as {
@@ -143,7 +150,7 @@ async function pullFrom(peerId: string, askBack: boolean): Promise<SyncResult> {
       for (const action of fresh) {
         const refuse = () => {
           withheld++;
-          withheldSeen.add(seenKey(action.path, action.hash));
+          rememberWithheld(withheldSeen, seenKey(action.path, action.hash));
           restore(nextBase, base, action.path);
         };
         if (action.kind === 'delete') {

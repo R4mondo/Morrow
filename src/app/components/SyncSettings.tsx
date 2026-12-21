@@ -70,7 +70,7 @@ export function NetworkSettings() {
 
   const syncNow = async (peerId: string, peerName: string) => {
     setBusy(peerId);
-    const result = await syncWith(peerId);
+    const result = await syncWith(peerId, { retryWithheld: true });
     setBusy(null);
     refresh();
     if (result.ok)

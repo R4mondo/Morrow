@@ -16,7 +16,8 @@ import { isConcealedFile } from '../../core/portability';
 import type { FileUseIndex } from '../../core/portability';
 import { t } from '../i18n';
 import { currentFileUseIndex } from '../operations';
-import { fileUrl, formatBytes } from '../platform/attachments';
+import { fileUrl, formatBytes, useStoredFileName } from '../platform/attachments';
+import { isEncryptedFilePath } from '../../core/crypto';
 import { desktop } from '../platform/desktop';
 import { openPage } from '../router';
 import { confirmAction, toast } from '../ui';
@@ -161,7 +162,11 @@ function FileCard({
   deletable: boolean;
 }) {
   const [url, setUrl] = useState<string | null>(null);
-  const picture = file.type.startsWith('image/');
+  // S5: an orphan/plain-container blob shows its original name, an
+  // unresolvable one the locked label — never the opaque blob name
+  const stored = useStoredFileName(file.id);
+  const name = stored ?? (isEncryptedFilePath(file.id) ? t('files.locked') : file.name);
+  const picture = file.type.startsWith('image/') || (stored !== null && /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(stored));
   useEffect(() => {
     if (picture) void fileUrl(file.id).then(setUrl);
   }, [file.id, picture]);
@@ -178,8 +183,8 @@ function FileCard({
         {picture && url ? <img src={url} alt="" loading="lazy" /> : <FileKindIcon file={file} />}
       </button>
       <div className="file-card-body">
-        <span className="file-card-name" title={file.name}>
-          {file.name}
+        <span className="file-card-name" title={name}>
+          {name}
         </span>
         <span className="muted small">
           {formatBytes(file.size)} · {relativeTime(file.createdAt)}
@@ -233,7 +238,7 @@ function FileCard({
               title={t('files.delete')}
               onClick={() =>
                 confirmAction({
-                  title: t('files.deleteTitle', { name: file.name }),
+                  title: t('files.deleteTitle', { name }),
                   body: t('files.deleteBody'),
                   confirmLabel: t('files.delete'),
                   danger: true,

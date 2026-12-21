@@ -23,7 +23,8 @@ import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle } from '../../core/search';
 import { isImagePath } from '../../core/vault/paths';
 import { isEffectivelyTrashed, visibleTitleOf } from '../../core/tree';
-import { fileUrl } from '../platform/attachments';
+import { fileUrl, useStoredFileName } from '../platform/attachments';
+import { isEncryptedFilePath } from '../../core/crypto';
 import { drawCanvas, takeCanvasImageRequest } from '../canvasImage';
 import { safeFileName } from '../../core/portability';
 import { desktop, openExternal } from '../platform/desktop';
@@ -1669,7 +1670,11 @@ function PageCard({ pageId, capturing = false }: { pageId: PageId; capturing?: b
 
 function FileCard({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  const image = isImagePath(path);
+  // S5: never the opaque blob name — original name when it
+  // resolves, locked label when the owning page is locked
+  const stored = useStoredFileName(path);
+  const name = stored ?? (isEncryptedFilePath(path) ? t('files.locked') : path.split('/').pop());
+  const image = isImagePath(stored ?? path);
   useEffect(() => {
     let live = true;
     if (image) void fileUrl(path).then((value) => live && setUrl(value));
@@ -1677,6 +1682,6 @@ function FileCard({ path }: { path: string }) {
       live = false;
     };
   }, [path, image]);
-  if (image && url) return <img className="canvas-image" src={url} alt={path} draggable={false} />;
-  return <span className="canvas-file">{path.split('/').pop()}</span>;
+  if (image && url) return <img className="canvas-image" src={url} alt={name} draggable={false} />;
+  return <span className="canvas-file">{name}</span>;
 }

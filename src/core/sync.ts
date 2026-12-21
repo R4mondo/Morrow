@@ -11,6 +11,26 @@ export type SyncAction =
   | { kind: 'conflict'; path: string; hash: string; copy: string; from?: string }
   | { kind: 'delete'; path: string; hash: string };
 
+// S4/C3 withheld memory: a refused peer/path/hash is not re-planned
+// (or re-recorded) on every auto-sync. Bounded — oldest evicted —
+// and a manual sync retries, since local conditions (a downgrade,
+// an unlock) may have changed what the gate decides.
+export const WITHHELD_SEEN_CAP = 512;
+
+export function withheldKey(peerId: string, path: string, hash: string): string {
+  return `${peerId}\n${path}\n${hash}`;
+}
+
+export function rememberWithheld(seen: Set<string>, key: string): void {
+  seen.delete(key);
+  seen.add(key);
+  while (seen.size > WITHHELD_SEEN_CAP) {
+    const oldest = seen.values().next().value;
+    if (oldest === undefined) break;
+    seen.delete(oldest);
+  }
+}
+
 export interface SyncPlan {
   actions: SyncAction[];
   // what both sides will agree on once the actions are done, saved as the base for next time
