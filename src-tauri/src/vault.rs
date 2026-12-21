@@ -1827,11 +1827,16 @@ fn peer_may_receive_page(text: &str) -> bool {
 
 // Milestone 13 step 2 (shadow mode): event-layer true-YAML stamp
 // grading beside the hand-written line scanner above, mirroring TS
-// splitFrontmatter + parseYaml duplicate-stamp merging + stampsOf.
-// The shadow only records divergences (peer_gate_shadowed) and is
-// pinned by the corpus test; the scanner still decides what a peer
-// receives. Nested properties stay top-level only, matching both
-// current ends — that calibre awaits Raymond, not settled here.
+// splitFrontmatter (parseSimple fast path included, patrol 1822) +
+// parseYaml duplicate-stamp merging + stampsOf. The shadow only
+// records divergences (peer_gate_shadowed) and is pinned by the
+// corpus test; the scanner still decides what a peer receives.
+// Step 3 (cutting peer grading over to this grader and deleting
+// the scanner) is FROZEN until the shadow/TS equivalence holds
+// under attack probing and Raymond rules on the two registered
+// quirks (dup-empty-class L0 accumulator, nested classification
+// top-level only) — patrol 1822 broke the equivalence twice after
+// step 2 landed, so a green corpus alone does not unfreeze it.
 #[derive(Clone, Debug, PartialEq)]
 struct ShadowGrade {
     explicit: Option<u8>,
@@ -1841,44 +1846,55 @@ struct ShadowGrade {
     peer: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum ShadowNode {
     Null,
     Bool(bool),
     Str(String),
-    // the usize counts alias expansions inside the subtree, so an
-    // alias of an alias-heavy node charges what TS maxAliasCount
-    // charges when toJS expands it recursively
-    Seq(Vec<ShadowNode>, usize),
-    Map(Vec<(ShadowNode, ShadowNode)>, usize),
+    Seq(Vec<std::rc::Rc<ShadowNode>>),
+    Map(Vec<(std::rc::Rc<ShadowNode>, std::rc::Rc<ShadowNode>)>),
+    // an alias keeps the anchored node shared (Rc, never a subtree
+    // clone — patrol 1822: 90 aliases of a 100k-item anchor cloned
+    // 9M nodes on the live peer-read path) plus the anchor id, so
+    // TS alias billing can be mirrored exactly (below)
+    Alias(usize, std::rc::Rc<ShadowNode>),
 }
 
-fn shadow_alias_count(node: &ShadowNode) -> usize {
+fn shadow_deref(node: &ShadowNode) -> &ShadowNode {
     match node {
-        ShadowNode::Seq(_, count) | ShadowNode::Map(_, count) => *count,
-        _ => 0,
+        ShadowNode::Alias(_, inner) => shadow_deref(inner),
+        other => other,
     }
 }
 
 // TS scalar resolution for the shapes stampsOf can observe: plain
 // null/bool spellings type, everything else is the string it reads
 // as (numbers included — String(2) and "2" judge alike), quoted and
-// block scalars are always strings, core tags type explicitly, and
-// unknown tags leave the scalar a string like the TS yaml library.
+// block scalars are always strings, core tags type explicitly only
+// when the value resolves under the tag (!!null L1 and !!bool yes
+// read as strings at the TS end, patrol 1822), and unknown tags
+// leave the scalar a string like the TS yaml library.
 fn shadow_scalar(value: String, plain: bool, tag: Option<&yaml_rust2::parser::Tag>) -> ShadowNode {
+    let null_spelling = matches!(value.as_str(), "" | "~" | "null" | "Null" | "NULL");
     if let Some(tag) = tag {
         if tag.handle == "tag:yaml.org,2002:" {
             return match tag.suffix.as_str() {
-                "null" => ShadowNode::Null,
-                "bool" => ShadowNode::Bool(matches!(value.as_str(), "true" | "True" | "TRUE")),
+                "null" if null_spelling => ShadowNode::Null,
+                "bool" => match value.as_str() {
+                    "true" | "True" | "TRUE" => ShadowNode::Bool(true),
+                    "false" | "False" | "FALSE" => ShadowNode::Bool(false),
+                    _ => ShadowNode::Str(value),
+                },
                 _ => ShadowNode::Str(value),
             };
         }
         return ShadowNode::Str(value);
     }
     if plain {
+        if null_spelling {
+            return ShadowNode::Null;
+        }
         match value.as_str() {
-            "" | "~" | "null" | "Null" | "NULL" => return ShadowNode::Null,
             "true" | "True" | "TRUE" => return ShadowNode::Bool(true),
             "false" | "False" | "FALSE" => return ShadowNode::Bool(false),
             _ => {}
@@ -1888,48 +1904,100 @@ fn shadow_scalar(value: String, plain: bool, tag: Option<&yaml_rust2::parser::Ta
 }
 
 enum ShadowFrame {
-    Seq(Vec<ShadowNode>, usize, usize),
-    Map(Vec<(ShadowNode, ShadowNode)>, Option<ShadowNode>, usize, usize),
+    Seq(Vec<std::rc::Rc<ShadowNode>>, usize),
+    Map(
+        Vec<(std::rc::Rc<ShadowNode>, std::rc::Rc<ShadowNode>)>,
+        Option<std::rc::Rc<ShadowNode>>,
+        usize,
+    ),
+}
+
+// TS yaml alias billing (maxAliasCount in toJS), mirrored exactly
+// (patrol 1822): each anchored node carries count (starting at 1
+// for its own conversion, +1 per alias resolved to it) and a
+// lazily computed aliasCount — the max over its subtree, where an
+// alias item contributes its anchor's count x aliasCount, a scalar
+// 1, an empty collection 0. An alias errors when its anchor's
+// count x aliasCount passes 100. Counting alias events instead
+// undercharged a three-fork chain (94 events, TS bills 2 x 64 at
+// the last alias) and overcharged aliases of an empty seq (bills
+// 0 at TS however many).
+struct ShadowAnchor {
+    node: std::rc::Rc<ShadowNode>,
+    count: usize,
+    alias_count: Option<usize>,
+}
+
+fn shadow_alias_count(
+    node: &ShadowNode,
+    anchors: &std::collections::HashMap<usize, ShadowAnchor>,
+) -> usize {
+    match node {
+        ShadowNode::Alias(id, _) => anchors
+            .get(id)
+            .map(|anchor| anchor.count.saturating_mul(anchor.alias_count.unwrap_or(0)))
+            .unwrap_or(0),
+        ShadowNode::Seq(items) => items
+            .iter()
+            .map(|item| shadow_alias_count(item, anchors))
+            .max()
+            .unwrap_or(0),
+        ShadowNode::Map(pairs) => pairs
+            .iter()
+            .map(|(key, value)| {
+                shadow_alias_count(key, anchors).max(shadow_alias_count(value, anchors))
+            })
+            .max()
+            .unwrap_or(0),
+        _ => 1,
+    }
 }
 
 struct ShadowBuilder {
-    anchors: std::collections::HashMap<usize, ShadowNode>,
+    anchors: std::collections::HashMap<usize, ShadowAnchor>,
     stack: Vec<ShadowFrame>,
-    root: Option<ShadowNode>,
+    root: Option<std::rc::Rc<ShadowNode>>,
     documents: usize,
     nodes: usize,
-    aliases: usize,
     failed: bool,
 }
 
 // caps mirror the TS end's failure shape: maxAliasCount 100 in
 // toJS, and a node ceiling so a hostile frontmatter cannot make
-// the shadow (which runs on every peer read) allocate unboundedly;
-// past a cap the shadow errors and withholds, never serves
+// the shadow (which runs on every peer read) allocate unboundedly.
+// Past a cap the builder stops building — later events are dropped
+// unallocated, not merely marked failed while the tree keeps
+// growing (patrol 1822); the parser still scans the input bytes,
+// which is linear in a frontmatter the scanner already read.
 const SHADOW_MAX_ALIASES: usize = 100;
 const SHADOW_MAX_NODES: usize = 200_000;
 
 impl ShadowBuilder {
-    fn push(&mut self, node: ShadowNode, anchor: usize) {
+    fn push(&mut self, node: std::rc::Rc<ShadowNode>, anchor: usize) {
+        if self.failed {
+            return;
+        }
         self.nodes += 1;
         if self.nodes > SHADOW_MAX_NODES {
             self.failed = true;
+            return;
         }
         if anchor != 0 {
-            self.anchors.insert(anchor, node.clone());
+            self.anchors.insert(
+                anchor,
+                ShadowAnchor {
+                    node: node.clone(),
+                    count: 1,
+                    alias_count: None,
+                },
+            );
         }
         match self.stack.last_mut() {
-            Some(ShadowFrame::Seq(items, _, aliases)) => {
-                *aliases += shadow_alias_count(&node);
-                items.push(node);
-            }
-            Some(ShadowFrame::Map(pairs, pending, _, aliases)) => {
-                *aliases += shadow_alias_count(&node);
-                match pending.take() {
-                    Some(key) => pairs.push((key, node)),
-                    None => *pending = Some(node),
-                }
-            }
+            Some(ShadowFrame::Seq(items, _)) => items.push(node),
+            Some(ShadowFrame::Map(pairs, pending, _)) => match pending.take() {
+                Some(key) => pairs.push((key, node)),
+                None => *pending = Some(node),
+            },
             None => {
                 if self.root.is_none() {
                     self.root = Some(node);
@@ -1945,53 +2013,62 @@ impl yaml_rust2::parser::EventReceiver for ShadowBuilder {
     fn on_event(&mut self, event: yaml_rust2::parser::Event) {
         use yaml_rust2::parser::Event;
         use yaml_rust2::scanner::TScalarStyle;
+        if self.failed {
+            return;
+        }
         match event {
             Event::DocumentStart => self.documents += 1,
             Event::Scalar(value, style, anchor, tag) => {
                 let node = shadow_scalar(value, style == TScalarStyle::Plain, tag.as_ref());
-                self.push(node, anchor);
+                self.push(std::rc::Rc::new(node), anchor);
             }
             Event::Alias(anchor) => {
-                match self.anchors.get(&anchor).cloned() {
-                    Some(node) => {
-                        self.aliases += 1 + shadow_alias_count(&node);
-                        if self.aliases > SHADOW_MAX_ALIASES {
-                            self.failed = true;
-                        }
-                        let node = match node {
-                            ShadowNode::Seq(items, count) => {
-                                ShadowNode::Seq(items, count + 1)
-                            }
-                            ShadowNode::Map(pairs, count) => {
-                                ShadowNode::Map(pairs, count + 1)
-                            }
-                            scalar => scalar,
-                        };
-                        self.push(node, 0);
-                    }
-                    None => self.failed = true,
+                let Some(found) = self.anchors.get(&anchor) else {
+                    self.failed = true;
+                    return;
+                };
+                let node = found.node.clone();
+                let alias_count = match found.alias_count {
+                    Some(count) => count,
+                    None => shadow_alias_count(&node, &self.anchors),
+                };
+                let entry = self.anchors.get_mut(&anchor).expect("anchor just read");
+                entry.count += 1;
+                entry.alias_count = Some(alias_count);
+                if entry.count.saturating_mul(alias_count) > SHADOW_MAX_ALIASES {
+                    self.failed = true;
+                    return;
                 }
+                self.push(std::rc::Rc::new(ShadowNode::Alias(anchor, node)), 0);
             }
             Event::SequenceStart(anchor, _) => {
                 self.nodes += 1;
-                self.stack.push(ShadowFrame::Seq(Vec::new(), anchor, 0));
+                if self.nodes > SHADOW_MAX_NODES {
+                    self.failed = true;
+                    return;
+                }
+                self.stack.push(ShadowFrame::Seq(Vec::new(), anchor));
             }
             Event::MappingStart(anchor, _) => {
                 self.nodes += 1;
-                self.stack.push(ShadowFrame::Map(Vec::new(), None, anchor, 0));
+                if self.nodes > SHADOW_MAX_NODES {
+                    self.failed = true;
+                    return;
+                }
+                self.stack.push(ShadowFrame::Map(Vec::new(), None, anchor));
             }
             Event::SequenceEnd => match self.stack.pop() {
-                Some(ShadowFrame::Seq(items, anchor, aliases)) => {
-                    self.push(ShadowNode::Seq(items, aliases), anchor)
+                Some(ShadowFrame::Seq(items, anchor)) => {
+                    self.push(std::rc::Rc::new(ShadowNode::Seq(items)), anchor)
                 }
                 _ => self.failed = true,
             },
             Event::MappingEnd => match self.stack.pop() {
-                Some(ShadowFrame::Map(pairs, pending, anchor, aliases)) => {
+                Some(ShadowFrame::Map(pairs, pending, anchor)) => {
                     if pending.is_some() {
                         self.failed = true;
                     }
-                    self.push(ShadowNode::Map(pairs, aliases), anchor);
+                    self.push(std::rc::Rc::new(ShadowNode::Map(pairs)), anchor);
                 }
                 _ => self.failed = true,
             },
@@ -1999,6 +2076,7 @@ impl yaml_rust2::parser::EventReceiver for ShadowBuilder {
         }
     }
 }
+
 
 // splitFrontmatter, byte for byte: BOM stripped, `---` open line,
 // `---`/`...` close line; no open or no close means no frontmatter
@@ -2031,16 +2109,16 @@ fn shadow_split(text: &str) -> Option<(&str, &str)> {
 
 // JS String(value ?? '') as stampsOf sees it
 fn shadow_string(node: &ShadowNode) -> String {
-    match node {
+    match shadow_deref(node) {
         ShadowNode::Null => String::new(),
         ShadowNode::Bool(value) => value.to_string(),
         ShadowNode::Str(value) => value.clone(),
-        ShadowNode::Seq(items, _) => items
+        ShadowNode::Seq(items) => items
             .iter()
-            .map(shadow_string)
+            .map(|item| shadow_string(item))
             .collect::<Vec<_>>()
             .join(","),
-        ShadowNode::Map(_, _) => "[object Object]".to_string(),
+        _ => "[object Object]".to_string(),
     }
 }
 
@@ -2064,10 +2142,10 @@ fn shadow_consider(explicit: &mut Option<u8>, node: &ShadowNode) {
 // a comma/space separated string; # prefix stripped, word chars
 // only, never all digits, capped at 100 UTF-16 units
 fn shadow_read_tags(node: &ShadowNode) -> Vec<String> {
-    let raw: Vec<String> = match node {
-        ShadowNode::Seq(items, _) => items
+    let raw: Vec<String> = match shadow_deref(node) {
+        ShadowNode::Seq(items) => items
             .iter()
-            .filter_map(|item| match item {
+            .filter_map(|item| match shadow_deref(item) {
                 ShadowNode::Str(value) => Some(value.clone()),
                 _ => None,
             })
@@ -2097,6 +2175,138 @@ fn shadow_read_tags(node: &ShadowNode) -> Vec<String> {
     tags
 }
 
+// TS splitFrontmatter tries parseSimple first — a hand-written
+// subset (plain `key: value` lines, simple lists, flow lists of
+// plain scalars) — and only falls to parseYaml (with its
+// duplicate-stamp merging) when parseSimple bails. Case-variant
+// duplicate stamp keys do not collide in parseSimple's exact-key
+// map, so they never reach the merge: two empty classifications
+// are unmarked there, synthetic is last-wins, a duplicated claim
+// stands (patrol 1822 — the shadow mirrored only parseYaml and
+// graded the empty pair L0, a fail-open shape). This mirrors
+// parseSimple's eligibility exactly; when it holds, grading below
+// follows stampsOf over the unmerged keys, otherwise the
+// parseYaml merge. Values themselves come from the event tree,
+// which reads the same for every shape parseSimple accepts.
+fn shadow_plain_scalar(text: &str, in_list: bool) -> Option<bool> {
+    // Some(true) = null spelling, Some(false) = a plain value,
+    // None = parseSimple bails (UNSURE)
+    if matches!(text, "" | "~" | "null" | "Null" | "NULL") {
+        return Some(true);
+    }
+    if matches!(
+        text,
+        "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
+    ) {
+        return Some(false);
+    }
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphanumeric() || matches!(first, '_' | '+' | '-')) {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ' ' | '.' | '/' | '+' | ',' | '-')) {
+        return None;
+    }
+    if in_list && text.contains(',') {
+        return None;
+    }
+    if text.starts_with('-')
+        && text[1..].starts_with([' ', '\t'])
+    {
+        return None;
+    }
+    let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if unsigned.len() > 2
+        && unsigned.starts_with('0')
+        && matches!(unsigned.as_bytes()[1], b'x' | b'X' | b'o' | b'O')
+    {
+        return None;
+    }
+    Some(false)
+}
+
+fn shadow_parse_simple(yaml: &str) -> bool {
+    let mut keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    // the key a block list can still follow, and its items' indent
+    let mut open: Option<Option<&str>> = None;
+    for line in yaml.split('\n') {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if open.is_some() {
+            let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+            let rest = &line[indent_len..];
+            if let Some(after_dash) = rest.strip_prefix('-') {
+                if after_dash.starts_with([' ', '\t']) {
+                    let indent = &line[..indent_len];
+                    match open {
+                        Some(Some(seen)) if seen != indent => return false,
+                        Some(None) => open = Some(Some(indent)),
+                        _ => {}
+                    }
+                    let value = after_dash
+                        .trim_start_matches([' ', '\t'])
+                        .trim_end_matches([' ', '\t']);
+                    // a list item that is null or unsure bails
+                    if shadow_plain_scalar(value, false) != Some(false) {
+                        return false;
+                    }
+                    continue;
+                }
+            }
+        }
+        open = None;
+        if line.starts_with([' ', '\t']) {
+            return false;
+        }
+        let Some(colon) = line.find(':') else {
+            return false;
+        };
+        let key = line[..colon].trim_end_matches([' ', '\t']);
+        let mut key_chars = key.chars();
+        let Some(first) = key_chars.next() else {
+            return false;
+        };
+        if !(first.is_ascii_alphabetic() || first == '_')
+            || !key_chars
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ' ' | '-'))
+        {
+            return false;
+        }
+        if !keys.insert(key) {
+            return false;
+        }
+        let after = &line[colon + 1..];
+        let raw = if after.trim_matches([' ', '\t']).is_empty() {
+            ""
+        } else if after.starts_with([' ', '\t']) {
+            after.trim_matches([' ', '\t'])
+        } else {
+            return false;
+        };
+        if raw.is_empty() {
+            open = Some(None);
+            continue;
+        }
+        if raw.len() >= 2 && raw.starts_with('[') && raw.ends_with(']') {
+            let inner = raw[1..raw.len() - 1].trim();
+            if !inner.is_empty() {
+                for part in inner.split(',') {
+                    if shadow_plain_scalar(part.trim(), true) != Some(false) {
+                        return false;
+                    }
+                }
+            }
+            continue;
+        }
+        if shadow_plain_scalar(raw, false).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 fn shadow_grade(text: &str) -> ShadowGrade {
     let withheld = ShadowGrade {
         explicit: None,
@@ -2117,7 +2327,6 @@ fn shadow_grade(text: &str) -> ShadowGrade {
         root: None,
         documents: 0,
         nodes: 0,
-        aliases: 0,
         failed: false,
     };
     let mut parser = yaml_rust2::parser::Parser::new_from_str(yaml);
@@ -2131,8 +2340,8 @@ fn shadow_grade(text: &str) -> ShadowGrade {
             ..withheld
         };
     }
-    let pairs = match builder.root {
-        Some(ShadowNode::Map(pairs, _)) => pairs,
+    let pairs = match builder.root.as_deref().map(shadow_deref) {
+        Some(ShadowNode::Map(pairs)) => pairs.clone(),
         // a null document is an empty property list at the TS end
         Some(ShadowNode::Null) | None => return withheld,
         Some(_) => {
@@ -2146,21 +2355,23 @@ fn shadow_grade(text: &str) -> ShadowGrade {
     // key reads as "" at the TS end, other non-string keys name no
     // stamp. Duplicate stamp keys merge fail-closed (parseYaml).
     let key_of = |node: &ShadowNode| -> Option<String> {
-        match node {
+        match shadow_deref(node) {
             ShadowNode::Str(value) => Some(value.to_lowercase()),
             ShadowNode::Null => Some(String::new()),
             ShadowNode::Bool(value) => Some(value.to_string()),
             _ => None,
         }
     };
-    let mut groups: std::collections::HashMap<&str, Vec<&ShadowNode>> =
+    let mut groups: std::collections::HashMap<&str, Vec<std::rc::Rc<ShadowNode>>> =
         std::collections::HashMap::new();
     let mut encrypted_marker = false;
     for (key, value) in &pairs {
-        if let ShadowNode::Str(name) = key {
+        if let ShadowNode::Str(name) = shadow_deref(key) {
             if name == "morrow-encrypted" {
-                encrypted_marker =
-                    matches!(value, ShadowNode::Str(cipher) if cipher == "aes-256-gcm");
+                encrypted_marker = matches!(
+                    shadow_deref(value),
+                    ShadowNode::Str(cipher) if cipher == "aes-256-gcm"
+                );
             }
         }
         if let Some(name) = key_of(key) {
@@ -2172,7 +2383,7 @@ fn shadow_grade(text: &str) -> ShadowGrade {
                 "tag",
             ] {
                 if name == stamp {
-                    groups.entry(stamp).or_default().push(value);
+                    groups.entry(stamp).or_default().push(value.clone());
                 }
             }
         }
@@ -2180,15 +2391,18 @@ fn shadow_grade(text: &str) -> ShadowGrade {
     let mut explicit: Option<u8> = None;
     let mut synthetic = false;
     let mut claim = false;
+    // patrol 1822: parseSimple-eligible frontmatter never reaches
+    // the duplicate merge (see shadow_parse_simple)
+    let simple = shadow_parse_simple(yaml);
     if let Some(values) = groups.get("classification") {
-        if values.len() > 1 {
+        if values.len() > 1 && !simple {
             // parseYaml: highest duplicate wins, and its accumulator
             // starts at L0 — two empty classifications grade L0 at
             // the TS end; replicated here, registered for step 3
             let mut highest: Option<u8> = None;
             for value in values {
-                match value {
-                    ShadowNode::Seq(items, _) => {
+                match shadow_deref(value) {
+                    ShadowNode::Seq(items) => {
                         for item in items {
                             shadow_consider(&mut highest, item);
                         }
@@ -2198,31 +2412,35 @@ fn shadow_grade(text: &str) -> ShadowGrade {
             }
             explicit = Some(highest.unwrap_or(0));
         } else {
-            match values[0] {
-                ShadowNode::Seq(items, _) => {
-                    for item in items {
-                        shadow_consider(&mut explicit, item);
+            for value in values {
+                match shadow_deref(value) {
+                    ShadowNode::Seq(items) => {
+                        for item in items {
+                            shadow_consider(&mut explicit, item);
+                        }
                     }
+                    other => shadow_consider(&mut explicit, other),
                 }
-                other => shadow_consider(&mut explicit, other),
             }
         }
     }
-    let is_true = |node: &ShadowNode| match node {
+    let is_true = |node: &ShadowNode| match shadow_deref(node) {
         ShadowNode::Bool(true) => true,
         ShadowNode::Str(value) => value.trim().eq_ignore_ascii_case("true"),
         _ => false,
     };
     if let Some(values) = groups.get("synthetic") {
-        synthetic = if values.len() > 1 {
+        synthetic = if values.len() > 1 && !simple {
             values.iter().all(|value| is_true(value))
         } else {
-            is_true(values[0])
+            // stampsOf overwrites per key: last spelling wins
+            is_true(values.last().expect("group is non-empty"))
         };
     }
     if let Some(values) = groups.get("importedclassificationclaim") {
-        // a duplicated claim is dropped at the TS end
-        claim = values.len() == 1;
+        // a duplicated claim is dropped by the parseYaml merge; on
+        // the parseSimple path stampsOf simply sees it present
+        claim = simple || values.len() == 1;
     }
     for name in ["tags", "tag"] {
         if let Some(values) = groups.get(name) {
@@ -2230,15 +2448,15 @@ fn shadow_grade(text: &str) -> ShadowGrade {
             let node = if values.len() > 1 {
                 let mut items = Vec::new();
                 for value in values {
-                    match value {
-                        ShadowNode::Seq(list, _) => items.extend(list.iter().cloned()),
-                        other => items.push((*other).clone()),
+                    match shadow_deref(value) {
+                        ShadowNode::Seq(list) => items.extend(list.iter().cloned()),
+                        _ => items.push(value.clone()),
                     }
                 }
-                union = ShadowNode::Seq(items, 0);
+                union = ShadowNode::Seq(items);
                 &union
             } else {
-                values[0]
+                &values[0]
             };
             for tag in shadow_read_tags(node) {
                 let lower = tag.to_lowercase();
@@ -2687,12 +2905,48 @@ mod tests {
     // in the ledger; this test changes no grading. The isolated
     // harness (hidden_files/rust-vault-tests) needs fixtures/ copied
     // beside src/ for include_str! to resolve.
+    // Patrol 1822: caps bound the shadow's building, not just its
+    // verdict — past the node ceiling later events drop unallocated,
+    // and aliases share the anchored subtree instead of cloning it
+    // (90 aliases of a 100k-item anchor grade, they do not allocate
+    // 9M nodes on the peer-read path).
+    #[test]
+    fn shadow_caps_stop_building() {
+        let mut many = String::from("---\nclassification: L1\nx: [");
+        for _ in 0..210_000 {
+            many.push_str("1,");
+        }
+        many.push_str("]\n---\nbody\n");
+        let grade = shadow_grade(&many);
+        assert!(grade.error && !grade.peer, "{grade:?}");
+
+        let mut aliased = String::from("---\nclassification: L1\na: &a [");
+        for _ in 0..100_000 {
+            aliased.push_str("1,");
+        }
+        aliased.push_str("]\nx: [");
+        for _ in 0..90 {
+            aliased.push_str("*a,");
+        }
+        aliased.push_str("]\n---\nbody\n");
+        let grade = shadow_grade(&aliased);
+        assert_eq!(grade.explicit, Some(1), "{grade:?}");
+        assert!(grade.peer && !grade.error, "{grade:?}");
+    }
+
     #[test]
     fn yaml_stamp_corpus_peer_gate() {
         let corpus: Value =
             serde_json::from_str(include_str!("../fixtures/yaml-stamp-corpus.json")).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
         assert!(cases.len() >= 80, "corpus shrank: {}", cases.len());
+        // patrol 1822 P2: ids unique on this end too — the
+        // encrypted-cipher whitelist is by id, a duplicate id would
+        // smuggle a second case past the looser gates below
+        let mut ids = std::collections::HashSet::new();
+        for case in cases {
+            assert!(ids.insert(case["id"].as_str().unwrap()), "duplicate corpus id");
+        }
         let mut mismatches = Vec::new();
         for case in cases {
             let id = case["id"].as_str().unwrap();

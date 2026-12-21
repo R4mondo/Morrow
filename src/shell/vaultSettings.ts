@@ -19,6 +19,19 @@
 // alive forever — first touch claims the legacy entry into the wide
 // scope and deletes the legacy one, so after the owning vault opens
 // once, a colliding vault finds nothing to read.
+// Patrol 1752 P2, first-touch calibre stated plainly: the legacy
+// entry is keyed by the 32-bit hash alone and carries no path
+// binding, so nothing can tell the owning vault from a colliding
+// one. Whichever opens first claims the entry (Demo mode, CSS
+// trust, saved chat, work time); if the collider is first, it
+// inherits the choice once and the owner afterwards gets the
+// default. That is accepted, not accidental: the alternative —
+// refusing every legacy entry — would reset every vault's stored
+// choices on upgrade to defend a pair that must both collide on
+// 32 bits and open in the wrong order before the owner has opened
+// once since the widening. Either way the legacy entry is deleted
+// on that first touch, so the exposure is one claim, never a
+// standing inheritance; new writes are 64-bit scoped.
 import type { AiMode } from './ai';
 import { DEFAULT_DEMO_DATE, REAL_TODAY } from './data';
 
@@ -62,7 +75,9 @@ export const demoClockKey = (scope: string): string => `whoop-demo-today:${scope
  * wins, a legacy-only value moves to the wide key, and the legacy
  * key is always deleted (patrol 1722), independently of the wide
  * write succeeding (patrol 1752). Returns the effective raw value,
- * honoured this once even when storage is full.
+ * honoured this once even when storage is full. First touch wins
+ * by design — see the first-touch calibre note at the top of this
+ * file: a colliding vault that touches first claims the entry.
  */
 export function claimLegacyEntry(
   storage: SettingsStorage | null,

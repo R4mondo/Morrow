@@ -155,7 +155,10 @@ export function customCssTrusted(storage: CssTrustStorage, location: string | nu
   if (!location) return false;
   // patrol 1712/1722: a legacy trust entry is claimed into the wide
   // scope on first check and the legacy entry deleted, so a vault
-  // colliding on the 32-bit scope cannot inherit trust indefinitely
+  // colliding on the 32-bit scope cannot inherit trust indefinitely.
+  // First touch wins (patrol 1752 calibre, vaultSettings header):
+  // the legacy entry has no path binding, so a colliding vault
+  // checked first claims the trust once and the owner re-trusts
   const scope = vaultScope(location);
   const legacy = legacyVaultScope(location);
   const scopes = trustedScopes(storage);

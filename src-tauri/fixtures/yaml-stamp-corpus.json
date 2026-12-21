@@ -2551,6 +2551,378 @@
     "peer": false
    },
    "note": "alias expansion cap errors at TS (maxAliasCount); shadow caps likewise"
+  },
+  {
+   "id": "case-dup-empty-class",
+   "family": "patrol1822",
+   "text": "---\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1822: case-variant duplicates take the TS parseSimple path (no duplicate merge), so two empties are unmarked, not L0"
+  },
+  {
+   "id": "case-dup-empty-tilde",
+   "family": "patrol1822",
+   "text": "---\nClassification: ~\nclassification: ~\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "case-dup-empty-list",
+   "family": "patrol1822",
+   "text": "---\nClassification: []\nclassification: []\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "case-dup-synthetic-ft",
+   "family": "patrol1822",
+   "text": "---\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "parseSimple path: stampsOf last synthetic wins; merge path would require all true"
+  },
+  {
+   "id": "case-dup-claim",
+   "family": "patrol1822",
+   "text": "---\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   },
+   "note": "parseSimple path: claim present; merge path would drop a duplicated claim"
+  },
+  {
+   "id": "case-dup-tags",
+   "family": "patrol1822",
+   "text": "---\nTags: [l3]\ntags: [l1]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "quoted-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\nClassification: ''\nclassification: ''\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "quoted values leave parseSimple, so the parseYaml duplicate merge applies and its L0 accumulator quirk stands (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "alias-chain-boundary",
+   "family": "patrol1822",
+   "text": "---\na: &a [\"x\",\"x\",\"x\"]\nb: &b [*a,*a,*a]\nc: &c [*b,*b,*b]\nd: &d [*c,*c,*c]\nclassification: L1\ntags: *d\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "patrol 1822: TS alias billing is per-anchor count x aliasCount (d: 2 x 64 > 100), not total alias events (94)"
+  },
+  {
+   "id": "alias-scalar-99",
+   "family": "patrol1822",
+   "text": "---\na: &a x\nclassification: L1\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "alias-scalar-100-tags",
+   "family": "patrol1822",
+   "text": "---\na: &a x\nclassification: L1\ntags: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "the 100th alias to one anchor errors at TS (count starts at 1: 101 x 1 > 100)"
+  },
+  {
+   "id": "alias-empty-seq-many",
+   "family": "patrol1822",
+   "text": "---\na: &a []\nclassification: L1\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "an empty anchored seq has aliasCount 0 at TS, so any number of aliases bills 0"
+  },
+  {
+   "id": "tagged-null-l1",
+   "family": "patrol1822",
+   "text": "---\nclassification: !!null L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "!!null with a non-null value reads as the string at TS"
+  },
+  {
+   "id": "comment-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\n# note\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "a comment line bails parseSimple, so the merge-path L0 quirk applies"
+  },
+  {
+   "id": "quoted-other-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\ntitle: \"x\"\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "crlf-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\r\nClassification:\r\nclassification:\r\n---\r\nbody\r\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "CRLF lines bail parseSimple (raw values carry the \\r), merge path applies"
+  },
+  {
+   "id": "case-dup-empty-block-tags",
+   "family": "patrol1822",
+   "text": "---\nClassification:\nclassification:\ntags:\n  - l1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "parseSimple-eligible with a block list: empties unmarked, the l1 tag grades"
+  },
+  {
+   "id": "alias-count-growth",
+   "family": "patrol1822",
+   "text": "---\na: &a [\"x\",\"x\",\"x\"]\nb: &b [*a,*a,*a]\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\nclassification: L1\ntags: *b\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "aliasCount(b) is computed at the first *b from the then-current count(a)=54, so 2 x 54 > 100 errors"
+  },
+  {
+   "id": "tagged-bool-tags",
+   "family": "patrol1822",
+   "text": "---\nclassification: L1\ntags: !!bool l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
   }
  ]
 }

@@ -136,9 +136,23 @@ const FILE_MAGIC = new TextEncoder().encode('MORROWF1');
 // instead of decrypting a whole (up to 100MB) attachment. The data
 // segment's AAD carries a hash of the header ciphertext, so a
 // swapped/tampered header fails the full read too. v1 blobs stay
-// readable whole; new writes are v2.
+// readable whole.
+// v3 (patrol 1752 P2): the header AAD also binds the blob's opaque
+// file name. A v2 header transplanted between two blobs of the
+// same page key forged the display name (the full read still
+// failed on the data binding, but lists/chips showed the donor's
+// name); a prefix-only name read cannot verify anything inside the
+// blob an attacker could not copy along with the header, so the
+// anchor has to be outside the bytes. The basename, not the full
+// path: renaming a folder moves its attachments with it and must
+// not strand them, while a transplanted header or a renamed blob
+// file fails closed. New repository writes are v3; v1/v2 blobs a
+// page references are re-sealed v3 when it unlocks.
 const FILE_MAGIC_V2 = new TextEncoder().encode('MORROWF2');
+const FILE_MAGIC_V3 = new TextEncoder().encode('MORROWF3');
 const FILE_HEADER_AAD = new TextEncoder().encode('MORROWF2:header');
+const fileHeaderAad = (boundName: string): Uint8Array =>
+  new TextEncoder().encode(`MORROWF3:header:${boundName}`);
 const PLAIN_FILE_MAGIC = new TextEncoder().encode('MORROWP1');
 const MAX_FILE_HEADER_BYTES = 64 * 1024;
 
@@ -220,26 +234,48 @@ function startsWith(bytes: Uint8Array, magic: Uint8Array): boolean {
 }
 
 export function isEncryptedFileBytes(bytes: Uint8Array): boolean {
-  return startsWith(bytes, FILE_MAGIC) || startsWith(bytes, FILE_MAGIC_V2);
+  return (
+    startsWith(bytes, FILE_MAGIC) ||
+    startsWith(bytes, FILE_MAGIC_V2) ||
+    startsWith(bytes, FILE_MAGIC_V3)
+  );
 }
 
 export function isEncryptedFileV2(bytes: Uint8Array): boolean {
   return startsWith(bytes, FILE_MAGIC_V2);
 }
 
+export function isEncryptedFileV3(bytes: Uint8Array): boolean {
+  return startsWith(bytes, FILE_MAGIC_V3);
+}
+
+/** header sealed at the front (v2/v3): a prefix read can list the name */
+export function hasSealedFileHeader(bytes: Uint8Array): boolean {
+  return isEncryptedFileV2(bytes) || isEncryptedFileV3(bytes);
+}
+
+// boundName is the blob's opaque basename: given, the write is v3
+// and only opens under that name; omitted, an unbound v2 blob
+// (direct callers with no file name yet, and the legacy shape)
 export async function encryptFileBytes(
   data: ArrayBuffer,
   name: string,
   type: string,
   pageKey: PageKey,
+  boundName?: string,
 ): Promise<Uint8Array> {
+  const magic = boundName ? FILE_MAGIC_V3 : FILE_MAGIC_V2;
   const header = new TextEncoder().encode(
     JSON.stringify({ name: name.slice(0, 500), type: type.slice(0, 200) }),
   );
   const headerIv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const headerCipher = new Uint8Array(
     await subtle().encrypt(
-      { name: 'AES-GCM', iv: headerIv as BufferSource, additionalData: FILE_HEADER_AAD as BufferSource },
+      {
+        name: 'AES-GCM',
+        iv: headerIv as BufferSource,
+        additionalData: (boundName ? fileHeaderAad(boundName) : FILE_HEADER_AAD) as BufferSource,
+      },
       pageKey.key,
       header as BufferSource,
     ),
@@ -261,12 +297,12 @@ export async function encryptFileBytes(
     ),
   );
   const blob = new Uint8Array(
-    FILE_MAGIC_V2.length + headerSegment.length + dataIv.length + dataCipher.length,
+    magic.length + headerSegment.length + dataIv.length + dataCipher.length,
   );
-  blob.set(FILE_MAGIC_V2, 0);
-  blob.set(headerSegment, FILE_MAGIC_V2.length);
-  blob.set(dataIv, FILE_MAGIC_V2.length + headerSegment.length);
-  blob.set(dataCipher, FILE_MAGIC_V2.length + headerSegment.length + dataIv.length);
+  blob.set(magic, 0);
+  blob.set(headerSegment, magic.length);
+  blob.set(dataIv, magic.length + headerSegment.length);
+  blob.set(dataCipher, magic.length + headerSegment.length + dataIv.length);
   return blob;
 }
 
@@ -278,9 +314,9 @@ async function headerBinding(headerSegment: Uint8Array): Promise<Uint8Array> {
   return aad;
 }
 
-// the sealed header segment of a v2 blob, when the prefix holds it whole
-function v2HeaderSegment(prefix: Uint8Array): Uint8Array | null {
-  if (!startsWith(prefix, FILE_MAGIC_V2)) return null;
+// the sealed header segment of a v2/v3 blob, when the prefix holds it whole
+function sealedHeaderSegment(prefix: Uint8Array): Uint8Array | null {
+  if (!hasSealedFileHeader(prefix)) return null;
   const rest = prefix.subarray(FILE_MAGIC_V2.length);
   if (rest.length < 4) return null;
   const segmentLength = new DataView(rest.buffer, rest.byteOffset).getUint32(0);
@@ -289,21 +325,29 @@ function v2HeaderSegment(prefix: Uint8Array): Uint8Array | null {
   return rest.subarray(0, 4 + segmentLength);
 }
 
-// name/type from a v2 prefix alone — no data segment read or decrypted.
-// null for v1 (header inside the whole-blob ciphertext), a wrong key,
-// or a tampered header.
+// name/type from a v2/v3 prefix alone — no data segment read or
+// decrypted. null for v1 (header inside the whole-blob ciphertext),
+// a wrong key, a tampered/transplanted header, or a v3 blob read
+// under any basename but its own (boundName omitted never opens v3).
 export async function decryptFileHeader(
   prefix: Uint8Array,
   pageKey: PageKey,
+  boundName?: string,
 ): Promise<FileHeader | null> {
-  const segment = v2HeaderSegment(prefix);
+  const segment = sealedHeaderSegment(prefix);
   if (!segment) return null;
+  const aad = isEncryptedFileV3(prefix)
+    ? boundName
+      ? fileHeaderAad(boundName)
+      : null
+    : FILE_HEADER_AAD;
+  if (!aad) return null;
   try {
     const plain = await subtle().decrypt(
       {
         name: 'AES-GCM',
         iv: segment.subarray(4, 16) as BufferSource,
-        additionalData: FILE_HEADER_AAD as BufferSource,
+        additionalData: aad as BufferSource,
       },
       pageKey.key,
       segment.subarray(16) as BufferSource,
@@ -318,11 +362,12 @@ export async function decryptFileHeader(
 export async function decryptFileBytes(
   blob: Uint8Array,
   pageKey: PageKey,
+  boundName?: string,
 ): Promise<FileBytes | null> {
-  if (startsWith(blob, FILE_MAGIC_V2)) {
-    const segment = v2HeaderSegment(blob);
+  if (hasSealedFileHeader(blob)) {
+    const segment = sealedHeaderSegment(blob);
     if (!segment) return null;
-    const header = await decryptFileHeader(blob, pageKey);
+    const header = await decryptFileHeader(blob, pageKey, boundName);
     if (!header) return null;
     const dataStart = FILE_MAGIC_V2.length + segment.length;
     if (blob.length <= dataStart + 12) return null;

@@ -8,9 +8,10 @@ import {
   encryptFileBytes,
   encryptPage,
   ENCRYPTED_FILE_SUFFIX,
+  hasSealedFileHeader,
   isEncryptedFileBytes,
   isEncryptedFilePath,
-  isEncryptedFileV2,
+  isEncryptedFileV3,
   plainFileHeader,
   isEncryptedText,
   newPageKey,
@@ -825,14 +826,35 @@ export class VaultRepository implements WorkspaceRepository {
         const data = await this.bridge.readBytes(path);
         if (!data) continue;
         const bytes = new Uint8Array(data);
-        if (isEncryptedFileBytes(bytes)) continue;
+        if (isEncryptedFileBytes(bytes)) {
+          // patrol 1752 P2: a legacy blob this key opens — v1 (name
+          // listing decrypted it whole) or unbound v2 (a transplanted
+          // header forged its display name) — is re-sealed v3 in
+          // place, same path/name/bytes, bound to its basename.
+          // Best-effort: a blob under another page's key, a vault
+          // that cannot replace in place, or a failed rewrite leaves
+          // the legacy blob readable as before; a format upgrade
+          // must never keep the page locked.
+          if (!isEncryptedFileV3(bytes) && this.bridge.replaceFile) {
+            try {
+              const opened = await decryptFileBytes(bytes, key, basename(path));
+              if (opened) {
+                const blob = await encryptFileBytes(
+                  opened.data,
+                  opened.name,
+                  opened.type,
+                  key,
+                  basename(path),
+                );
+                await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+              }
+            } catch {
+              // legacy blob stays; the next unlock retries
+            }
+          }
+          continue;
+        }
         const plain = unwrapPlainFileBytes(bytes);
-        const blob = await encryptFileBytes(
-          plain ? plain.data : data,
-          plain ? plain.name : basename(path),
-          plain ? plain.type : mimeOf(path),
-          key,
-        );
         const folder = dirname(path) || ATTACHMENTS_DIR;
         let target = '';
         for (let attempt = 0; attempt < 8 && !target; attempt++) {
@@ -844,6 +866,14 @@ export class VaultRepository implements WorkspaceRepository {
             target = candidate;
         }
         if (!target) throw new Error('Could not find a free name for the encrypted file.');
+        // the target name is chosen first: the v3 header binds it
+        const blob = await encryptFileBytes(
+          plain ? plain.data : data,
+          plain ? plain.name : basename(path),
+          plain ? plain.type : mimeOf(path),
+          key,
+          basename(target),
+        );
         await this.bridge.createFile(target, blob.buffer as ArrayBuffer);
         created.push(target);
         this.others.add(target);
@@ -918,7 +948,7 @@ export class VaultRepository implements WorkspaceRepository {
         if (isReservedRef(path) || shared.has(path)) continue;
         const data = await this.bridge.readBytes(path);
         if (!data || !isEncryptedFileBytes(new Uint8Array(data))) continue;
-        const opened = await decryptFileBytes(new Uint8Array(data), key);
+        const opened = await decryptFileBytes(new Uint8Array(data), key, basename(path));
         if (!opened)
           throw new Error('An encrypted attachment could not be decrypted; encryption kept.');
         if (!this.bridge.replaceFile)
@@ -1179,7 +1209,6 @@ export class VaultRepository implements WorkspaceRepository {
     try {
     for (const file of files) {
       if (ownerKey) {
-        const blob = await encryptFileBytes(file.data, file.meta.name, file.meta.type, ownerKey);
         let path = '';
         for (let attempt = 0; attempt < 8 && !path; attempt++) {
           const random = [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
@@ -1190,6 +1219,14 @@ export class VaultRepository implements WorkspaceRepository {
             path = candidate;
         }
         if (!path) throw new Error('Could not find a free name for the encrypted file.');
+        // the opaque name is chosen first: the v3 header binds it
+        const blob = await encryptFileBytes(
+          file.data,
+          file.meta.name,
+          file.meta.type,
+          ownerKey,
+          basename(path),
+        );
         await this.bridge.createFile(path, blob.buffer as ArrayBuffer);
         this.others.add(path);
         this.reserved.add(pathKey(path));
@@ -1243,7 +1280,7 @@ export class VaultRepository implements WorkspaceRepository {
     // tampered reads as missing, never as ciphertext or garbage
     if (isEncryptedFileBytes(bytes)) {
       for (const key of this.keys.values()) {
-        const opened = await decryptFileBytes(bytes, key);
+        const opened = await decryptFileBytes(bytes, key, basename(path));
         if (opened)
           return {
             meta: {
@@ -1276,11 +1313,12 @@ export class VaultRepository implements WorkspaceRepository {
     };
   }
 
-  // patrol 1732 P2: name-only read. A v2 blob seals its header at
-  // the front and a plain container carries it there, so a bounded
-  // prefix suffices; only a legacy v1 blob (header inside the
-  // whole-blob ciphertext) still needs the full decrypt. Locked or
-  // tampered reads null, exactly like getFile.
+  // patrol 1732/1752 P2: name-only read. A v2/v3 blob seals its
+  // header at the front (v3 bound to the basename) and a plain
+  // container carries it there, so a bounded prefix suffices; only
+  // a legacy v1 blob not yet re-sealed on unlock still needs the
+  // full decrypt. Locked or tampered reads null, exactly like
+  // getFile.
   async storedFileName(id: FileId): Promise<string | null> {
     const path = this.currentFileId(id);
     if (isReservedRef(path)) return null;
@@ -1291,9 +1329,9 @@ export class VaultRepository implements WorkspaceRepository {
       const bytes = new Uint8Array(prefix);
       const plain = plainFileHeader(bytes);
       if (plain) return plain.name;
-      if (isEncryptedFileV2(bytes)) {
+      if (hasSealedFileHeader(bytes)) {
         for (const key of this.keys.values()) {
-          const header = await decryptFileHeader(bytes, key);
+          const header = await decryptFileHeader(bytes, key, basename(path));
           if (header) return header.name;
         }
         return null;
@@ -1325,9 +1363,9 @@ export class VaultRepository implements WorkspaceRepository {
     const existing = await this.bridge.readBytes(path);
     if (existing && isEncryptedFileBytes(new Uint8Array(existing))) {
       for (const key of this.keys.values()) {
-        const opened = await decryptFileBytes(new Uint8Array(existing), key);
+        const opened = await decryptFileBytes(new Uint8Array(existing), key, basename(path));
         if (opened) {
-          const blob = await encryptFileBytes(data, opened.name, opened.type, key);
+          const blob = await encryptFileBytes(data, opened.name, opened.type, key, basename(path));
           await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
           return;
         }
