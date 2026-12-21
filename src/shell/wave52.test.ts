@@ -146,12 +146,18 @@ describe('wave52 Home vs palette recent kind fork (registered, not fixed)', () =
       'Encrypted database',
       'Encrypted canvas',
     ]);
-    // neither derivation references encrypted/unreadable: Home's only
-    // unreadable use is the tasks module, palette has none at all
+    // the recent derivation still forks by kind only (behavioral
+    // asserts above); since the 2026-12-21 attachment gate Home also
+    // references encrypted/unreadable for exactly one purpose —
+    // concealing a locked/unreadable page's cover image — plus the
+    // tasks module. Palette still has none at all.
     const home = readFileSync('src/app/components/Home.tsx', 'utf8');
     expect(home).toMatch(/page\.kind !== 'journal' && page\.kind !== 'templates'/);
-    expect(home).not.toMatch(/encrypted/);
-    expect(home.match(/unreadable/g)).toHaveLength(1);
+    expect(home.match(/encrypted/g)).toHaveLength(1);
+    expect(home).toMatch(
+      /const concealed = getSession\(\)\.unreadable\.has\(page\.id\) \|\| \(page\.encrypted && !state\.docs\[page\.id\]\);/,
+    );
+    expect(home.match(/unreadable/g)).toHaveLength(2);
     expect(home).toMatch(/collectTasks\(state, getSession\(\)\.unreadable\)/);
     const palette = readFileSync('src/app/components/CommandPalette.tsx', 'utf8');
     expect(palette).not.toMatch(/kind|encrypted|unreadable/);
