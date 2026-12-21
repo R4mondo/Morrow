@@ -60,6 +60,13 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
         await sleep(10);
       });
     };
+    // L2 (kimi26): poll to a wall-clock deadline, not a fixed
+    // iteration count — 50x20ms expired under parallel-suite load
+    // before the editor mounted, the recurring shell.ui flake
+    const waitFor = async (cond: () => boolean, timeoutMs = 15_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!cond() && Date.now() < deadline) await act(async () => sleep(20));
+    };
 
     // AI Insight first, derived from the vault
     expect(text()).toContain('Today · 3 to review');
@@ -88,9 +95,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     };
     await type(askInput, 'Which email directed payment of INV-1041 to a new bank account?');
     await click(host.querySelector('button[aria-label="Ask"]')!);
-    for (let i = 0; i < 50 && !text().includes('not a model answer'); i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => text().includes('not a model answer'));
     expect(text()).toContain('not a model answer');
     const chip = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('R-2'),
@@ -110,9 +115,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const askInput2 = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the vault"]')!;
     await type(askInput2, 'Which email directed payment of INV-1041 to a new bank account?');
     await click(host.querySelector('button[aria-label="Ask"]')!);
-    for (let i = 0; i < 100 && !text().includes('Local endpoint localhost:11434 unreachable'); i++) {
-      await act(async () => sleep(50));
-    }
+    await waitFor(() => text().includes('Local endpoint localhost:11434 unreachable'));
     expect(text()).toContain('Local endpoint localhost:11434 unreachable');
     await click(aiSwitch());
     expect(aiSwitch().getAttribute('aria-label')).toContain('AI mode Demo');
@@ -135,10 +138,10 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     });
     // editProp is disclosure-guarded (async verify) since Lane A: poll
     let row = Object.values(session.getState().pages).find((p) => p.title.includes('Impersonation'))!;
-    for (let i = 0; i < 50 && row.properties.status !== 'agreed'; i++) {
-      await act(async () => sleep(20));
+    await waitFor(() => {
       row = Object.values(session.getState().pages).find((p) => p.title.includes('Impersonation'))!;
-    }
+      return row.properties.status === 'agreed';
+    });
     expect(row.properties.status).toBe('agreed');
 
     // manual add: inline form, lands in the vault, logged as Manual
@@ -155,18 +158,14 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await setInput('New chronology event date', '2025-04-20');
     await setInput('New chronology event source', 'C-10');
     await click(host.querySelector('button[aria-label="Add chronology event"]')!);
-    for (let i = 0; i < 50 && host.querySelectorAll('.ct-event').length < 20; i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => host.querySelectorAll('.ct-event').length >= 20);
     expect(host.querySelectorAll('.ct-event')).toHaveLength(20);
     expect(text()).toContain('Extension requested by respondent');
 
     // source jump opens the evidence document in the editable engine editor
     await click(button('R-2 Email Directing Change of Bank Account'));
     expect(text()).toContain('R-2 Email Directing Change of Bank Account');
-    for (let i = 0; i < 50 && !host.querySelector('.whoop-editor [contenteditable="true"]'); i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => !!host.querySelector('.whoop-editor [contenteditable="true"]'));
     expect(host.querySelector('.whoop-editor [contenteditable="true"]')).toBeTruthy();
     expect(text()).toContain('Linked from');
 
@@ -178,9 +177,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       ({ width: 645, height: 600, left: 0, top: 0, right: 645, bottom: 600, x: 0, y: 0, toJSON() {} }) as DOMRect;
     await click(button('Canvas'));
     expect(text()).toContain('Issue-Evidence Map');
-    for (let i = 0; i < 50 && host.querySelectorAll('.canvas-node').length < 14; i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => host.querySelectorAll('.canvas-node').length >= 14);
     expect(host.querySelector('.canvas-view')).toBeTruthy();
     expect(host.querySelectorAll('.canvas-node')).toHaveLength(14);
     expect(host.querySelector('.canvas-zoom')?.textContent).toBe('65%');
@@ -204,9 +201,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
 
     // explicit Add card button (guardedEdit + addCardToCanvas)
     await click(host.querySelector('button[aria-label="Add card to canvas"]')!);
-    for (let i = 0; i < 50 && host.querySelectorAll('.canvas-node').length < 15; i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => host.querySelectorAll('.canvas-node').length >= 15);
     expect(host.querySelectorAll('.canvas-node')).toHaveLength(15);
 
     // double-clicking a page node opens it in the shell DocScreen, not the
@@ -270,9 +265,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await setValue(titleInput, 'Costs submissions');
     await setValue(dueInput, '2026-06-12');
     await click(button('Add'));
-    for (let i = 0; i < 50 && !text().includes('Costs submissions'); i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => text().includes('Costs submissions'));
     expect(text()).toContain('Costs submissions');
 
     // Disclosure: both actions logged, chain verified, read-only table
@@ -333,7 +326,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await act(async () => root.unmount());
     await session.close();
     // lazy engine editor/canvas + save debounces: >5s under parallel load
-  }, 20_000);
+  }, 60_000);
 
   it('settings pinned below files; folders and files create into the vault', async () => {
     const vault = new MemoryVault(readVault(VAULT));
@@ -354,6 +347,13 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
         el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         await sleep(10);
       });
+    };
+    // L2 (kimi26): poll to a wall-clock deadline, not a fixed
+    // iteration count — 50x20ms expired under parallel-suite load
+    // before the editor mounted, the recurring shell.ui flake
+    const waitFor = async (cond: () => boolean, timeoutMs = 15_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!cond() && Date.now() < deadline) await act(async () => sleep(20));
     };
     const byLabel = (label: string) => host.querySelector(`[aria-label="${label}"]`)!;
     const type = async (el: HTMLInputElement, value: string) => {
@@ -405,9 +405,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     const fileInput = host.querySelector<HTMLInputElement>('input[aria-label="New file name"]')!;
     await type(fileInput, 'Skeleton Argument');
     await enter(fileInput);
-    for (let i = 0; i < 50 && !text().includes('Skeleton Argument'); i++) {
-      await act(async () => sleep(20)); // disclosure-guarded create (Lane A)
-    }
+    await waitFor(() => text().includes('Skeleton Argument')); // disclosure-guarded create (Lane A)
     expect(text()).toContain('Skeleton Argument');
 
     // both land in the vault at the nested paths, folder mark in frontmatter
@@ -442,9 +440,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
       t.textContent?.includes('Framework Supply Agreement'),
     )!;
     await click(frameworkTile);
-    for (let i = 0; i < 50 && host.querySelector('.fc-root'); i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(() => !host.querySelector('.fc-root'));
     expect(host.querySelector('.fc-root')).toBeNull();
     expect(text()).toContain('Framework Supply Agreement');
     await click(byLabel('Back'));
@@ -460,14 +456,14 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     await click(byLabel('Collapse Evidence'));
     // poll instead of a fixed sleep: under parallel-suite load the close
     // animation's unmount can land after 340ms (flaky in full runs)
-    for (let i = 0; i < 100 && host.querySelector('.whoop-files')!.textContent?.includes('Skeleton Argument'); i++) {
-      await act(async () => sleep(20));
-    }
+    await waitFor(
+      () => !host.querySelector('.whoop-files')!.textContent?.includes('Skeleton Argument'),
+    );
     expect(host.querySelector('.whoop-files')!.textContent).not.toContain('Skeleton Argument');
     await click(byLabel('Settings'));
     expect(text()).toContain('Settings');
 
     await act(async () => root.unmount());
     await session.close();
-  }, 20_000);
+  }, 60_000);
 });
