@@ -104,6 +104,10 @@ export interface WorkspaceRepository {
   migrateAttachments?(id: PageId, state: WorkspaceState): Promise<Record<string, string>>;
   unprotectPage?(id: PageId): Promise<void> | void;
   getFile(id: FileId): Promise<StoredFile | null>;
+  // patrol 1732 P2: the original name inside a stored attachment,
+  // read from its header alone where the format allows; null when
+  // locked/tampered/missing, same gate as getFile
+  storedFileName?(id: FileId): Promise<string | null>;
   listFiles(): Promise<FileMeta[]>;
   deleteFiles(ids: FileId[]): Promise<void>;
   listSnapshots(pageId: PageId): Promise<Snapshot[]>;

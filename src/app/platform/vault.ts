@@ -17,6 +17,14 @@ export function desktopVaultBridge(api: DesktopVaultApi, root: string): VaultBri
       const bytes = await api.readBytes(path);
       return bytes ? (bytes.slice().buffer as ArrayBuffer) : null;
     },
+    ...(api.readBytesPrefix
+      ? {
+          readBytesPrefix: async (path: string, maxBytes: number) => {
+            const bytes = await api.readBytesPrefix!(path, maxBytes);
+            return bytes ? (bytes.slice().buffer as ArrayBuffer) : null;
+          },
+        }
+      : {}),
     createFile: (path, data) => api.createFile(path, data),
     ...(api.replaceFile
       ? { replaceFile: (path: string, data: ArrayBuffer) => api.replaceFile!(path, data) }

@@ -131,6 +131,14 @@ export async function encryptPage(plain: string, pageKey: PageKey): Promise<stri
 // resolving to the original name/type without a rename rewrite.
 export const ENCRYPTED_FILE_SUFFIX = '.morrow-enc';
 const FILE_MAGIC = new TextEncoder().encode('MORROWF1');
+// v2 (patrol 1732 P2): the name/type header is sealed separately at
+// the front of the blob, so listing a name reads a small prefix
+// instead of decrypting a whole (up to 100MB) attachment. The data
+// segment's AAD carries a hash of the header ciphertext, so a
+// swapped/tampered header fails the full read too. v1 blobs stay
+// readable whole; new writes are v2.
+const FILE_MAGIC_V2 = new TextEncoder().encode('MORROWF2');
+const FILE_HEADER_AAD = new TextEncoder().encode('MORROWF2:header');
 const PLAIN_FILE_MAGIC = new TextEncoder().encode('MORROWP1');
 const MAX_FILE_HEADER_BYTES = 64 * 1024;
 
@@ -175,12 +183,48 @@ function unpackFile(packed: Uint8Array): FileBytes | null {
   }
 }
 
+export interface FileHeader {
+  name: string;
+  type: string;
+}
+
+function parseFileHeader(header: unknown): FileHeader | null {
+  if (!isRecord(header)) return null;
+  return {
+    name: typeof header.name === 'string' && header.name ? header.name.slice(0, 500) : 'file',
+    type:
+      typeof header.type === 'string' && header.type
+        ? header.type.slice(0, 200)
+        : 'application/octet-stream',
+  };
+}
+
+// the plain container's header sits at the front: a prefix is enough
+export function plainFileHeader(prefix: Uint8Array): FileHeader | null {
+  if (!startsWith(prefix, PLAIN_FILE_MAGIC)) return null;
+  const packed = prefix.subarray(PLAIN_FILE_MAGIC.length);
+  if (packed.length < 4) return null;
+  const headerLength = new DataView(packed.buffer, packed.byteOffset).getUint32(0);
+  if (headerLength > MAX_FILE_HEADER_BYTES || 4 + headerLength > packed.length) return null;
+  try {
+    return parseFileHeader(
+      JSON.parse(new TextDecoder().decode(packed.subarray(4, 4 + headerLength))),
+    );
+  } catch {
+    return null;
+  }
+}
+
 function startsWith(bytes: Uint8Array, magic: Uint8Array): boolean {
   return bytes.length >= magic.length && magic.every((byte, index) => bytes[index] === byte);
 }
 
 export function isEncryptedFileBytes(bytes: Uint8Array): boolean {
-  return startsWith(bytes, FILE_MAGIC);
+  return startsWith(bytes, FILE_MAGIC) || startsWith(bytes, FILE_MAGIC_V2);
+}
+
+export function isEncryptedFileV2(bytes: Uint8Array): boolean {
+  return startsWith(bytes, FILE_MAGIC_V2);
 }
 
 export async function encryptFileBytes(
@@ -189,19 +233,85 @@ export async function encryptFileBytes(
   type: string,
   pageKey: PageKey,
 ): Promise<Uint8Array> {
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const cipher = new Uint8Array(
+  const header = new TextEncoder().encode(
+    JSON.stringify({ name: name.slice(0, 500), type: type.slice(0, 200) }),
+  );
+  const headerIv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const headerCipher = new Uint8Array(
     await subtle().encrypt(
-      { name: 'AES-GCM', iv: iv as BufferSource, additionalData: FILE_MAGIC as BufferSource },
+      { name: 'AES-GCM', iv: headerIv as BufferSource, additionalData: FILE_HEADER_AAD as BufferSource },
       pageKey.key,
-      packFile(name, type, data) as BufferSource,
+      header as BufferSource,
     ),
   );
-  const blob = new Uint8Array(FILE_MAGIC.length + iv.length + cipher.length);
-  blob.set(FILE_MAGIC, 0);
-  blob.set(iv, FILE_MAGIC.length);
-  blob.set(cipher, FILE_MAGIC.length + iv.length);
+  const headerSegment = new Uint8Array(4 + headerIv.length + headerCipher.length);
+  new DataView(headerSegment.buffer).setUint32(0, headerIv.length + headerCipher.length);
+  headerSegment.set(headerIv, 4);
+  headerSegment.set(headerCipher, 4 + headerIv.length);
+  const dataIv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const dataCipher = new Uint8Array(
+    await subtle().encrypt(
+      {
+        name: 'AES-GCM',
+        iv: dataIv as BufferSource,
+        additionalData: (await headerBinding(headerSegment)) as BufferSource,
+      },
+      pageKey.key,
+      data,
+    ),
+  );
+  const blob = new Uint8Array(
+    FILE_MAGIC_V2.length + headerSegment.length + dataIv.length + dataCipher.length,
+  );
+  blob.set(FILE_MAGIC_V2, 0);
+  blob.set(headerSegment, FILE_MAGIC_V2.length);
+  blob.set(dataIv, FILE_MAGIC_V2.length + headerSegment.length);
+  blob.set(dataCipher, FILE_MAGIC_V2.length + headerSegment.length + dataIv.length);
   return blob;
+}
+
+async function headerBinding(headerSegment: Uint8Array): Promise<Uint8Array> {
+  const digest = new Uint8Array(await subtle().digest('SHA-256', headerSegment as BufferSource));
+  const aad = new Uint8Array(FILE_MAGIC_V2.length + digest.length);
+  aad.set(FILE_MAGIC_V2, 0);
+  aad.set(digest, FILE_MAGIC_V2.length);
+  return aad;
+}
+
+// the sealed header segment of a v2 blob, when the prefix holds it whole
+function v2HeaderSegment(prefix: Uint8Array): Uint8Array | null {
+  if (!startsWith(prefix, FILE_MAGIC_V2)) return null;
+  const rest = prefix.subarray(FILE_MAGIC_V2.length);
+  if (rest.length < 4) return null;
+  const segmentLength = new DataView(rest.buffer, rest.byteOffset).getUint32(0);
+  if (segmentLength <= 12 || segmentLength > MAX_FILE_HEADER_BYTES + 64) return null;
+  if (rest.length < 4 + segmentLength) return null;
+  return rest.subarray(0, 4 + segmentLength);
+}
+
+// name/type from a v2 prefix alone — no data segment read or decrypted.
+// null for v1 (header inside the whole-blob ciphertext), a wrong key,
+// or a tampered header.
+export async function decryptFileHeader(
+  prefix: Uint8Array,
+  pageKey: PageKey,
+): Promise<FileHeader | null> {
+  const segment = v2HeaderSegment(prefix);
+  if (!segment) return null;
+  try {
+    const plain = await subtle().decrypt(
+      {
+        name: 'AES-GCM',
+        iv: segment.subarray(4, 16) as BufferSource,
+        additionalData: FILE_HEADER_AAD as BufferSource,
+      },
+      pageKey.key,
+      segment.subarray(16) as BufferSource,
+    );
+    return parseFileHeader(JSON.parse(new TextDecoder().decode(plain)));
+  } catch {
+    return null;
+  }
 }
 
 // null when the key is wrong or the blob was changed — never garbage
@@ -209,7 +319,29 @@ export async function decryptFileBytes(
   blob: Uint8Array,
   pageKey: PageKey,
 ): Promise<FileBytes | null> {
-  if (!isEncryptedFileBytes(blob) || blob.length <= FILE_MAGIC.length + 12) return null;
+  if (startsWith(blob, FILE_MAGIC_V2)) {
+    const segment = v2HeaderSegment(blob);
+    if (!segment) return null;
+    const header = await decryptFileHeader(blob, pageKey);
+    if (!header) return null;
+    const dataStart = FILE_MAGIC_V2.length + segment.length;
+    if (blob.length <= dataStart + 12) return null;
+    try {
+      const data = await subtle().decrypt(
+        {
+          name: 'AES-GCM',
+          iv: blob.subarray(dataStart, dataStart + 12) as BufferSource,
+          additionalData: (await headerBinding(segment)) as BufferSource,
+        },
+        pageKey.key,
+        blob.subarray(dataStart + 12) as BufferSource,
+      );
+      return { name: header.name, type: header.type, data };
+    } catch {
+      return null;
+    }
+  }
+  if (!startsWith(blob, FILE_MAGIC) || blob.length <= FILE_MAGIC.length + 12) return null;
   try {
     const plain = await subtle().decrypt(
       {

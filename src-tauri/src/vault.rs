@@ -874,6 +874,25 @@ pub fn read_bytes(relative: &str) -> Option<Vec<u8>> {
     fs::read(absolute).ok()
 }
 
+// patrol 1732 P2: at most max_bytes (hard-capped) from the front of
+// a file, so reading a stored attachment's sealed name header does
+// not load a whole 100MB blob. Same path checks as read_bytes; the
+// whole-file size cap does not apply to a bounded prefix.
+pub fn read_bytes_prefix(relative: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let absolute = resolve(relative).ok()?;
+    check_real_self(&absolute).ok()?;
+    let info = fs::metadata(&absolute).ok()?;
+    if !info.is_file() {
+        return None;
+    }
+    let cap = max_bytes.min(1024 * 1024);
+    let mut file = fs::File::open(absolute).ok()?;
+    let mut buffer = Vec::with_capacity(cap.min(info.len() as usize));
+    file.by_ref().take(cap as u64).read_to_end(&mut buffer).ok()?;
+    Some(buffer)
+}
+
 pub fn create_file(relative: &str, data: &[u8]) -> Result<()> {
     let absolute = resolve(relative)?;
     if exists(&absolute) {
@@ -2428,6 +2447,12 @@ mod tests {
         // reads and the file protocol refuse the link
         assert!(read_text("link/secret.md").is_err());
         assert!(read_bytes("link/secret.md").is_none());
+        // patrol 1732 P2: the bounded prefix read keeps the same
+        // link refusal and never returns more than asked (or the cap)
+        assert!(read_bytes_prefix("link/secret.md", 4).is_none());
+        assert_eq!(read_bytes_prefix("note.md", 3).unwrap(), b"ins");
+        assert_eq!(read_bytes_prefix("note.md", usize::MAX).unwrap(), b"inside");
+        assert!(read_bytes_prefix("missing.md", 4).is_none());
         assert!(file_path("link/secret.md").is_none());
         assert!(list("link").is_err());
         assert_eq!(read_text("note.md").unwrap().as_deref(), Some("inside"));

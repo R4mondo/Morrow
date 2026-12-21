@@ -26,6 +26,13 @@ export class WorkspaceSession {
   // runs before edits made elsewhere are applied, the app saves open editors here
   beforeExternal: () => void = () => {};
   readonly queue: SaveQueue;
+  // patrol 1732 P1: bumped whenever key availability changes
+  // (lock/unlock/protect/unprotect/external unreadable flips), so
+  // name caches keyed on it cannot outlive a lock
+  private lockEpochValue = 0;
+  get lockEpoch(): number {
+    return this.lockEpochValue;
+  }
   // one write to the vault at a time. a version kept for the assistant while the queue was still saving
   // could otherwise read a page's history before the other write added to it
   private writing: Promise<unknown> = Promise.resolve();
@@ -81,6 +88,7 @@ export class WorkspaceSession {
     const opened = await this.repository.unlockPage(id, password, this.state);
     if (!opened.ok) return opened;
     this.unreadable.delete(id);
+    this.lockEpochValue++;
     // wave43: apply the parent database copy readFile grew with new
     // select options (see vaultRepository.unlockPage), and queue it
     // for disk — unless the parent itself is unreadable, where the
@@ -169,6 +177,7 @@ export class WorkspaceSession {
     }
     this.repository.lockPage?.(id);
     this.unreadable.add(id);
+    this.lockEpochValue++;
     const docs = { ...this.state.docs };
     delete docs[id];
     this.state = { pages: this.state.pages, docs };
@@ -216,6 +225,7 @@ export class WorkspaceSession {
       }
       if (result.ok && !(await this.queue.flush()))
         return fail('Save failed after protecting; check the page state.');
+      if (result.ok) this.lockEpochValue++;
       if (result.ok && Object.keys(migrated).length > 0) {
         try {
           await this.repository.deleteMigratedOriginals?.(migrated, this.state);
@@ -272,10 +282,12 @@ export class WorkspaceSession {
         this.protecting = false;
       }
       await this.queue.flush();
+      this.lockEpochValue++;
       return fail(
         `Encryption kept: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    this.lockEpochValue++;
     return result;
   }
 
@@ -460,6 +472,8 @@ export class WorkspaceSession {
     for (const id of patch.readable) if (acceptedSet.has(id)) this.unreadable.delete(id);
     if (accepted.length > 0) {
       this.state = { pages, docs };
+      // an external swap can lock/unlock a page under a mounted chip
+      this.lockEpochValue++;
       for (const listener of this.listeners) listener();
     }
     const writable = restamp.filter((id) => !this.unreadable.has(id) && docs[id] !== undefined);
@@ -706,6 +720,12 @@ export class WorkspaceSession {
 
   getFile(id: FileId): Promise<StoredFile | null> {
     return this.repository.getFile(id);
+  }
+
+  async storedFileName(id: FileId): Promise<string | null> {
+    if (this.repository.storedFileName) return this.repository.storedFileName(id);
+    const file = await this.repository.getFile(id);
+    return file?.meta.name ?? null;
   }
 
   listFiles(): Promise<FileMeta[]> {

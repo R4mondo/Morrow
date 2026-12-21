@@ -162,6 +162,14 @@ export class MemoryVault implements VaultBridge {
     return typeof value === 'string' ? (new TextEncoder().encode(value).buffer as ArrayBuffer) : value;
   }
 
+  async readBytesPrefix(path: string, maxBytes: number): Promise<ArrayBuffer | null> {
+    const value = this.files.get(path);
+    if (value === undefined) return null;
+    const bytes =
+      typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
+    return bytes.slice(0, maxBytes).buffer as ArrayBuffer;
+  }
+
   async createFile(path: string, data: ArrayBuffer): Promise<void> {
     if (this.files.has(path)) throw new Error(`${path} exists`);
     this.put(path, data);

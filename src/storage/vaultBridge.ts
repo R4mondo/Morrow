@@ -30,6 +30,9 @@ export interface VaultBridge {
   apply(ops: VaultOp[]): Promise<VaultOpResult[]>;
   readText(path: string): Promise<string | null>;
   readBytes(path: string): Promise<ArrayBuffer | null>;
+  // patrol 1732 P2: at most maxBytes from the front of the file, for
+  // reading a stored attachment's name without loading/decrypting it whole
+  readBytesPrefix?(path: string, maxBytes: number): Promise<ArrayBuffer | null>;
   // creates a new file, never replaces one
   createFile(path: string, data: ArrayBuffer): Promise<void>;
   // writes over a file that is already there, failing when it is gone

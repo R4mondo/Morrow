@@ -26,6 +26,8 @@ export interface DesktopVaultApi {
   apply(ops: unknown): Promise<unknown>;
   readText(path: string): Promise<string | null>;
   readBytes(path: string): Promise<Uint8Array | null>;
+  // patrol 1732 P2: bounded prefix read for stored-name headers
+  readBytesPrefix?(path: string, maxBytes: number): Promise<Uint8Array | null>;
   createFile(path: string, data: ArrayBuffer): Promise<void>;
   // writes over a file that is already there, such as a pdf highlighted in morrow
   replaceFile?(path: string, data: ArrayBuffer): Promise<void>;

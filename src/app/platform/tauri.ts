@@ -246,6 +246,7 @@ export function tauriBridge(): DesktopBridge | null {
       apply: (ops) => invoke('vault_apply', { ops }),
       readText: (path) => invoke('vault_read_text', { path }),
       readBytes: (path) => bytesOrNull('vault_read_bytes', { path }),
+      readBytesPrefix: (path, maxBytes) => bytesOrNull('vault_read_bytes_prefix', { path, maxBytes }),
       createFile: (path, data) => invoke('vault_create_file', new Uint8Array(data), pathHeader(path)),
       replaceFile: (path, data) => invoke('vault_replace_file', new Uint8Array(data), pathHeader(path)),
       exists: (path) => invoke('vault_exists', { path }),

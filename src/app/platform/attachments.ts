@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isEncryptedFilePath } from '../../core/crypto';
 import type { FileId, FileMeta, PageId } from '../../core/model';
 import type { StoredFile } from '../../storage/repository';
@@ -17,38 +17,70 @@ export const MAX_STORE_TOTAL_BYTES = 500 * 1024 * 1024;
 
 const urls = new Map<FileId, Promise<string | null>>();
 
-const storedNames = new Map<string, Promise<string | null>>();
+// patrol 1732 P1: the cache is keyed by session identity + lock
+// epoch + path and bounded. A name resolved while a page was
+// unlocked must not survive lockPage on a still-mounted chip/canvas
+// card, and the same path in another vault is a different file.
+// Null (locked/tampered) is cached only within the epoch that
+// produced it, so unlocking re-resolves instead of serving the
+// locked answer — and a locked list does not re-decrypt per render.
+const STORED_NAME_CAP = 512;
+const storedNames = new WeakMap<object, Map<string, Promise<string | null>>>();
+
+function resolveStoredFileName(
+  session: ReturnType<typeof getSession>,
+  epoch: number,
+  path: string,
+): Promise<string | null> {
+  let cache = storedNames.get(session);
+  if (!cache) {
+    cache = new Map();
+    storedNames.set(session, cache);
+  }
+  const key = `${epoch}\0${path}`;
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = session.storedFileName(path).catch(() => null);
+    cache.set(key, pending);
+    while (cache.size > STORED_NAME_CAP) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+  return pending;
+}
 
 // S5 presentation: an encrypted attachment's path is an opaque blob
 // name; the original name lives inside the ciphertext (or the plain
 // container unprotect leaves at the same path). Resolve it for
 // display where the file is already visible — property chips, the
 // canvas file card, the Files list. Locked/tampered reads as null
-// (callers show the locked label, never the opaque name) and is not
-// cached, so unlocking and re-rendering resolves it. Concealment
-// itself is unchanged: this only names what a surface already shows.
+// (callers show the locked label, never the opaque name).
+// Concealment itself is unchanged: this only names what a surface
+// already shows, and only while the owning page is unlocked.
 export function useStoredFileName(path: string): string | null {
-  const [resolved, setResolved] = useState<{ path: string; name: string | null } | null>(null);
+  const session = getSession();
+  const epoch = useSyncExternalStore(session.subscribe, () => session.lockEpoch);
+  const [resolved, setResolved] = useState<{
+    session: object;
+    epoch: number;
+    path: string;
+    name: string | null;
+  } | null>(null);
   useEffect(() => {
     if (!isEncryptedFilePath(path)) return;
     let live = true;
-    let pending = storedNames.get(path);
-    if (!pending) {
-      pending = getSession()
-        .getFile(path)
-        .then((file) => file?.meta.name ?? null)
-        .catch(() => null);
-      storedNames.set(path, pending);
-      void pending.then((value) => {
-        if (!value && storedNames.get(path) === pending) storedNames.delete(path);
-      });
-    }
-    void pending.then((value) => live && setResolved({ path, name: value }));
+    void resolveStoredFileName(session, epoch, path).then(
+      (value) => live && setResolved({ session, epoch, path, name: value }),
+    );
     return () => {
       live = false;
     };
-  }, [path]);
-  return resolved?.path === path ? resolved.name : null;
+  }, [session, epoch, path]);
+  return resolved?.session === session && resolved.epoch === epoch && resolved.path === path
+    ? resolved.name
+    : null;
 }
 
 // files in a vault load straight from disk, browser storage hands out object urls created once per file

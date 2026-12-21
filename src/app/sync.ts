@@ -46,6 +46,8 @@ function encodeText(text: string): string {
 }
 
 let running: Promise<SyncResult> | null = null;
+let runningKey: string | null = null;
+let queued: { key: string; promise: Promise<SyncResult> } | null = null;
 
 // one pull from one computer, then that computer is asked to pull from this one
 // the last things that went wrong with sync on this device, for the diagnostics copied from settings
@@ -81,8 +83,28 @@ export async function syncWith(
   peerId: string,
   options: { askBack?: boolean; retryWithheld?: boolean } = {},
 ): Promise<SyncResult> {
-  running ??= pullFrom(peerId, options.askBack !== false, options.retryWithheld === true).finally(
-    () => (running = null),
+  const key = `${peerId}\0${options.askBack !== false}\0${options.retryWithheld === true}`;
+  if (running) {
+    // patrol 1732 P2: joining a running pull is only right for the
+    // same ask. A manual retryWithheld (or another peer) arriving
+    // during an auto-sync used to be silently dropped — the UI
+    // reported completion while withheld files were never re-judged.
+    // Queue it as a follow-up pull instead; identical queued asks join.
+    if (runningKey === key) return running;
+    if (queued?.key === key) return queued.promise;
+    const followUp = running.then(() => {
+      if (queued?.promise === followUp) queued = null;
+      return syncWith(peerId, options);
+    });
+    queued = { key, promise: followUp };
+    return followUp;
+  }
+  runningKey = key;
+  running = pullFrom(peerId, options.askBack !== false, options.retryWithheld === true).finally(
+    () => {
+      running = null;
+      runningKey = null;
+    },
   );
   return running;
 }

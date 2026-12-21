@@ -836,6 +836,14 @@ async fn vault_read_bytes(path: String) -> Res<Response> {
 }
 
 #[tauri::command]
+async fn vault_read_bytes_prefix(path: String, max_bytes: usize) -> Res<Response> {
+    blocking(move || vault::read_bytes_prefix(&path, max_bytes))
+        .await?
+        .map(Response::new)
+        .ok_or_else(|| "missing".into())
+}
+
+#[tauri::command]
 async fn vault_create_file(request: Request<'_>) -> Res<()> {
     let path = header(&request, "path").ok_or("Invalid path.")?;
     let Some(data) = body_bytes(&request) else {
@@ -1365,6 +1373,7 @@ pub fn run() {
             vault_apply,
             vault_read_text,
             vault_read_bytes,
+            vault_read_bytes_prefix,
             vault_create_file,
             vault_replace_file,
             vault_exists,

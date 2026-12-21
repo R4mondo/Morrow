@@ -43,6 +43,7 @@ const GATED = [
   'apply',
   'readText',
   'readBytes',
+  'readBytesPrefix',
   'createFile',
   'replaceFile',
   'exists',

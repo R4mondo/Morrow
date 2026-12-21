@@ -3,12 +3,15 @@ import { canvasDoc, canvasFromDoc, readCanvas, writeCanvas } from '../core/canva
 import { fileIdsInProperties, mapPropertyFileIds } from '../core/database';
 import {
   decryptFileBytes,
+  decryptFileHeader,
   decryptPage,
   encryptFileBytes,
   encryptPage,
   ENCRYPTED_FILE_SUFFIX,
   isEncryptedFileBytes,
   isEncryptedFilePath,
+  isEncryptedFileV2,
+  plainFileHeader,
   isEncryptedText,
   newPageKey,
   unwrapPlainFileBytes,
@@ -1271,6 +1274,35 @@ export class VaultRepository implements WorkspaceRepository {
       meta: { id: path, name: basename(path), type: mimeOf(path), size: data.byteLength, createdAt: 0 },
       data,
     };
+  }
+
+  // patrol 1732 P2: name-only read. A v2 blob seals its header at
+  // the front and a plain container carries it there, so a bounded
+  // prefix suffices; only a legacy v1 blob (header inside the
+  // whole-blob ciphertext) still needs the full decrypt. Locked or
+  // tampered reads null, exactly like getFile.
+  async storedFileName(id: FileId): Promise<string | null> {
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) return null;
+    const prefix = this.bridge.readBytesPrefix
+      ? await this.bridge.readBytesPrefix(path, 64 * 1024).catch(() => null)
+      : null;
+    if (prefix) {
+      const bytes = new Uint8Array(prefix);
+      const plain = plainFileHeader(bytes);
+      if (plain) return plain.name;
+      if (isEncryptedFileV2(bytes)) {
+        for (const key of this.keys.values()) {
+          const header = await decryptFileHeader(bytes, key);
+          if (header) return header.name;
+        }
+        return null;
+      }
+      if (!isEncryptedFileBytes(bytes)) return basename(path);
+      // v1: fall through to the whole-blob read
+    }
+    const file = await this.getFile(id);
+    return file?.meta.name ?? null;
   }
 
   fileUrl(id: FileId): string | null {

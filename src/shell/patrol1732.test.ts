@@ -16,8 +16,10 @@ describe('opaque attachment names resolve to the original name', () => {
     const attachments = read('src/app/platform/attachments.ts');
     expect(attachments).toMatch(/export function useStoredFileName/);
     expect(attachments).toMatch(/isEncryptedFilePath\(path\)/);
-    // a null (locked/tampered) result is not cached forever
-    expect(attachments).toMatch(/storedNames\.delete\(path\)/);
+    // patrol 1742: cached per session + lock epoch, so a locked
+    // answer (and an unlocked name) never outlives a lock/unlock
+    expect(attachments).toMatch(/lockEpoch/);
+    expect(attachments).toMatch(/WeakMap/);
   });
 
   it('property chip, canvas FileCard and Files list use it, never the opaque name', () => {
