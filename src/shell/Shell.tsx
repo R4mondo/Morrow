@@ -1543,8 +1543,9 @@ export function Shell({ webDemo }: ShellProps) {
       if (fileIds.size) {
         try {
           await getSession().deleteFiles([...fileIds.values()]);
-        } catch {
-          rollbackNote = 'stored attachments could not be rolled back and may remain unreferenced';
+        } catch (error) {
+          // Astra R5: the failure report names the paths that remain
+          rollbackNote = `stored attachments could not be rolled back and may remain unreferenced: ${error instanceof Error ? error.message : 'unknown error'}`;
         }
       }
       return { imported: 0, failures: [...failures, { path: label, reason: `import failed (${result.error}); ${rollbackNote}` }] };

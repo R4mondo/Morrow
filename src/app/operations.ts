@@ -350,9 +350,18 @@ export async function captureFilesToToday(files: File[]): Promise<number> {
     doc: { ...doc, content: [...existing, ...blocks] },
   });
   if (!result.ok) {
-    // NO-GO 4: never leave the just-stored files orphaned or silent
-    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
-    toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+    // NO-GO 4 / Astra R5: never leave the just-stored files orphaned
+    // or silent — the original error stays, and a cleanup failure is
+    // appended with the paths that remain
+    let cleanupNote = '';
+    try {
+      await getSession().deleteFiles(stored.map((file) => file.id));
+    } catch (error) {
+      cleanupNote = ` Stored files could not be removed: ${message(error)}`;
+    }
+    toast(t('toasts.importFailed', { error: `${result.error}${cleanupNote}` }), {
+      tone: 'error',
+    });
     return 0;
   }
   return stored.length;
@@ -739,7 +748,16 @@ async function removeFilesLeftBehind(files: Set<FileId>): Promise<void> {
     // cleanup uses (unreadable was missing here)
     if (index.unknown) return;
     const unused = [...files].filter((id) => !index.used.has(getSession().currentFileId(id)));
-    if (unused.length) await getSession().deleteFiles(unused);
+    if (unused.length) {
+      try {
+        await getSession().deleteFiles(unused);
+      } catch (error) {
+        // Astra R5: a cleanup failure names the paths that remain
+        toast(`Files of deleted pages could not be removed: ${message(error)}`, {
+          tone: 'error',
+        });
+      }
+    }
   } catch (error) {
     console.warn('Morrow could not remove the files of deleted pages:', error);
   }
@@ -1452,10 +1470,11 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
         if (fileIds.size) {
           try {
             await getSession().deleteFiles([...fileIds.values()]);
-          } catch {
-            toast('Import stored attachments that could not be rolled back; they may remain unreferenced.', {
-              tone: 'error',
-            });
+          } catch (error) {
+            toast(
+              `Import stored attachments that could not be rolled back; they may remain unreferenced: ${message(error)}`,
+              { tone: 'error' },
+            );
           }
         }
         throw new Error(t('toasts.noMarkdownFound'));
@@ -1473,8 +1492,8 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
         if (fileIds.size) {
           try {
             await getSession().deleteFiles([...fileIds.values()]);
-          } catch {
-            rollbackNote = ' Stored attachments could not be rolled back and may remain unreferenced.';
+          } catch (error) {
+            rollbackNote = ` Stored attachments could not be rolled back and may remain unreferenced: ${message(error)}`;
           }
         }
         throw new Error(`${result.error}${rollbackNote}`);
@@ -1566,8 +1585,8 @@ export async function restoreBackup(): Promise<void> {
           if (fileIds.size) {
             try {
               await getSession().deleteFiles([...fileIds.values()]);
-            } catch {
-              rollbackNote = ' Stored attachments could not be rolled back and may remain unreferenced.';
+            } catch (error) {
+              rollbackNote = ` Stored attachments could not be rolled back and may remain unreferenced: ${message(error)}`;
             }
           }
           throw new Error(`${result.error}${rollbackNote}`);
@@ -1617,7 +1636,14 @@ export async function deleteUnusedFiles(): Promise<void> {
     toast(t('toasts.noUnusedFiles'));
     return;
   }
-  await getSession().deleteFiles(unused.map((file) => file.id));
+  try {
+    await getSession().deleteFiles(unused.map((file) => file.id));
+  } catch (error) {
+    // Astra R5: partial cleanup is reported with the paths that remain,
+    // never as a silent unhandled rejection or a false success toast
+    toast(`Unused files could not all be removed: ${message(error)}`, { tone: 'error' });
+    return;
+  }
   toast(
     unused.length === 1
       ? t('toasts.removedUnusedFilesSingle')

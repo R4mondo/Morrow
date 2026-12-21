@@ -10,6 +10,8 @@ import { desktop, nativeFileUrl, openExternal } from '../platform/desktop';
 import { activeRoute } from '../router';
 import { selectedBlocks } from './BlockSelect';
 import { getSession } from '../workspace';
+import { errorMessage } from '../../core/result';
+import { toast } from '../ui';
 import { t } from '../i18n';
 import type { PdfViewHandle } from './PdfView';
 
@@ -487,6 +489,17 @@ export function mediaNodes(files: FileMeta[]) {
   );
 }
 
+// Astra R5: rolling stored files back must never fail silently — the
+// delete error names the paths that remain in the vault, and the user
+// sees them instead of discovering orphans later
+async function rollbackStored(ids: string[]): Promise<void> {
+  try {
+    await getSession().deleteFiles(ids);
+  } catch (error) {
+    toast(`Stored files could not be removed: ${errorMessage(error)}`, { tone: 'error' });
+  }
+}
+
 // stores the files first and only then inserts blocks that point at them
 export async function insertFiles(
   editor: Editor,
@@ -506,7 +519,7 @@ export async function insertFiles(
   // stored files back like the destroyed-editor path
   if (editor.isDestroyed || !editor.isEditable) {
     // NO-GO 4: the editor went away while storing — roll back, no orphans
-    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
+    await rollbackStored(stored.map((file) => file.id));
     return;
   }
   const position = at ?? editor.state.selection.to;
@@ -520,9 +533,11 @@ export async function insertFiles(
         { type: 'paragraph' },
       ])
       .run();
-  } catch {
-    // 4d: insertion threw — stored files would be orphans, roll back
-    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
+  } catch (error) {
+    // 4d: insertion threw — stored files would be orphans, roll back;
+    // Astra R5: both the insertion error and any cleanup failure show
+    await rollbackStored(stored.map((file) => file.id));
+    toast(`The files could not be inserted: ${errorMessage(error)}`, { tone: 'error' });
   }
 }
 
@@ -629,7 +644,7 @@ async function adoptPastedImages(
     const stored = file ? await storeFiles([file], pageId) : [];
     if (!stored[0]) continue;
     if (editor.isDestroyed || !editor.isEditable) {
-      await getSession().deleteFiles(stored.map((f) => f.id)).catch(() => {});
+      await rollbackStored(stored.map((f) => f.id));
       continue;
     }
     const { tr } = editor.state;

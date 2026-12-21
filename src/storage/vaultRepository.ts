@@ -881,11 +881,18 @@ export class VaultRepository implements WorkspaceRepository {
         mapping[path] = target;
       }
     } catch (error) {
-      if (created.length)
-        await this.bridge
-          .apply(created.map((path) => ({ op: 'remove' as const, path })))
-          .catch(() => {});
-      for (const path of created) this.others.delete(path);
+      // Astra R4+R5: same reconciliation as putFiles — a blob that
+      // could not be rolled back stays indexed and is named, and the
+      // original migration error is preserved
+      if (created.length) {
+        const failed = await this.removeAndReconcile(created);
+        if (failed.length)
+          throw VaultRepository.cleanupError(
+            `${errorMessage(error)} Cleanup also failed; these files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+            failed,
+            error,
+          );
+      }
       throw error;
     }
     return mapping;
@@ -916,15 +923,13 @@ export class VaultRepository implements WorkspaceRepository {
       (path) => !used.has(path) && !isReservedRef(path),
     );
     if (doomed.length === 0) return;
-    const results = await this.bridge.apply(
-      doomed.map((path) => ({ op: 'remove' as const, path })),
-    );
-    for (const path of doomed) this.others.delete(path);
-    this.fileListeners.forEach((listener) => listener());
-    const failed = results.find((result) => !result.ok);
-    if (failed && !failed.ok)
-      throw new Error(
-        `The page is encrypted, but a plaintext attachment could not be removed: ${failed.message}`,
+    // Astra R4: a plaintext original that could not be removed stays
+    // indexed and is named in the error, never silently unindexed
+    const failed = await this.removeAndReconcile(doomed);
+    if (failed.length)
+      throw VaultRepository.cleanupError(
+        `The page is encrypted, but a plaintext attachment could not be removed: ${VaultRepository.cleanupDetail(failed)}`,
+        failed,
       );
   }
 
@@ -1181,6 +1186,94 @@ export class VaultRepository implements WorkspaceRepository {
 
   // ---- images and files, stored in the attachments folder and referenced by their path
 
+  // Astra R4 (2026-12-22): remove files one result at a time and keep
+  // disk and the `others` index in agreement. A path leaves `others`
+  // only when its removal is confirmed — an ok result, or a failed /
+  // unknown outcome reconciled by the file actually being gone. The
+  // bridge stops a batch at the first failure, so paths with no result
+  // were never attempted (or the batch was rejected wholesale and the
+  // outcome is unknown): those are reconciled, then attempted on their
+  // own so one bad file cannot strand the rest. Only paths the caller
+  // named reach here — files this batch just wrote, or an explicit
+  // delete list — never a scan for unreferenced files, so cleaning up
+  // cannot delete a file another page references. Returns the failures
+  // with their paths; retained files stay in `others`, stay listed in
+  // Files, and can be removed from there once the cause is fixed.
+  private async removeAndReconcile(
+    paths: string[],
+  ): Promise<Array<{ path: string; message: string }>> {
+    const unique = [...new Set(paths)];
+    const failed: Array<{ path: string; message: string }> = [];
+    const gone = async (path: string): Promise<boolean> => {
+      try {
+        return !(await this.bridge.exists(path));
+      } catch {
+        return false; // cannot confirm: treat as still there
+      }
+    };
+    const attemptOne = async (path: string): Promise<string | null> => {
+      let message: string;
+      try {
+        const [result] = await this.bridge.apply([{ op: 'remove', path }]);
+        if (result?.ok) return null;
+        message = result ? result.message : 'the vault gave no result for the removal';
+      } catch (error) {
+        message = errorMessage(error);
+      }
+      return (await gone(path)) ? null : message;
+    };
+    let results: VaultOpResult[] | null = null;
+    let batchMessage = '';
+    try {
+      results = await this.bridge.apply(unique.map((path) => ({ op: 'remove' as const, path })));
+    } catch (error) {
+      batchMessage = errorMessage(error);
+    }
+    for (let i = 0; i < unique.length; i++) {
+      const path = unique[i]!;
+      const result = results?.[i];
+      if (result?.ok) {
+        this.others.delete(path);
+        continue;
+      }
+      if (result) {
+        // an explicit refusal is not retried blind; reconcile only
+        if (await gone(path)) this.others.delete(path);
+        else failed.push({ path, message: result.message });
+        continue;
+      }
+      if (results === null && (await gone(path))) {
+        this.others.delete(path);
+        continue;
+      }
+      const message = await attemptOne(path);
+      if (message === null) this.others.delete(path);
+      else
+        failed.push({
+          path,
+          message: batchMessage ? `${batchMessage}; retry: ${message}` : message,
+        });
+    }
+    if (unique.length) this.fileListeners.forEach((listener) => listener());
+    return failed;
+  }
+
+  private static cleanupDetail(failed: Array<{ path: string; message: string }>): string {
+    return failed.map((failure) => `${failure.path} (${failure.message})`).join(', ');
+  }
+
+  private static cleanupError(
+    text: string,
+    failed: Array<{ path: string; message: string }>,
+    cause?: unknown,
+  ): Error {
+    const error = new Error(text, cause === undefined ? undefined : { cause });
+    (error as Error & { failedPaths: string[] }).failedPaths = failed.map(
+      (failure) => failure.path,
+    );
+    return error;
+  }
+
   // the folder new files go in, for the page they were added to
   private attachmentFolder(place?: FilePlace): string {
     const placement = place?.pageId ? this.layout.get(place.pageId) : undefined;
@@ -1251,13 +1344,18 @@ export class VaultRepository implements WorkspaceRepository {
       metas.push({ ...file.meta, id: path, name: basename(path) });
     }
     } catch (error) {
-      // NO-GO 4: a mid-batch failure removes the files already written
-      // in this batch instead of orphaning them without metas
+      // NO-GO 4 / Astra R4+R5: a mid-batch failure removes the files
+      // already written in this batch instead of orphaning them
+      // without metas; a cleanup failure is reported with the paths
+      // that remain, and never replaces the original error
       if (metas.length) {
-        await this.bridge
-          .apply(metas.map((meta) => ({ op: 'remove' as const, path: meta.id })))
-          .catch(() => {});
-        for (const meta of metas) this.others.delete(meta.id);
+        const failed = await this.removeAndReconcile(metas.map((meta) => meta.id));
+        if (failed.length)
+          throw VaultRepository.cleanupError(
+            `${errorMessage(error)} Cleanup also failed; these files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+            failed,
+            error,
+          );
       }
       throw error;
     }
@@ -1413,11 +1511,14 @@ export class VaultRepository implements WorkspaceRepository {
     // through a crafted file reference
     const paths = ids.map((id) => this.currentFileId(id)).filter((path) => !isReservedRef(path));
     if (paths.length === 0) return;
-    const results = await this.bridge.apply(paths.map((path) => ({ op: 'remove', path })));
-    for (const path of paths) this.others.delete(path);
-    this.fileListeners.forEach((listener) => listener());
-    const failed = results.find((result) => !result.ok);
-    if (failed && !failed.ok) throw new Error(failed.message);
+    // Astra R4: reconcile disk and `others` per file first; only then
+    // report every path that could not be removed
+    const failed = await this.removeAndReconcile(paths);
+    if (failed.length)
+      throw VaultRepository.cleanupError(
+        `These files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+        failed,
+      );
   }
 
   close(): void {

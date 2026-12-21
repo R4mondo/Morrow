@@ -108,7 +108,12 @@ describe('NO-GO 4: failed imports roll back attachments and say so', () => {
     expect(operations).toMatch(/captureFilesToToday[\s\S]{0,1200}deleteFiles/);
   });
   it('wiring: editor insertFiles rolls back when the editor is gone', () => {
-    expect(read('src/app/editor/Media.ts')).toMatch(/isDestroyed[\s\S]{0,300}deleteFiles/);
+    // Astra R5: rollback goes through rollbackStored, which deletes and
+    // toasts the paths that remain instead of swallowing the failure
+    const media = read('src/app/editor/Media.ts');
+    expect(media).toMatch(/isDestroyed[\s\S]{0,300}rollbackStored/);
+    expect(media).toMatch(/rollbackStored[\s\S]{0,300}deleteFiles/);
+    expect(media).not.toMatch(/deleteFiles\([\s\S]{0,120}?\)\.catch\(\(\) => \{\}\)/);
   });
   it('wiring: vault putFiles rolls back files written before a mid-batch failure', () => {
     const repo = read('src/storage/vaultRepository.ts');
@@ -234,6 +239,6 @@ describe('re-review 1022: A-D + residuals', () => {
     expect(read('src/app/components/database/DatabaseView.tsx')).toMatch(/importIcs[\s\S]{0,200}try \{/);
     const operations = read('src/app/operations.ts');
     expect(operations).toMatch(/could not be rolled back|rollback failed/);
-    expect(read('src/app/editor/Media.ts')).toMatch(/catch[\s\S]{0,300}deleteFiles/);
+    expect(read('src/app/editor/Media.ts')).toMatch(/catch[\s\S]{0,300}rollbackStored/);
   });
 });
