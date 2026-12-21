@@ -21,7 +21,7 @@ import {
   setDragPayload,
   stripEvidenceRef,
 } from './fileops';
-import { EXHIBIT_ACCEPT, EXHIBIT_FORMAT_GROUPS, runImportQueue } from './exhibitImport';
+import { EXHIBIT_FORMAT_GROUPS, runImportQueue } from './exhibitImport';
 import type { ExhibitFailure, PickedExhibit } from './exhibitImport';
 import { FileArt, fileKindOf } from './fileicons';
 import type { FileKind } from './fileicons';
@@ -424,6 +424,7 @@ export function FileCenter({
       const result = await runImportQueue(
         jobs.map((job) => ({
           label: job.label,
+          bytes: job.files.reduce((sum, item) => sum + item.file.size, 0),
           run: () => onImportJob(job.label, job.files, preserveNow, job.targetFolderId),
         })),
         (done, total, label) =>
@@ -660,7 +661,6 @@ export function FileCenter({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={EXHIBIT_ACCEPT}
             hidden
             aria-label="Add exhibit files"
             onChange={(e) => {

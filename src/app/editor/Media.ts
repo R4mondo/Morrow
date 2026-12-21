@@ -497,15 +497,20 @@ export async function insertFiles(editor: Editor, files: File[], at?: number): P
     return;
   }
   const position = at ?? editor.state.selection.to;
-  // the empty line after the media takes the cursor, so typing never replaces the new block
-  editor
-    .chain()
-    .focus()
-    .insertContentAt(Math.min(position, editor.state.doc.content.size), [
-      ...mediaNodes(stored),
-      { type: 'paragraph' },
-    ])
-    .run();
+  try {
+    // the empty line after the media takes the cursor, so typing never replaces the new block
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(Math.min(position, editor.state.doc.content.size), [
+        ...mediaNodes(stored),
+        { type: 'paragraph' },
+      ])
+      .run();
+  } catch {
+    // 4d: insertion threw — stored files would be orphans, roll back
+    await getSession().deleteFiles(stored.map((file) => file.id)).catch(() => {});
+  }
 }
 
 function filesFrom(data: DataTransfer | null): File[] {

@@ -1255,7 +1255,17 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
       [...(archive?.pages ?? []), ...(loose?.pages ?? [])],
       fileIds,
     );
-    if (pages.length === 0) throw new Error(t('toasts.noMarkdownFound'));
+    if (pages.length === 0) {
+      // 4b: stored attachments with no page to reference roll back
+      if (fileIds.size) {
+        try {
+          await getSession().deleteFiles([...fileIds.values()]);
+        } catch {
+          toast('Import stored attachments that could not be rolled back; they may remain unreferenced.', { tone: 'error' });
+        }
+      }
+      throw new Error(t('toasts.noMarkdownFound'));
+    }
     const docs = Object.fromEntries(
       Object.entries({ ...archive?.docs, ...loose?.docs }).map(([id, doc]) => [
         id,
@@ -1264,10 +1274,16 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
     );
     const result = run({ type: 'pages.insert', pages, docs });
     if (!result.ok) {
-      // NO-GO 4: attachments were stored first — roll them back and say so
-      if (fileIds.size)
-        await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
-      toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+      // NO-GO 4 + 4a: roll back, and declare a failed rollback
+      let rollbackNote = '';
+      if (fileIds.size) {
+        try {
+          await getSession().deleteFiles([...fileIds.values()]);
+        } catch {
+          rollbackNote = ' Stored attachments could not be rolled back and may remain unreferenced.';
+        }
+      }
+      toast(`${t('toasts.importFailed', { error: result.error })}${rollbackNote}`, { tone: 'error' });
       return;
     }
     expandPage(parentId);
@@ -1325,7 +1341,7 @@ export async function restoreBackup(): Promise<void> {
     // files go first, so no restored page ever points at something that is not saved yet;
     // a conflicting id is stored under a fresh id, never over the file here
     const fileIds = new Map<string, string>();
-    if (filePlan.store.length > 0) {
+    if (filePlan.store.length > 0 && plan.pages.length > 0) {
       const stored = await getSession().addFiles(
         filePlan.store.map(({ file: { data, ...meta }, freshId }) => ({
           meta: freshId ? { ...meta, id: newId() } : meta,
@@ -1344,9 +1360,15 @@ export async function restoreBackup(): Promise<void> {
       const pages = remapPageFiles(plan.pages, fileIds);
       const result = run({ type: 'pages.insert', pages, docs });
       if (!result.ok) {
-        if (fileIds.size)
-          await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
-        toast(t('toasts.importFailed', { error: result.error }), { tone: 'error' });
+        let rollbackNote = '';
+        if (fileIds.size) {
+          try {
+            await getSession().deleteFiles([...fileIds.values()]);
+          } catch {
+            rollbackNote = ' Stored attachments could not be rolled back and may remain unreferenced.';
+          }
+        }
+        toast(`${t('toasts.importFailed', { error: result.error })}${rollbackNote}`, { tone: 'error' });
         return;
       }
     }

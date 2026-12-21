@@ -162,3 +162,77 @@ describe('queue slice 2: patrol definite 5/6/8/9/10/13', () => {
     expect(operations).toMatch(/not imported \(unsupported|unsupported file type/);
   });
 });
+
+describe('re-review 1022: A-D + residuals', () => {
+  it('D: directory and excluded entries count toward the entry cap', async () => {
+    const { unzipCapped } = await import('../core/importer');
+    const { zipSync, strToU8 } = await import('fflate');
+    const dirs: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 50; i++) dirs[`d${i}/`] = new Uint8Array(0);
+    expect(() => unzipCapped(zipSync(dirs), { maxEntries: 10 })).toThrow(/too many entries/);
+    const junk: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 50; i++) junk[`junk${i}.bin`] = strToU8('x');
+    expect(() =>
+      unzipCapped(zipSync(junk), { maxEntries: 10 }, { total: 0, entries: 0 }, (name) => name.endsWith('.xml')),
+    ).toThrow(/too many entries/);
+  });
+  it('A wiring: binaryStrings has no quadratic join in its loop', () => {
+    expect(read('src/shell/exhibitImport.ts')).not.toMatch(/runs\.join\(' '\)\.length/);
+  });
+  it('B wiring: exhibit import log withholds source names at imported level', () => {
+    const shell = read('src/shell/Shell.tsx');
+    expect(shell).toMatch(/source and folder names withheld/);
+    expect(shell).not.toMatch(/Imported \$\{plan\.imported\.length\} exhibits from/);
+  });
+  it('C: canDrop refuses encrypted/trashed targets; plan refuses encrypted parent', async () => {
+    const { canDrop } = await import('./fileops');
+    const { newPageMeta } = await import('../core/model');
+    const drag = newPageMeta({ id: 'drag', parentId: null, title: 'C-1.pdf' });
+    const enc = newPageMeta({ id: 'enc', parentId: null, title: 'Vault', encrypted: true });
+    const bin = newPageMeta({ id: 'bin', parentId: null, title: 'Bin', trashedAt: 5 });
+    expect(canDrop([drag, enc], 'drag', 'enc').ok).toBe(false);
+    expect(canDrop([drag, bin], 'drag', 'bin').ok).toBe(false);
+    const { planExhibitImport } = await import('./exhibitImport');
+    const { emptyWorkspace } = await import('../core/model');
+    const state = { ...emptyWorkspace(), pages: { enc } };
+    let n = 0;
+    const plan = planExhibitImport(
+      state,
+      [{ path: 'a.txt', data: new TextEncoder().encode('hi') }],
+      'enc',
+      () => `id-${++n}`,
+      0,
+    );
+    expect(plan.pages.length).toBe(0);
+    expect(plan.failures.length).toBeGreaterThan(0);
+  });
+  it('2b: import queue has a cross-job aggregate cap with listed failures', async () => {
+    const { runImportQueue } = await import('./exhibitImport');
+    const ran: string[] = [];
+    const results = await runImportQueue(
+      [
+        { label: 'a', bytes: 600, run: async () => { ran.push('a'); return { imported: 1, failures: [] }; } },
+        { label: 'b', bytes: 600, run: async () => { ran.push('b'); return { imported: 1, failures: [] }; } },
+      ],
+      undefined,
+      1000,
+    );
+    expect(ran).toEqual(['a']);
+    expect(results.failures.some((f) => f.path === 'b')).toBe(true);
+  });
+  it('3b: parseIcs reports truncation instead of posing as complete', async () => {
+    const ics = await import('../core/ics');
+    expect(typeof (ics as Record<string, unknown>).parseIcsDetailed).toBe('function');
+    const many = Array.from({ length: ics.MAX_ICS_EVENTS + 5 }, (_, i) =>
+      `BEGIN:VEVENT\r\nDTSTART:20260101\r\nSUMMARY:e${i}\r\nEND:VEVENT`).join('\r\n');
+    const detailed = (ics as unknown as { parseIcsDetailed: (t: string) => { events: unknown[]; truncated: boolean; total: number } }).parseIcsDetailed(many);
+    expect(detailed.truncated).toBe(true);
+    expect(detailed.total).toBe(ics.MAX_ICS_EVENTS + 5);
+  });
+  it('3c/4 wiring: DatabaseView importIcs guarded; rollback failures declared; zero-page import rolls back', () => {
+    expect(read('src/app/components/database/DatabaseView.tsx')).toMatch(/importIcs[\s\S]{0,200}try \{/);
+    const operations = read('src/app/operations.ts');
+    expect(operations).toMatch(/could not be rolled back|rollback failed/);
+    expect(read('src/app/editor/Media.ts')).toMatch(/catch[\s\S]{0,300}deleteFiles/);
+  });
+});

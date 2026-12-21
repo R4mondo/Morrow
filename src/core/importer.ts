@@ -58,12 +58,15 @@ export function unzipCapped(
   const entries: ArchiveEntry[] = [];
   let failure: Error | null = null;
   const unzip = new Unzip((file) => {
-    if (failure || file.name.endsWith('/') || !include(file.name)) return;
+    if (failure) return;
+    // re-review D: every entry counts — directories and include-excluded
+    // entries cost parse time too, so they cannot bypass the cap
     budget.entries += 1;
     if (budget.entries > maxEntries) {
       failure = new Error('Archive has too many entries to import (limit).');
       return;
     }
+    if (file.name.endsWith('/') || !include(file.name)) return;
     // honest headers are refused before inflating a byte; lying-low
     // headers are caught by the actual-byte charge in ondata below
     if (

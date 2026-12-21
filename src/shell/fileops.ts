@@ -212,6 +212,8 @@ export type DropRejectCode =
   | 'trashed'
   | 'target-missing'
   | 'target-not-a-file'
+  | 'target-encrypted'
+  | 'target-trashed'
   | 'self'
   | 'descendant'
   | 'same-parent'
@@ -238,6 +240,10 @@ export function canDrop(pages: PageMeta[], dragId: string, targetParentId: strin
     const target = byId.get(targetParentId);
     if (!target) return reject('target-missing', 'That folder no longer exists');
     if (target.kind !== 'page') return reject('target-not-a-file', 'Files cannot be moved into a screen');
+    // re-review C: plaintext exhibits never move under an encrypted
+    // or trashed folder (concealment would not cover them)
+    if (target.encrypted) return reject('target-encrypted', 'Files cannot be moved into an encrypted folder');
+    if (target.trashedAt !== null) return reject('target-trashed', 'Files cannot be moved into the trash');
     if (isDescendantOf(pages, targetParentId, dragId)) {
       return reject('descendant', `“${displayTitle(target)}” is inside “${displayTitle(drag)}”`);
     }

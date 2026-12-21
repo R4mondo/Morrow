@@ -1377,7 +1377,8 @@ export function Shell({ webDemo }: ShellProps) {
         failures.push({ path: item.path, reason: `could not be read (${error instanceof Error ? error.message : String(error)})` });
       }
     }
-    const parentId = targetFolderId ?? pageByTitle(state, 'Evidence')?.id ?? null;
+    const evidence = pageByTitle(state, 'Evidence');
+    const parentId = targetFolderId ?? (evidence && !evidence.encrypted ? evidence.id : null);
     // eslint-disable-next-line react-hooks/purity -- event handler, not render
     const plan = planExhibitImport(getState(), entries, parentId, newId, Date.now(), { preserveStructure });
     failures.push(...plan.failures);
@@ -1395,19 +1396,24 @@ export function Shell({ webDemo }: ShellProps) {
     );
     const result = run({ type: 'pages.insert', pages: plan.pages, docs });
     if (!result.ok) {
-      if (fileIds.size) await getSession().deleteFiles([...fileIds.values()]).catch(() => {});
-      return { imported: 0, failures: [...failures, { path: label, reason: `import failed and was rolled back (${result.error})` }] };
+      // 4a: a failed rollback is declared, never claimed as rolled back
+      let rollbackNote = 'rolled back';
+      if (fileIds.size) {
+        try {
+          await getSession().deleteFiles([...fileIds.values()]);
+        } catch {
+          rollbackNote = 'stored attachments could not be rolled back and may remain unreferenced';
+        }
+      }
+      return { imported: 0, failures: [...failures, { path: label, reason: `import failed (${result.error}); ${rollbackNote}` }] };
     }
     const kinds = [...new Set(plan.imported.map((item) => item.kind))].join(', ');
-    const where = parentId ? displayTitle(getState().pages[parentId]) : 'vault root';
+    // re-review B: imported exhibits are unmarked (L3) whatever the
+    // parent folder's level — source/folder names and rename notes
+    // never enter the exported log in plaintext
     record(
       'import',
-      logSummary(
-        parentId ? getState().pages[parentId] : null,
-        `Imported ${plan.imported.length} exhibits from "${label}" into "${where}" (${kinds})${failures.length ? `; ${failures.length} not imported` : ''}${plan.notes.length ? `; ${plan.notes.join(' ')}` : ''}`,
-        (level) =>
-          `Imported ${plan.imported.length} exhibits (${kinds}; source and folder names withheld at level ${level})${failures.length ? `; ${failures.length} not imported` : ''}`,
-      ),
+      `Imported ${plan.imported.length} exhibits (${kinds}; source and folder names withheld at level L3)${failures.length ? `; ${failures.length} not imported` : ''}${plan.notes.length ? `; ${plan.notes.length} renamed on import` : ''}`,
     );
     return { imported: plan.imported.length, failures };
   };
@@ -1424,13 +1430,24 @@ export function Shell({ webDemo }: ShellProps) {
       else failures.push({ title: move.title, reason: r.error });
     }
     if (moved) {
-      const where = targetFolderId ? displayTitle(getState().pages[targetFolderId]) : 'vault root';
+      // re-review B: the strictest level among the moved pages and
+      // the target decides, judged on post-move state
+      const fresh = getState();
+      const levels = [
+        ...plan.moves.map((move) => fresh.pages[move.id]),
+        targetFolderId ? fresh.pages[targetFolderId] : undefined,
+      ]
+        .filter((page): page is PageMeta => Boolean(page))
+        .map((page) => effectiveLevel(page, fresh));
+      const strictest = levels.includes('L3') ? 'L3' : levels.includes('L2') ? 'L2' : levels.includes('L1') ? 'L1' : 'L0';
+      const where = targetFolderId ? displayTitle(fresh.pages[targetFolderId]) : 'vault root';
       record(
         'edit',
-        logSummary(
-          targetFolderId ? getState().pages[targetFolderId] : null,
+        summaryForLog(
+          strictest,
+          vaultIsSynthetic(fresh),
           `Moved ${moved} exhibit${moved === 1 ? '' : 's'} into "${where}"${failures.length ? `; ${failures.length} could not move` : ''}`,
-          (level) => `Moved ${moved} exhibits into a folder (name withheld at level ${level})${failures.length ? `; ${failures.length} could not move` : ''}`,
+          `Moved ${moved} exhibits into a folder (name withheld at level ${strictest})${failures.length ? `; ${failures.length} could not move` : ''}`,
         ),
       );
     }

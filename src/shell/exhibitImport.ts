@@ -118,7 +118,10 @@ export function sanitizeExhibitPath(raw: string): string | null {
     if (segment === '' || segment === '.') continue;
     if (segment === '..') return null;
     if (segment === '.morrow' || segment === '.trash') return null;
-    segments.push(segment === 'attachments' ? 'attachments (exhibit)' : segment);
+    // case/dot variants alias the vault attachments dir on
+    // case-insensitive filesystems (definite F)
+    const bare = segment.replace(/[. ]+$/, '');
+    segments.push(bare.toLowerCase() === 'attachments' ? `${bare} (exhibit)` : segment);
   }
   if (segments.length === 0) return null;
   return segments.join('/');
@@ -183,12 +186,18 @@ function unzipOfficeText(ext: string, data: Uint8Array): string {
 /** legacy binary Office (.doc/.xls/.ppt/.msg): printable runs, capped */
 function binaryStrings(data: Uint8Array): string {
   const runs: string[] = [];
+  let runsLength = 0;
   let current = '';
   const flush = () => {
-    if (current.trim().length >= 4) runs.push(current.trim());
+    const trimmed = current.trim();
+    if (trimmed.length >= 4) {
+      runs.push(trimmed);
+      runsLength += trimmed.length + 1;
+    }
     current = '';
   };
-  for (let i = 0; i + 1 < data.length && runs.join(' ').length < MAX_EXHIBIT_TEXT_CHARS; i += 2) {
+  // re-review A: a length counter, not runs.join() per step (quadratic)
+  for (let i = 0; i + 1 < data.length && runsLength < MAX_EXHIBIT_TEXT_CHARS; i += 2) {
     const code = data[i]! | (data[i + 1]! << 8);
     if ((code >= 0x20 && code < 0xd800) || code === 0x0a || code === 0x09) current += String.fromCharCode(code);
     else flush();
@@ -331,6 +340,20 @@ export function planExhibitImport(
   const failures: ExhibitFailure[] = [];
   const notes: string[] = [];
   const budget = { total: 0, entries: 0 };
+  // re-review C: never import under an encrypted/trashed parent —
+  // plaintext exhibits there escape locked-attachment concealment
+  if (parentId !== null) {
+    const parent = state.pages[parentId];
+    if (!parent || parent.encrypted || parent.trashedAt !== null) {
+      return {
+        pages: [], docs: {}, files: [], imported: [], notes,
+        failures: entries.map((entry) => ({
+          path: entry.path,
+          reason: 'target folder is encrypted, in the trash or gone — nothing imported there',
+        })),
+      };
+    }
+  }
 
   // expand zips (nested to depth 2, one shared budget) into flat
   // relative entries; a bad entry fails alone, a bomb fails its zip
@@ -372,10 +395,12 @@ export function planExhibitImport(
         // the entry name must be safe on its own — prefixing the zip
         // stem must not launder an absolute or traversing entry
         if (!sanitizeExhibitPath(name)) {
+          budget.total += bytes.byteLength; // decompression work is charged even when skipped (2c)
           failures.push({ path: `${entry.path} → ${name}`, reason: 'unsafe path inside archive (traversal) — skipped' });
           continue;
         }
         if (bytes.byteLength > maxFile) {
+          budget.total += bytes.byteLength;
           failures.push({ path: `${stem}/${name}`, reason: 'entry larger than the per-file limit — skipped' });
           continue;
         }
@@ -403,7 +428,7 @@ export function planExhibitImport(
   const docs: Record<PageId, DocNode> = {};
   const files: ExhibitImportPlan['files'] = [];
   const imported: ExhibitImportPlan['imported'] = [];
-  const existing = Object.values(state.pages).filter((p) => p.kind === 'page' && p.trashedAt === null);
+  const existing = Object.values(state.pages).filter((p) => p.kind === 'page' && p.trashedAt === null && !p.encrypted);
   const siblingTitles = new Map<string, Set<string>>();
   const titlesUnder = (parent: PageId | null): Set<string> => {
     const key = parent ?? '';
@@ -419,7 +444,7 @@ export function planExhibitImport(
     let parent = parentId;
     let key = parent ?? '';
     for (const segment of segments) {
-      key = `${key}/${segment.toLowerCase()}`;
+      key = `${key}/${segment.normalize('NFC').toLowerCase()}`;
       const cached = folderCache.get(key);
       if (cached) {
         parent = cached;
@@ -427,8 +452,10 @@ export function planExhibitImport(
       }
       const title = cleanTitle(segment);
       const reuse = existing.find(
+        // definite G: only a marked folder is reused — a content page
+        // that happens to have children is not an import folder
         (p) => (p.parentId ?? null) === parent && p.title.normalize('NFC').toLowerCase() === title.normalize('NFC').toLowerCase()
-          && (p.extra?.[FOLDER_MARK] === true || existing.some((c) => c.parentId === p.id)),
+          && p.extra?.[FOLDER_MARK] === true,
       );
       if (reuse) {
         folderCache.set(key, reuse.id);
@@ -521,16 +548,32 @@ export function planExhibitImport(
 
 export interface ImportJob {
   label: string;
+  /** picked bytes, for the cross-job aggregate cap */
+  bytes?: number;
   run: () => Promise<{ imported: number; failures: ExhibitFailure[] }>;
 }
+
+/** cross-job aggregate cap for one queued batch (re-review 2b) */
+export const MAX_QUEUE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 
 export async function runImportQueue(
   jobs: ImportJob[],
   onProgress?: (done: number, total: number, label: string) => void,
+  maxTotalBytes: number = MAX_QUEUE_TOTAL_BYTES,
 ): Promise<{ imported: number; failures: ExhibitFailure[] }> {
   let imported = 0;
+  let queuedBytes = 0;
   const failures: ExhibitFailure[] = [];
   for (const [index, job] of jobs.entries()) {
+    queuedBytes += job.bytes ?? 0;
+    if (queuedBytes > maxTotalBytes) {
+      failures.push({
+        path: job.label,
+        reason: 'queued import total size limit reached — skipped (import it in a separate batch)',
+      });
+      onProgress?.(index + 1, jobs.length, job.label);
+      continue;
+    }
     try {
       const result = await job.run();
       imported += result.imported;

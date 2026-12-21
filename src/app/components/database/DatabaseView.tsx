@@ -68,7 +68,7 @@ import type {
 import { fileUrl } from '../../platform/attachments';
 import { newId, pickFiles } from '../../platform/files';
 import { recordedSaveFile } from '../../platform/recordedSave';
-import { MAX_ICS_BYTES, eventsToIcs, parseIcs } from '../../../core/ics';
+import { MAX_ICS_BYTES, eventsToIcs, parseIcsDetailed } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
 import { createRowFromTemplate, trashRows } from '../../operations';
@@ -440,13 +440,14 @@ function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
 
 // each event in a calendar file becomes a row on its date, with its notes as the row's text
 async function importIcs(dbId: PageId, propId: string): Promise<void> {
+  try {
   const [file] = await pickFiles('.ics,text/calendar', false);
   if (!file) return;
   if (file.size > MAX_ICS_BYTES) {
     toast('That calendar file is too large to import.', { tone: 'error' });
     return;
   }
-  const events = parseIcs(await file.text());
+  const { events, total } = parseIcsDetailed(await file.text());
   for (const event of events.slice(0, 2000)) {
     const id = createRow(dbId, { [propId]: event.date }, event.title || event.date);
     if (id && event.description)
@@ -464,10 +465,15 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
   }
   const imported = Math.min(events.length, 2000);
   toast(
-    events.length > 2000
-      ? `${t('database.importedIcs', { count: imported })} Only the first 2000 of ${events.length} events were imported.`
+    total > 2000
+      ? `${t('database.importedIcs', { count: imported })} Only the first 2000 of ${total} events were imported.`
       : t('database.importedIcs', { count: imported }),
   );
+  } catch (error) {
+    // re-review 3c: a mid-import failure is declared, rows already
+    // created stay (they are ordinary rows the user can delete)
+    toast(`Calendar import failed part-way (${error instanceof Error ? error.message : String(error)}). Rows already created were kept.`, { tone: 'error' });
+  }
 }
 
 // a new row from one of the database's templates, offered beside New when it has some. a row becomes one

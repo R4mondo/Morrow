@@ -76,15 +76,31 @@ const MAX_ICS_FIELD = 1000;
 const MAX_ICS_DESCRIPTION = 10_000;
 
 // the events in an .ics file, each on the day it starts. times in utc are moved to this computer's time
+export interface IcsParseResult {
+  events: CalendarEvent[];
+  /** events present in the input, before the cap */
+  total: number;
+  truncated: boolean;
+}
+
 export function parseIcs(text: string): CalendarEvent[] {
+  return parseIcsDetailed(text).events;
+}
+
+/** re-review 3b: truncation is reported, never posed as complete */
+export function parseIcsDetailed(text: string): IcsParseResult {
   const lines = text.slice(0, MAX_ICS_BYTES).replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
   const events: CalendarEvent[] = [];
+  let total = 0;
   let current: Partial<CalendarEvent> | null = null;
   for (const line of lines) {
     if (line === 'BEGIN:VEVENT') current = { title: '', description: '', time: null };
     else if (line === 'END:VEVENT') {
-      if (current?.date && events.length < MAX_ICS_EVENTS)
-        events.push({ uid: current.uid ?? `${current.date}-${events.length}`, ...current } as CalendarEvent);
+      if (current?.date) {
+        total += 1;
+        if (events.length < MAX_ICS_EVENTS)
+          events.push({ uid: current.uid ?? `${current.date}-${events.length}`, ...current } as CalendarEvent);
+      }
       current = null;
     } else if (current) {
       const colon = line.indexOf(':');
@@ -112,5 +128,5 @@ export function parseIcs(text: string): CalendarEvent[] {
       }
     }
   }
-  return events;
+  return { events, total, truncated: total > events.length || text.length > MAX_ICS_BYTES };
 }

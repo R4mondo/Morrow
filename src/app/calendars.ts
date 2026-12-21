@@ -1,7 +1,7 @@
 // calendars from other apps shown beside the tasks: an .ics file brought in once, or a calendar followed by
 // its address and fetched again now and then. kept for the vault in .morrow/calendars.json, so they sync
 import { useSyncExternalStore } from 'react';
-import { MAX_ICS_BYTES, parseIcs } from '../core/ics';
+import { MAX_ICS_BYTES, parseIcs, parseIcsDetailed } from '../core/ics';
 import type { CalendarEvent } from '../core/ics';
 import { desktop } from './platform/desktop';
 import { newId } from './platform/files';
@@ -90,7 +90,9 @@ export async function importCalendarFile(file: File): Promise<number> {
   if (file.size > MAX_ICS_BYTES) throw new Error('That calendar file is too large to import.');
   await loadCalendars();
   const text = await file.text();
-  const events = parseIcs(text);
+  const { events, truncated, total } = parseIcsDetailed(text);
+  if (truncated)
+    throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
   const name = calendarName(text, file.name.replace(/\.ics$/i, ''));
   await save([...calendars, { id: newId(), name, url: null, events, updatedAt: Date.now() }]);
   return events.length;
@@ -100,8 +102,13 @@ export async function followCalendar(url: string): Promise<number> {
   await loadCalendars();
   if (!desktop?.fetchCalendar) throw new Error('Not available.');
   const text = await desktop.fetchCalendar(url.trim());
-  if (text.length > MAX_ICS_BYTES) throw new Error('That calendar is too large to import.');
-  const events = parseIcs(text);
+  // byte length, not UTF-16 code units (re-review 3a); the fetch
+  // itself is desktop-side, this gate bounds what is kept/parsed
+  if (new TextEncoder().encode(text).length > MAX_ICS_BYTES)
+    throw new Error('That calendar is too large to import.');
+  const { events, truncated, total } = parseIcsDetailed(text);
+  if (truncated)
+    throw new Error(`That calendar has ${total} events; only the first ${events.length} fit the import limit, so nothing was imported.`);
   const fallback = (() => {
     try {
       return new URL(url.replace(/^webcal:/i, 'https:')).hostname;
@@ -130,7 +137,9 @@ export async function refreshCalendars(force = false): Promise<void> {
     calendars.map(async (calendar) => {
       if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS)) return calendar;
       try {
-        const events = parseIcs(await desktop!.fetchCalendar!(calendar.url));
+        const fetched = await desktop!.fetchCalendar!(calendar.url);
+        if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return calendar;
+        const events = parseIcs(fetched);
         changed = true;
         return { ...calendar, events, updatedAt: Date.now() };
       } catch {
