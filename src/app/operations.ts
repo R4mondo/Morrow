@@ -841,13 +841,13 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
   const name = safeFileName(displayTitle(page));
   const ids = fileIdsInDoc(doc);
   if (ids.length === 0) {
-    recordedSaveFile(`${name}.md`, pageMarkdown(finalState(state), id), 'text/markdown;charset=utf-8');
+    recordedSaveFile(`${name}.md`, pageMarkdown(finalState(state), id, undefined, getSession().unreadable), 'text/markdown;charset=utf-8');
     return;
   }
   const names = attachmentNames(ids, await fileIndex());
   const paths = new Map([...names].map(([fileId, file]) => [fileId, `attachments/${file}`]));
   const entries: Record<string, Uint8Array> = {
-    [`${name}/${name}.md`]: strToU8(pageMarkdown(finalState(state), id, (fileId) => paths.get(fileId) ?? null)),
+    [`${name}/${name}.md`]: strToU8(pageMarkdown(finalState(state), id, (fileId) => paths.get(fileId) ?? null, getSession().unreadable)),
   };
   await zipAttachments(paths, entries, `${name}/`);
   recordedSaveFile(`${name}.zip`, zipBytes(entries), 'application/zip');

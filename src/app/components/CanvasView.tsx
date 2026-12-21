@@ -1146,6 +1146,7 @@ export function CanvasView({
             selected={selected.has(node.id)}
             editing={editing === node.id}
             editable={editable}
+            capturing={capturing}
             onFit={(height) => growNode(node.id, height, true)}
             onGrow={(height) => {
               // grows as the text does, saved together with the text when writing ends
@@ -1420,6 +1421,7 @@ function CanvasCard({
   selected,
   editing,
   editable,
+  capturing = false,
   onText,
   onGrow,
   onFit,
@@ -1428,6 +1430,7 @@ function CanvasCard({
   selected: boolean;
   editing: boolean;
   editable: boolean;
+  capturing?: boolean;
   onText: (text: string) => void;
   onGrow: (height: number) => void;
   onFit: (height: number) => void;
@@ -1463,7 +1466,7 @@ function CanvasCard({
         ) : (
           <TextCard text={node.text} />
         ))}
-      {node.type === 'page' && <PageCard pageId={node.pageId} />}
+      {node.type === 'page' && <PageCard pageId={node.pageId} capturing={capturing} />}
       {node.type === 'drawing' && <DrawingCard node={node} />}
       {node.type === 'file' && <FileCard path={node.file} />}
       {node.type === 'link' && (
@@ -1605,14 +1608,18 @@ function TextCard({ text }: { text: string }) {
 // as much of the page as a card could ever show, the card's size decides how much of it is seen
 const PAGE_CARD_CHARS = 20_000;
 
-function PageCard({ pageId }: { pageId: PageId }) {
+function PageCard({ pageId, capturing = false }: { pageId: PageId; capturing?: boolean }) {
   const state = useWorkspace();
   const page = state.pages[pageId];
+  // R1: while the desktop screenshot is taken, a concealed page's
+  // card draws as missing — title and body never enter the PNG
+  const concealed =
+    capturing && visibleTitleOf(state.pages, pageId, getSession().unreadable) === null;
   const snippet = useMemo(
     () => docToPlainText(finalDoc(state.docs[pageId] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
     [state.docs, pageId],
   );
-  if (!page) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
+  if (!page || concealed) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
   return (
     <div className="canvas-page">
       <strong className="canvas-page-title">

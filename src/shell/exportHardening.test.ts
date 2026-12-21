@@ -154,3 +154,45 @@ describe('B1+B6 wiring: canvas PNG recorded + gated, one log instance', () => {
     expect(recorded).not.toMatch(/new DisclosureLog/);
   });
 });
+
+describe('re-review 1032 R1-R3', () => {
+  it('R2: docx pageLink does not fall back to stored label', async () => {
+    const { docToDocx } = await import('../core/docx');
+    const files = docToDocx(
+      { type: 'doc', content: [para([linkTo('secret', 'Client Acme v Beta')])] },
+      { title: 'Open', titleOf: () => null, picture: () => null },
+    );
+    const xml = Object.values(files)
+      .map((entry) => (typeof entry === 'string' ? entry : new TextDecoder().decode(entry)))
+      .join('\n');
+    expect(xml).not.toContain('Client Acme');
+  });
+  it('R2 wiring: single-page md passes unreadable', () => {
+    const operations = read('src/app/operations.ts');
+    expect(operations).toMatch(/pageMarkdown\(finalState\(state\), id, undefined, getSession\(\)\.unreadable\)/);
+    expect(operations).toMatch(/paths\.get\(fileId\) \?\? null, getSession\(\)\.unreadable\)/);
+  });
+  it('R3: attribute interpolation cannot break fences/callouts into live markup', () => {
+    const open = newPageMeta({ id: 'open', parentId: null, title: 'Open' });
+    const state = stateOf([open], {
+      open: {
+        type: 'doc',
+        content: [
+          { type: 'codeBlock', attrs: { language: '\n```\n<script>alert(1)</script>\n```' }, content: [text('x')] },
+          { type: 'callout', attrs: { kind: 'note] <script>alert(2)</script>', title: '<script>alert(3)</script>' }, content: [para([text('hi')])] },
+          para([{ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: 'java\tscript:alert(4)' } }] }]),
+          { type: 'image', attrs: { src: '/Users/raymond/secret.png', alt: 'p' } },
+        ],
+      },
+    });
+    const md = pageMarkdown(state, 'open');
+    expect(md).not.toContain('<script>');
+    expect(md.toLowerCase().replace(/[\t\n]/g, '')).not.toContain('javascript:');
+    expect(md).not.toContain('/Users/raymond');
+  });
+  it('R1 wiring: PageCard conceals concealed pages while capturing', () => {
+    const canvas = read('src/app/components/CanvasView.tsx');
+    expect(canvas).toMatch(/PageCard[\s\S]{0,400}visibleTitleOf/);
+    expect(canvas).toMatch(/capturing/);
+  });
+});

@@ -107,7 +107,8 @@ export function docToDocx(doc: DocNode, options: DocxOptions): Record<string, Ui
         if (node.type === 'pageLink') {
           const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
           return textRun(
-            String(node.attrs?.alias ?? (id ? options.titleOf(id) : null) ?? node.attrs?.label ?? ''),
+            // R2: concealed target (titleOf null) never falls back to stored label
+            String(node.attrs?.alias ?? (id ? (options.titleOf(id) ?? 'Missing page') : (node.attrs?.label ?? ''))),
           );
         }
         if (node.type === 'linkMention') {

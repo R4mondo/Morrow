@@ -18,12 +18,22 @@ export interface SerializeOptions {
 
 // scheme allowlist for exported markdown, case/whitespace/control-proof
 export function safeExportHref(href: string): boolean {
-  // eslint-disable-next-line no-control-regex -- stripping control padding is the point
-  const cleaned = href.replace(/^[\s\u0000-\u0020]+/, '');
-  if (cleaned.startsWith('//')) return false;
+  // decode entities and drop embedded tabs/newlines before judging,
+  // so java\tscript: and &#106;avascript: cannot slip past as relative
+  const decoded = href
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(Math.min(0x10ffff, parseInt(hex, 16))))
+    .replace(/&#(\d+);?/g, (_, dec: string) => String.fromCodePoint(Math.min(0x10ffff, Number(dec))));
+  // eslint-disable-next-line no-control-regex -- stripping controls is the point
+  const cleaned = decoded.replace(/[\u0000-\u0020]+/g, '');
+  if (cleaned.startsWith('//') || cleaned.startsWith('/\\') || cleaned.startsWith('\\\\')) return false;
+  // bare local absolute paths leak the filesystem layout like file://
+  if (/^\/(Users|home|var|etc|tmp|private|Volumes)\//.test(cleaned)) return false;
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1]?.toLowerCase();
   return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme);
 }
+
+// attribute text that must not break markdown structure on export
+const inertAttr = (value: string): string => value.replace(/[<>()[\]\n\r`]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'underline', 'highlight', 'textColor'];
 const hexOf = (palette: Record<ColorName, string>, mark: DocMark) =>
@@ -119,11 +129,12 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     case 'codeBlock': {
       const code = (node.content ?? []).map((child) => child.text ?? '').join('');
       const fence = '`'.repeat(Math.max(3, longestRun(code, '`') + 1));
-      const language = typeof node.attrs?.language === 'string' ? node.attrs.language : '';
+      const rawLanguage = typeof node.attrs?.language === 'string' ? node.attrs.language : '';
+      const language = options.safeExport && !/^[a-zA-Z0-9+#-]+$/.test(rawLanguage) ? '' : rawLanguage;
       return `${fence}${language}\n${code}\n${fence}`;
     }
     case 'blockMath':
-      return `$$\n${String(node.attrs?.latex ?? '').trim()}\n$$`;
+      return `$$\n${options.safeExport ? String(node.attrs?.latex ?? '').trim().replace(/</g, '&lt;') : String(node.attrs?.latex ?? '').trim()}\n$$`;
     case 'rawBlock': {
       const raw = String(node.attrs?.text ?? '');
       if (!options.safeExport) return raw;
@@ -186,19 +197,25 @@ function block(node: DocNode, options: SerializeOptions): string | null {
       return target ? `[${name}](${formatFileHref(target)})` : `*[attachment: ${name}]*`;
     }
     case 'callout': {
-      const kind =
+      const rawKind =
         typeof node.attrs?.kind === 'string' && node.attrs.kind
           ? node.attrs.kind
           : String(node.attrs?.tone ?? 'note');
+      const kind = options.safeExport ? inertAttr(rawKind) || 'note' : rawKind;
       const fold = node.attrs?.fold === '+' || node.attrs?.fold === '-' ? node.attrs.fold : '';
       // a picked icon, or none, goes in obsidian's metadata after the type, [!note|icon:🔥]
       const icon = calloutIcon(node.attrs?.icon);
       const meta = [
-        ...(typeof node.attrs?.meta === 'string' && node.attrs.meta ? [node.attrs.meta] : []),
+        ...(typeof node.attrs?.meta === 'string' && node.attrs.meta
+          ? [options.safeExport ? inertAttr(node.attrs.meta) : node.attrs.meta]
+          : []),
         ...(icon ? [`icon:${icon}`] : []),
       ];
       const metadata = meta.length ? `|${meta.join('|')}` : '';
-      const title = typeof node.attrs?.title === 'string' && node.attrs.title ? ` ${node.attrs.title}` : '';
+      const title =
+        typeof node.attrs?.title === 'string' && node.attrs.title
+          ? ` ${options.safeExport ? inertAttr(node.attrs.title) : node.attrs.title}`
+          : '';
       const body = blocks(node.content ?? [], options);
       return prefixLines(`[!${kind}${metadata}]${fold}${title}\n${body}`, '> ', '>');
     }
@@ -460,8 +477,14 @@ export function wikiLink(node: DocNode, options: SerializeOptions, inTable = fal
   const target =
     resolved ??
     (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
-  const anchor = typeof node.attrs?.anchor === 'string' ? `#${node.attrs.anchor}` : '';
-  const alias = typeof node.attrs?.alias === 'string' ? `${inTable ? '\\|' : '|'}${node.attrs.alias}` : '';
+  const anchor =
+    typeof node.attrs?.anchor === 'string'
+      ? `#${options.safeExport ? inertAttr(node.attrs.anchor) : node.attrs.anchor}`
+      : '';
+  const alias =
+    typeof node.attrs?.alias === 'string'
+      ? `${inTable ? '\\|' : '|'}${options.safeExport ? inertAttr(node.attrs.alias) : node.attrs.alias}`
+      : '';
   const embed = node.attrs?.embed === true ? '!' : '';
   return `${embed}[[${target.replace(/[[\]|]/g, '')}${anchor}${alias.replace(/[[\]]/g, '')}]]`;
 }
@@ -510,17 +533,18 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
       const end = String(node.attrs?.end ?? '');
       const endTime = String(node.attrs?.endTime ?? '');
       const repeat = String(node.attrs?.repeat ?? '');
-      out += `${pendingSpace}[[${String(node.attrs?.date ?? '')}]]${/^\d{2}:\d{2}$/.test(time) ? ` ${time}` : ''}`;
+      const date = String(node.attrs?.date ?? '');
+      out += `${pendingSpace}[[${options.safeExport && !/^\d{4}-\d{2}-\d{2}$/.test(date) ? inertAttr(date) : date}]]${/^\d{2}:\d{2}$/.test(time) ? ` ${time}` : ''}`;
       // runs until another day, and repeats, written the way obsidian's tasks plugin reads them
       if (/^\d{4}-\d{2}-\d{2}$/.test(end))
         out += ` → [[${end}]]${/^\d{2}:\d{2}$/.test(endTime) ? ` ${endTime}` : ''}`;
-      if (repeat) out += ` ${REPEAT_MARK} ${repeat}`;
+      if (repeat) out += ` ${REPEAT_MARK} ${options.safeExport ? inertAttr(repeat) : repeat}`;
       pendingSpace = '';
       continue;
     }
     if (node.type === 'inlineMath') {
       closeTo(0);
-      out += `${pendingSpace}$${String(node.attrs?.latex ?? '').trim()}$`;
+      out += `${pendingSpace}$${options.safeExport ? String(node.attrs?.latex ?? '').trim().replace(/</g, '&lt;') : String(node.attrs?.latex ?? '').trim()}$`;
       pendingSpace = '';
       continue;
     }
