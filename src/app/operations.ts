@@ -50,14 +50,15 @@ import {
   bytesToBase64,
   createBackup,
   fileIdsOfPages,
+  fileUseIndex,
   pageMarkdown,
   parseBackup,
   planBackupFiles,
   planMarkdownImport,
   planRestore,
-  referencedFileIds,
   safeFileName,
   snapshotFileIds,
+  unusedFileIds,
   workspaceMarkdownFiles,
 } from '../core/portability';
 import type { BackupFile } from '../core/portability';
@@ -712,27 +713,32 @@ async function filesOfWithHistory(ids: PageId[]): Promise<Set<FileId>> {
 // a file another page, the trash or a page version still uses stays
 async function removeFilesLeftBehind(files: Set<FileId>): Promise<void> {
   if (files.size === 0) return;
-  // a locked page's content isn't known, it might use the same files
-  const { pages, docs } = getState();
-  if (Object.values(pages).some((page) => page.encrypted && !docs[page.id])) return;
   try {
     await getSession().flush();
-    const used = await usedFileIds();
-    const unused = [...files].filter((id) => !used.has(getSession().currentFileId(id)));
+    const index = await currentFileUseIndex();
+    // slice3: a locked encrypted or unreadable page's content isn't
+    // known, it might use the same files — the same unknown guard
+    // cleanup uses (unreadable was missing here)
+    if (index.unknown) return;
+    const unused = [...files].filter((id) => !index.used.has(getSession().currentFileId(id)));
     if (unused.length) await getSession().deleteFiles(unused);
   } catch (error) {
     console.warn('Morrow could not remove the files of deleted pages:', error);
   }
 }
 
-// every file a page or page version uses, by where it is now. a folder renamed with its page takes its
+// slice3: the shared file-use index, by where each file is now. a folder renamed with its page takes its
 // pictures along while pages still name them by where they were, which would otherwise count them unused
-async function usedFileIds(): Promise<Set<FileId>> {
+export async function currentFileUseIndex() {
   const session = getSession();
-  const used = new Set([...referencedFileIds(getState())].map((id) => session.currentFileId(id)));
-  for (const id of snapshotFileIds(await session.allSnapshots(), getState()))
-    used.add(session.currentFileId(id));
-  return used;
+  const index = fileUseIndex(getState(), await session.allSnapshots(), session.unreadable);
+  const mapped = (ids: Set<FileId>) => new Set([...ids].map((id) => session.currentFileId(id)));
+  return {
+    ...index,
+    used: mapped(index.used),
+    knownOpen: mapped(index.knownOpen),
+    usedBy: new Map([...index.usedBy].map(([id, pages]) => [session.currentFileId(id), pages] as const)),
+  };
 }
 
 // pages left in the trash longer than the days set in Settings are deleted for good, with the files only
@@ -1315,13 +1321,28 @@ export async function restoreBackup(): Promise<void> {
   }
 }
 
-// files nothing points at any more, not pages, not the trash, not page history
+// files nothing points at any more, not pages, not the trash, not page history.
+// slice3: while an encrypted page is locked or a page is unreadable
+// this is empty — its body attachments are named by no doc in memory
+// and cleanup used to delete them for good
 export async function unusedFiles(): Promise<FileMeta[]> {
-  const used = await usedFileIds();
-  return (await getSession().listFiles()).filter((file) => !used.has(file.id));
+  const index = await currentFileUseIndex();
+  const files = await getSession().listFiles();
+  const unused = new Set(
+    unusedFileIds(
+      index,
+      files.map((file) => file.id),
+    ),
+  );
+  return files.filter((file) => unused.has(file.id));
 }
 
 export async function deleteUnusedFiles(): Promise<void> {
+  const index = await currentFileUseIndex();
+  if (index.unknown) {
+    toast(t('toasts.cleanupPausedLocked'));
+    return;
+  }
   const unused = await unusedFiles();
   if (unused.length === 0) {
     toast(t('toasts.noUnusedFiles'));

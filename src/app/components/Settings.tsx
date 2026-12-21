@@ -1037,7 +1037,15 @@ function VaultSettings() {
             type="button"
             className="button small"
             disabled={!files?.unused}
-            onClick={() => void deleteUnusedFiles().then(countFiles)}
+            onClick={() =>
+              confirmAction({
+                title: t('settings.vault.cleanUnusedTitle', { count: files?.unused ?? 0 }),
+                body: t('settings.vault.cleanUnusedBody'),
+                confirmLabel: t('settings.vault.cleanUnused', { count: files?.unused ?? 0 }),
+                danger: true,
+                onConfirm: () => void deleteUnusedFiles().then(countFiles),
+              })
+            }
           >
             {files?.unused
               ? t('settings.vault.cleanUnused', { count: files.unused })

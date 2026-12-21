@@ -4,7 +4,9 @@ import { COVER_GRADIENTS, isGradientCover } from '../../core/model';
 import type { FileMeta, PageMeta } from '../../core/model';
 import { fileUrl, storeFiles } from '../platform/attachments';
 import { pickFiles } from '../platform/files';
-import { getSession, run } from '../workspace';
+import { isConcealedFile } from '../../core/portability';
+import { currentFileUseIndex } from '../operations';
+import { getSession, run, useWorkspace } from '../workspace';
 import { Popover } from './Popover';
 import { t } from '../i18n';
 
@@ -13,7 +15,13 @@ export function setCover(page: PageMeta, cover: string | null): void {
 }
 
 // a gradient is a css class, an image cover is a file in the vault
-export function useCover(cover: string | null): { className: string; image: string | null } {
+// slice3: a locked encrypted or unreadable page's cover picture is a
+// plaintext attachment like any other — concealed covers render as a
+// plain gradient, never the picture, until the page can be read
+export function useCover(
+  cover: string | null,
+  concealed = false,
+): { className: string; image: string | null } {
   // wave27: the loaded image is keyed to the cover it belongs to —
   // unkeyed state kept showing the previous page's picture while the
   // new one loaded, and forever when the new file was missing
@@ -21,19 +29,22 @@ export function useCover(cover: string | null): { className: string; image: stri
   const isGradient = isGradientCover(cover);
   useEffect(() => {
     let live = true;
-    if (cover && !isGradient)
+    if (cover && !isGradient && !concealed)
       void fileUrl(cover).then((url) => live && setLoaded({ cover, url }));
     return () => {
       live = false;
     };
-  }, [cover, isGradient]);
+  }, [cover, isGradient, concealed]);
   const image = loaded?.cover === cover ? loaded.url : null;
   if (!cover) return { className: '', image: null };
+  if (concealed && !isGradient) return { className: 'cover-gradient-1', image: null };
   return isGradient ? { className: `cover-${cover}`, image: null } : { className: 'cover-image', image };
 }
 
 export function CoverBanner({ page, editable }: { page: PageMeta; editable: boolean }) {
-  const { className, image } = useCover(page.cover);
+  const state = useWorkspace();
+  const concealed = getSession().unreadable.has(page.id) || (page.encrypted && !state.docs[page.id]);
+  const { className, image } = useCover(page.cover, concealed);
   const [picker, setPicker] = useState<HTMLElement | null>(null);
   if (!page.cover) return null;
   return (
@@ -95,18 +106,22 @@ export function CoverPicker({
   const [pictures, setPictures] = useState<FileMeta[]>([]);
   useEffect(() => {
     let live = true;
-    void getSession()
-      .listFiles()
-      .catch(() => [])
-      .then((files) => {
-        if (!live) return;
-        setPictures(
-          files
-            .filter((file) => file.type.startsWith('image/'))
-            .sort((a, b) => b.createdAt - a.createdAt)
-            .slice(0, MAX_PICTURES),
-        );
-      });
+    void Promise.all([
+      getSession()
+        .listFiles()
+        .catch(() => [] as FileMeta[]),
+      currentFileUseIndex().catch(() => null),
+    ]).then(([files, index]) => {
+      if (!live) return;
+      setPictures(
+        files
+          // slice3: never offer a concealed picture (a locked or
+          // encrypted page's attachment) as another page's cover
+          .filter((file) => file.type.startsWith('image/') && !!index && !isConcealedFile(index, file.id))
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, MAX_PICTURES),
+      );
+    });
     return () => {
       live = false;
     };

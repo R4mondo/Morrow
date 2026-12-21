@@ -3,18 +3,19 @@ import {
   FileText,
   FolderOpen,
   Image as ImageIcon,
+  Lock,
   Music,
   Paperclip,
   Trash2,
   Video,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { fileIdsInProperties } from '../../core/database';
-import { fileIdsInDoc } from '../../core/doc';
-import { displayTitle, isGradientCover } from '../../core/model';
+import { displayTitle } from '../../core/model';
 import type { FileMeta, PageMeta } from '../../core/model';
-import { livePages } from '../../core/tree';
+import { isConcealedFile } from '../../core/portability';
+import type { FileUseIndex } from '../../core/portability';
 import { t } from '../i18n';
+import { currentFileUseIndex } from '../operations';
 import { fileUrl, formatBytes } from '../platform/attachments';
 import { desktop } from '../platform/desktop';
 import { openPage } from '../router';
@@ -36,48 +37,47 @@ const kindOf = (file: FileMeta): Exclude<Kind, 'all' | 'unused'> =>
 export function FilesView() {
   const state = useWorkspace();
   const [files, setFiles] = useState<FileMeta[] | null>(null);
+  const [index, setIndex] = useState<FileUseIndex | null>(null);
   const [kind, setKind] = useState<Kind>('all');
   // read again when pages change, and when a file arrives or goes, deleted in the vault folder or from here
   const [listed, setListed] = useState(0);
   useEffect(() => getSession().onFilesChange(() => setListed((count) => count + 1)), []);
   useEffect(() => {
     let live = true;
-    void getSession()
-      .listFiles()
-      .catch(() => [])
-      .then((list) => live && setFiles([...list].sort((a, b) => b.createdAt - a.createdAt)));
+    // slice3: one file-use index for GC and this listing alike —
+    // trash and page versions count as use, and a locked encrypted
+    // or unreadable page conceals what might be its attachments
+    void Promise.all([
+      getSession()
+        .listFiles()
+        .catch(() => [] as FileMeta[]),
+      currentFileUseIndex().catch(() => null),
+    ]).then(([list, useIndex]) => {
+      if (!live) return;
+      setFiles([...list].sort((a, b) => b.createdAt - a.createdAt));
+      setIndex(useIndex);
+    });
     return () => {
       live = false;
     };
-  }, [state.docs, listed]);
-  const usedBy = useMemo(() => {
-    const map = new Map<string, PageMeta[]>();
-    for (const page of livePages(state.pages)) {
-      const doc = state.docs[page.id];
-      // wave29: cover and files-property references count as use too,
-      // or a file only a row names was listed here as unused
-      const parent = page.parentId ? state.pages[page.parentId] : undefined;
-      const refs = [
-        ...(doc ? fileIdsInDoc(doc) : []),
-        ...(page.cover && !isGradientCover(page.cover) ? [page.cover] : []),
-        ...(parent?.kind === 'database' && parent.database
-          ? fileIdsInProperties(parent.database, page.properties)
-          : []),
-      ];
-      // by where each file is now, its folder may have been renamed with a page
-      for (const fileId of new Set(refs)) {
-        const id = getSession().currentFileId(fileId);
-        map.set(id, [...(map.get(id) ?? []), page]);
-      }
-    }
-    return map;
-  }, [state]);
+  }, [state.docs, state.pages, listed]);
+  const usedBy = index?.usedBy ?? new Map<string, PageMeta[]>();
+  const concealed = (file: FileMeta) => !index || isConcealedFile(index, file.id);
   const shownFiles = useMemo(
     () =>
       (files ?? []).filter((file) =>
-        kind === 'all' ? true : kind === 'unused' ? !usedBy.has(file.id) : kindOf(file) === kind,
+        // a concealed file shows only as a locked placeholder under
+        // All — a kind tab would already say what sort of file it is
+        concealed(file)
+          ? kind === 'all'
+          : kind === 'all'
+            ? true
+            : kind === 'unused'
+              ? !!index && !index.unknown && !index.used.has(file.id)
+              : kindOf(file) === kind,
       ),
-    [files, kind, usedBy],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [files, kind, index],
   );
   const { shown, more } = useShowMore(shownFiles, 60);
   const kinds: Array<[Kind, string]> = [
@@ -119,9 +119,27 @@ export function FilesView() {
             </div>
           ) : (
             <ul className="file-grid">
-              {shown.map((file) => (
-                <FileCard key={file.id} file={file} pages={usedBy.get(file.id) ?? []} />
-              ))}
+              {shown.map((file) =>
+                concealed(file) ? (
+                  <li key={file.id} className="file-card file-card-locked">
+                    <div className="file-card-preview" aria-hidden="true">
+                      <Lock size={28} strokeWidth={1.5} />
+                    </div>
+                    <div className="file-card-body">
+                      <span className="file-card-name">{t('files.locked')}</span>
+                      <span className="muted small">{t('files.lockedBody')}</span>
+                    </div>
+                  </li>
+                ) : (
+                  <FileCard
+                    key={file.id}
+                    file={file}
+                    pages={usedBy.get(file.id) ?? []}
+                    used={!!index?.used.has(file.id)}
+                    deletable={!!index && !index.unknown && !index.used.has(file.id)}
+                  />
+                ),
+              )}
             </ul>
           )}
           {more}
@@ -131,7 +149,17 @@ export function FilesView() {
   );
 }
 
-function FileCard({ file, pages }: { file: FileMeta; pages: PageMeta[] }) {
+function FileCard({
+  file,
+  pages,
+  used,
+  deletable,
+}: {
+  file: FileMeta;
+  pages: PageMeta[];
+  used: boolean;
+  deletable: boolean;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const picture = file.type.startsWith('image/');
   useEffect(() => {
@@ -158,7 +186,7 @@ function FileCard({ file, pages }: { file: FileMeta; pages: PageMeta[] }) {
         </span>
         <span className="file-card-pages">
           {pages.length === 0 ? (
-            <span className="muted small">{t('files.notUsed')}</span>
+            <span className="muted small">{used ? t('files.usedByVersion') : t('files.notUsed')}</span>
           ) : (
             pages.slice(0, 3).map((page) => (
               <button
@@ -169,6 +197,7 @@ function FileCard({ file, pages }: { file: FileMeta; pages: PageMeta[] }) {
                 onClick={() => openPage(page.id, null, `file:${file.id}`)}
               >
                 {displayTitle(page)}
+                {page.trashedAt !== null ? ` (${t('files.inTrash')})` : ''}
               </button>
             ))
           )}
@@ -194,8 +223,9 @@ function FileCard({ file, pages }: { file: FileMeta; pages: PageMeta[] }) {
           >
             <FolderOpen size={14} />
           </button>
-          {/* a file no page uses can be deleted right here */}
-          {pages.length === 0 && (
+          {/* only a file nothing uses — no page, trash or version —
+              and only while every page can be read */}
+          {deletable && (
             <button
               type="button"
               className="icon-button small"

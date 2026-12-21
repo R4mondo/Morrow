@@ -87,7 +87,8 @@ describe('wave29 collectors count files property values', () => {
 
   it('GC, delete and legacy go through the collectors with state (wiring)', () => {
     const operations = read('src/app/operations.ts');
-    expect(operations).toMatch(/snapshotFileIds\(await session\.allSnapshots\(\), getState\(\)\)/);
+    // slice3: GC reads the shared fileUseIndex, which folds snapshots in
+    expect(operations).toMatch(/fileUseIndex\(getState\(\), await session\.allSnapshots\(\), session\.unreadable\)/);
     expect(operations).toMatch(/snapshotFileIds\(snapshots, getState\(\)\)/);
     const legacy = read('src/app/legacy.ts');
     expect(legacy).toMatch(/snapshotFileIds\(versions,/);
@@ -242,7 +243,10 @@ describe('wave29 rename and open follow the file', () => {
 
   it('opening a property file resolves where it is now; Files counts it used (wiring)', () => {
     expect(read('src/app/components/database/PropertyValue.tsx')).toMatch(/currentFileId/);
-    expect(read('src/app/components/FilesView.tsx')).toMatch(/fileIdsInProperties/);
+    // slice3: Files reads the same index; property files are counted
+    // inside portability's pageFileIds, not re-collected in the view
+    expect(read('src/app/components/FilesView.tsx')).toMatch(/currentFileUseIndex/);
+    expect(read('src/core/portability.ts')).toMatch(/fileIdsInProperties\(parent\.database, page\.properties\)/);
   });
 });
 

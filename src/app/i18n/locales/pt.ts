@@ -342,8 +342,12 @@ export const pt: TranslationSchema = {
       folderPerNote: 'Uma pasta por nota',
       oneFolder: 'Uma única pasta',
       unusedFiles: 'Imagens e arquivos',
-      unusedFilesHelp: 'Um arquivo permanece enquanto qualquer página ou versão o utilizar.',
+      unusedFilesHelp:
+        'Um arquivo permanece enquanto alguma página, a lixeira ou uma versão o utilizar. A limpeza pausa enquanto uma página criptografada está bloqueada ou uma página não pode ser lida.',
       cleanUnused: 'Remover {count} não usados',
+      cleanUnusedTitle: 'Remover {count} arquivos não usados?',
+      cleanUnusedBody:
+        'Nenhuma página, lixeira ou versão usa estes arquivos. Eles são excluídos definitivamente.',
       noneUnused: 'Nenhum não usado',
       counting: 'Contando…',
       filesCount: '{count} arquivos, {bytes}',
@@ -1396,6 +1400,11 @@ export const pt: TranslationSchema = {
     unused: 'Sem uso',
     empty: 'Ainda não há arquivos aqui.',
     notUsed: 'Não usado em nenhuma página',
+    locked: 'Anexo bloqueado',
+    lockedBody:
+      'Oculto enquanto uma página criptografada está bloqueada ou uma página não pode ser lida. Os anexos não são criptografados — apenas o arquivo da página — então o Morrow os oculta aqui.',
+    usedByVersion: 'Usado por uma versão da página',
+    inTrash: 'na lixeira',
     delete: 'Excluir arquivo',
     deleteTitle: 'Excluir {name}?',
     deleteBody: 'Nenhuma página o usa. Ele vai para a lixeira do sistema.',
@@ -1546,6 +1555,8 @@ export const pt: TranslationSchema = {
     restoredBackupPlural: '{count} páginas restauradas{notes}.',
     restoreFailed: 'Falha ao restaurar: {error}',
     noUnusedFiles: 'Não há arquivos não utilizados.',
+    cleanupPausedLocked:
+      'A limpeza está pausada enquanto uma página criptografada está bloqueada ou uma página não pode ser lida.',
     removedUnusedFilesSingle: '1 arquivo não utilizado foi removido.',
     removedUnusedFilesPlural: '{count} arquivos não utilizados foram removidos.',
     autoBackupFailed: 'O backup automático falhou: {error}',
@@ -1740,7 +1751,7 @@ export const pt: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. {warning}',
+      'O arquivo da página é criptografado com AES-256. O Morrow não guarda cópia da senha nem uma versão sem criptografia no histórico. Anexos e capas não são criptografados: ficam como arquivos comuns no cofre, ocultos nas listagens enquanto a página está bloqueada, mas legíveis para quem acessa a pasta. {warning}',
     tooShort: 'Use pelo menos {count} caracteres.',
     encrypt: 'Criptografar',
     encrypting: 'Criptografando…',

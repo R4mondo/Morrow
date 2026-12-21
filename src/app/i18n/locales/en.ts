@@ -337,8 +337,12 @@ export const en = {
       folderPerNote: 'A folder per note',
       oneFolder: 'One folder',
       unusedFiles: 'Images and files',
-      unusedFilesHelp: 'A file stays while any page or page version uses it.',
+      unusedFilesHelp:
+        'A file stays while any page, the trash or a page version uses it. Cleanup pauses while an encrypted page is locked or a page cannot be read, so its attachments are never removed by mistake.',
       cleanUnused: 'Remove {count} unused',
+      cleanUnusedTitle: 'Remove {count} unused files?',
+      cleanUnusedBody:
+        'These files are used by no page, trash page or page version. They are deleted for good, not moved to the trash.',
       noneUnused: 'None unused',
       counting: 'Counting…',
       filesCount: '{count} files, {bytes}',
@@ -1388,6 +1392,11 @@ export const en = {
     unused: 'Not used',
     empty: 'No files here yet.',
     notUsed: 'Not used in any page',
+    locked: 'Locked attachment',
+    lockedBody:
+      'Hidden while an encrypted page is locked or a page cannot be read. Attachments are not encrypted — only the page file is.',
+    usedByVersion: 'Used by a page version',
+    inTrash: 'in the trash',
     delete: 'Delete file',
     deleteTitle: 'Delete {name}?',
     deleteBody: "No page uses it. It goes to the system's trash.",
@@ -1535,6 +1544,8 @@ export const en = {
     restoredBackupPlural: 'Restored {count} pages{notes}.',
     restoreFailed: 'Restore failed: {error}',
     noUnusedFiles: 'There are no unused files.',
+    cleanupPausedLocked:
+      'Cleanup is paused while an encrypted page is locked or a page cannot be read, so its attachments stay safe.',
     removedUnusedFilesSingle: 'Removed 1 unused file.',
     removedUnusedFilesPlural: 'Removed {count} unused files.',
     autoBackupFailed: 'Automatic backup failed: {error}',
@@ -1727,7 +1738,7 @@ export const en = {
   },
   encrypt: {
     explain:
-      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. {warning}",
+      "The page's file is encrypted with AES-256. Morrow keeps no copy of the password and no plain version in page history. Attachments and cover pictures are not encrypted: they stay as plain files in the vault, hidden in file listings while the page is locked but readable by anyone with access to the vault folder. {warning}",
     tooShort: 'Use at least {count} characters.',
     encrypt: 'Encrypt',
     encrypting: 'Encrypting…',

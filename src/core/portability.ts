@@ -141,35 +141,108 @@ export function fileIdsOfPages(state: WorkspaceState, ids: PageId[]): Set<FileId
   return collectFileIds(state, (page) => wanted.has(page.id));
 }
 
-function collectFileIds(
-  state: WorkspaceState,
-  include: (page: PageMeta) => boolean,
-): Set<FileId> {
+function pageFileIds(state: WorkspaceState, page: PageMeta): Set<FileId> {
+  const ids = new Set<FileId>();
+  const doc = state.docs[page.id];
+  if (doc) {
+    for (const id of fileIdsInDoc(doc)) ids.add(id);
+    const canvas = canvasFromDoc(doc);
+    for (const node of canvas.nodes) if (node.type === 'file') ids.add(node.file);
+    for (const item of canvas.keptNodes ?? [])
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+      )
+        ids.add((item as { file: string }).file);
+  }
+  if (page.cover && !isGradientCover(page.cover)) ids.add(page.cover);
+  // wave29: a row's files property values, by the parent database's
+  // definition — the one reference shape doc and cover never named
+  const parent = page.parentId ? state.pages[page.parentId] : undefined;
+  if (parent?.kind === 'database' && parent.database)
+    for (const id of fileIdsInProperties(parent.database, page.properties)) ids.add(id);
+  return ids;
+}
+
+function collectFileIds(state: WorkspaceState, include: (page: PageMeta) => boolean): Set<FileId> {
   const ids = new Set<FileId>();
   for (const page of Object.values(state.pages)) {
     if (!include(page)) continue;
-    const doc = state.docs[page.id];
-    if (doc) {
-      for (const id of fileIdsInDoc(doc)) ids.add(id);
-      const canvas = canvasFromDoc(doc);
-      for (const node of canvas.nodes) if (node.type === 'file') ids.add(node.file);
-      for (const item of canvas.keptNodes ?? [])
-        if (
-          item !== null &&
-          typeof item === 'object' &&
-          (item as { type?: unknown }).type === 'file' &&
-          typeof (item as { file?: unknown }).file === 'string'
-        )
-          ids.add((item as { file: string }).file);
-    }
-    if (page.cover && !isGradientCover(page.cover)) ids.add(page.cover);
-    // wave29: a row's files property values, by the parent database's
-    // definition — the one reference shape doc and cover never named
-    const parent = page.parentId ? state.pages[page.parentId] : undefined;
-    if (parent?.kind === 'database' && parent.database)
-      for (const id of fileIdsInProperties(parent.database, page.properties)) ids.add(id);
+    for (const id of pageFileIds(state, page)) ids.add(id);
   }
   return ids;
+}
+
+// slice3 (kimi26): the one file-use index every surface reads — GC,
+// FilesView, the cover picker. Before it, each computed its own set:
+// cleanup deleted a locked page's body attachments (its doc is not in
+// memory, so nothing named them), FilesView showed every file's name
+// and thumbnail with no encrypted filter, and its usedBy ignored the
+// trash and page versions so those files looked deletable there.
+// - used: every file any page (trash included), page version or
+//   orphan doc names. Nothing in it is ever a cleanup candidate.
+// - knownOpen: files a readable, unencrypted page or its versions
+//   name — the only files a listing may show by name or picture. A
+//   file shared with such a page is already known through it.
+// - unknown: a locked encrypted or unreadable page exists, so an
+//   unattributed file might be its attachment. Cleanup pauses and
+//   unattributed files are concealed until it can be read again.
+// Attachment bytes themselves are NOT encrypted (only the page file
+// is); concealment is presentation, fail-closed, not encryption.
+export interface FileUseIndex {
+  used: Set<FileId>;
+  knownOpen: Set<FileId>;
+  unknown: boolean;
+  // readable unencrypted pages naming each file, trash included;
+  // encrypted/unreadable pages are never named as a file's user
+  usedBy: Map<FileId, PageMeta[]>;
+}
+
+export function fileUseIndex(
+  state: WorkspaceState,
+  snapshots: Snapshot[] = [],
+  unreadable: ReadonlySet<PageId> = new Set(),
+): FileUseIndex {
+  const open = (page: PageMeta) => !page.encrypted && !unreadable.has(page.id);
+  const used = referencedFileIds(state);
+  for (const id of snapshotFileIds(snapshots, state)) used.add(id);
+  const knownOpen = collectFileIds(state, open);
+  for (const snapshot of snapshots) {
+    const page = state.pages[snapshot.pageId];
+    if (page && open(page)) for (const id of snapshotFileIds([snapshot], state)) knownOpen.add(id);
+  }
+  // an orphan doc is plaintext already in memory naming its files;
+  // showing them leaks nothing the doc itself does not, and `used`
+  // still keeps them out of cleanup
+  for (const [id, doc] of Object.entries(state.docs))
+    if (!state.pages[id]) for (const fileId of fileIdsInDoc(doc)) knownOpen.add(fileId);
+  const usedBy = new Map<FileId, PageMeta[]>();
+  for (const page of Object.values(state.pages)) {
+    if (!open(page)) continue;
+    for (const id of pageFileIds(state, page)) usedBy.set(id, [...(usedBy.get(id) ?? []), page]);
+  }
+  const unknown = Object.values(state.pages).some(
+    (page) => unreadable.has(page.id) || (page.encrypted && !state.docs[page.id]),
+  );
+  return { used, knownOpen, unknown, usedBy };
+}
+
+// a file no readable page names is concealed when something sealed
+// might own it: it is used only by encrypted/unreadable pages or
+// their versions, or a locked/unreadable page makes every
+// unattributed file suspect. Concealed means no name, thumbnail,
+// open, reveal or delete in any listing.
+export function isConcealedFile(index: FileUseIndex, id: FileId): boolean {
+  return !index.knownOpen.has(id) && (index.used.has(id) || index.unknown);
+}
+
+// cleanup candidates: named by nothing, and only while every page
+// can be read — otherwise "named by nothing" may just mean locked
+export function unusedFileIds(index: FileUseIndex, ids: Iterable<FileId>): FileId[] {
+  if (index.unknown) return [];
+  return [...ids].filter((id) => !index.used.has(id));
 }
 
 export interface BackupLimits {

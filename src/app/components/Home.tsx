@@ -55,7 +55,8 @@ function cardGradient(page: PageMeta): string {
 
 function PageCard({ page }: { page: PageMeta }) {
   const state = useWorkspace();
-  const { className, image } = useCover(page.cover);
+  const concealed = getSession().unreadable.has(page.id) || (page.encrypted && !state.docs[page.id]);
+  const { className, image } = useCover(page.cover, concealed);
   const path = ancestorsOf(state.pages, page.id).reverse().map(displayTitle).join(' / ');
   return (
     <button type="button" className="home-card" onClick={() => openPage(page.id)}>

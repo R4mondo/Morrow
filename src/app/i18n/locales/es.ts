@@ -342,8 +342,11 @@ export const es: TranslationSchema = {
       folderPerNote: 'Una carpeta por nota',
       oneFolder: 'Una sola carpeta',
       unusedFiles: 'Imágenes y archivos',
-      unusedFilesHelp: 'Un archivo se conserva mientras alguna página o versión lo utilice.',
+      unusedFilesHelp:
+        'Un archivo se conserva mientras alguna página, la papelera o una versión lo utilice. La limpieza se pausa mientras una página cifrada está bloqueada o una página no se puede leer.',
       cleanUnused: 'Eliminar {count} sin usar',
+      cleanUnusedTitle: '¿Eliminar {count} archivos sin usar?',
+      cleanUnusedBody: 'Ninguna página, papelera ni versión usa estos archivos. Se eliminan definitivamente.',
       noneUnused: 'Ninguno sin usar',
       counting: 'Contando…',
       filesCount: '{count} archivos, {bytes}',
@@ -1395,6 +1398,11 @@ export const es: TranslationSchema = {
     unused: 'Sin usar',
     empty: 'Todavía no hay archivos aquí.',
     notUsed: 'No se usa en ninguna página',
+    locked: 'Adjunto bloqueado',
+    lockedBody:
+      'Oculto mientras una página cifrada está bloqueada o una página no se puede leer. Los adjuntos no están cifrados — solo el archivo de la página — así que Morrow los oculta aquí.',
+    usedByVersion: 'Usado por una versión de página',
+    inTrash: 'en la papelera',
     delete: 'Eliminar archivo',
     deleteTitle: '¿Eliminar {name}?',
     deleteBody: 'Ninguna página lo usa. Va a la papelera del sistema.',
@@ -1546,6 +1554,8 @@ export const es: TranslationSchema = {
     restoredBackupPlural: 'Se restauraron {count} páginas{notes}.',
     restoreFailed: 'Error al restaurar: {error}',
     noUnusedFiles: 'No hay archivos sin usar.',
+    cleanupPausedLocked:
+      'La limpieza está en pausa mientras una página cifrada está bloqueada o una página no se puede leer.',
     removedUnusedFilesSingle: 'Se eliminó 1 archivo sin usar.',
     removedUnusedFilesPlural: 'Se eliminaron {count} archivos sin usar.',
     autoBackupFailed: 'La copia de seguridad automática falló: {error}',
@@ -1742,7 +1752,7 @@ export const es: TranslationSchema = {
   },
   encrypt: {
     explain:
-      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. {warning}',
+      'El archivo de la página se cifra con AES-256. Morrow no guarda ninguna copia de la contraseña ni una versión sin cifrar en el historial. Los adjuntos y las portadas no están cifrados: quedan como archivos normales en la bóveda, ocultos en los listados mientras la página está bloqueada pero legibles para quien acceda a la carpeta. {warning}',
     tooShort: 'Usa al menos {count} caracteres.',
     encrypt: 'Cifrar',
     encrypting: 'Cifrando…',
