@@ -165,16 +165,21 @@ function scrubBracketLinks(
       const refEnd = matchBracket(close);
       if (refEnd !== -1) {
         const ref = markdown.slice(close + 1, refEnd - 1);
+        // 1332 increment F1: the ref itself names the page —
+        // [click][Secret] leaked the title even with the definition
+        // scrubbed, and with an open definition too
+        const refPlain = labelText(ref);
         out +=
-          label(text) === 'withheld'
-            ? `${prefix}[withheld][${ref}]`
+          label(text) === 'withheld' || label(ref) === 'withheld' || hidden.has(refPlain)
+            ? `${prefix}[${label(text)}][withheld]`
             : markdown.slice(i, refEnd);
         i = refEnd;
         continue;
       }
     }
-    // shortcut reference: [Secret] names the hidden page in plain sight
-    const plain = labelText(text);
+    // shortcut reference: [Secret] names the hidden page in plain
+    // sight; the footnote form [^Secret] reads the same
+    const plain = labelText(text).replace(/^\^/, '');
     out += plain !== '' && hidden.has(plain) ? `${prefix}[withheld]` : markdown.slice(i, close);
     i = close;
   }
@@ -294,15 +299,19 @@ export class McpVaultManager {
         page.id,
         ...(Array.isArray(page.extra?.aliases) ? page.extra.aliases.map(String) : []),
       ])
-        if (name.trim()) hidden.add(name.trim().normalize('NFC').toLowerCase());
+        if (name.trim()) hidden.add(name.trim().normalize('NFKC').toLowerCase());
     }
     if (hidden.size === 0) return markdown;
     const unescape = new MarkdownIt().utils.unescapeAll;
     const normalize = (target: string): string => {
-      // browsers strip tab/LF/CR out of URLs before resolving them
+      // browsers strip tab/LF/CR out of URLs before resolving them;
+      // CSS escapes decode in style url() (Sec\72 et is Secret)
       let value = unescape(target.trim())
         .replace(/[\t\n\r]/g, '')
         .replace(/^<|>$/g, '')
+        .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_whole, hex: string) =>
+          String.fromCodePoint(parseInt(hex, 16)),
+        )
         .replace(/\\/g, '/');
       for (let round = 0; round < 3; round++) {
         try {
@@ -313,10 +322,13 @@ export class McpVaultManager {
           break;
         }
       }
-      value = value.split(/[?#]/)[0]!;
+      value = value.split(/[?#;]/)[0]!;
+      // a scheme without slashes still names the file (file:Secret.md)
+      value = value.replace(/^[a-zA-Z][a-zA-Z0-9+-]*:/, '');
+      value = value.replace(/[/.]+$/, '');
       value = value.slice(value.lastIndexOf('/') + 1);
-      value = value.replace(/\.(md|markdown|canvas)$/i, '');
-      return value.trim().normalize('NFC').toLowerCase();
+      value = value.replace(/\.(md|markdown|canvas)(?::.*)?$/i, '');
+      return value.trim().normalize('NFKC').toLowerCase();
     };
     const isHidden = (target: string) => hidden.has(normalize(target));
     // label text content: [**Secret**], [<b>Sec</b>ret],
@@ -326,18 +338,21 @@ export class McpVaultManager {
       unescape(text)
         .replace(/<[^>]*>/g, '')
         .replace(/[*_`~[\]]/g, '')
-        .replace(/[\u200b\u00ad\ufeff]/g, '')
+        .replace(/[\u200b\u00ad\ufeff\u2060\u180e]/g, '')
+        .replace(/[\u200c\u200d]/g, '')
         .trim()
-        .normalize('NFC')
+        .normalize('NFKC')
         .toLowerCase();
     const label = (text: string) => {
       const plain = labelText(text);
       return [...hidden].some((name) => plain === name || plain.includes(name)) ? 'withheld' : text;
     };
     let out = markdown;
-    // wiki links, pathed or padded, alias and anchor included
+    // wiki links, pathed or padded, alias and anchor included; in a
+    // table the app itself writes the alias pipe escaped
+    // ([[Secret\|alias]]), and the block form is [[Secret^abc]]
     out = out.replace(/(!?)\[\[([^\]]*)\]\]/g, (whole, bang: string, inner: string) =>
-      isHidden(inner.split('|')[0]!) ? `${bang}[[withheld]]` : whole,
+      isHidden(inner.split(/\\?\||#|\^/)[0]!) ? `${bang}[[withheld]]` : whole,
     );
     // reference definitions: [r1]: target "title" — CommonMark also
     // allows the destination on the following line, indented or not
@@ -383,7 +398,104 @@ export class McpVaultManager {
       );
       return changed ? `<${rewritten}>` : whole;
     });
+    // 1332 increment F1, fifth round on the same lesion: the
+    // rewrite passes above judge spelling; the renderer judges
+    // semantics. Audit the scrubbed output with the parser itself —
+    // markdown-it's token stream (link/image dests, reference
+    // definitions wherever they sit, HTML constructs) — and if any
+    // hidden dest survived a construct the scanner desynced on
+    // (brackets inside HTML attributes/comments, quoted > in a tag,
+    // meta refresh, style @import, param), withhold the whole body
+    // rather than leak. Plain prose mentions are not dests and stay.
+    if (this.parserAuditLeaks(out, isHidden, URL_ATTRS))
+      return '[withheld: this page links to material that cannot be disclosed over MCP]';
     return out;
+  }
+
+  /** parser-layer audit: does any rendered dest still name a hidden page? */
+  private parserAuditLeaks(
+    markdown: string,
+    isHidden: (target: string) => boolean,
+    urlAttrs: RegExp,
+  ): boolean {
+    const md = new MarkdownIt({ html: true });
+    const env: { references?: Record<string, { href: string; title: string }> } = {};
+    const tokens = md.parse(markdown, env);
+    for (const ref of Object.values(env.references ?? {}))
+      if (isHidden(ref.href)) return true;
+    const candidatesOf = (attr: string, value: string): string[] =>
+      attr === 'srcset'
+        ? value.split(',').map((part) => part.trim().split(/\s+/)[0]!)
+        : attr === 'style'
+          ? [...value.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)].map((m) => m[1]!)
+          : urlAttrs.test(attr)
+            ? value.split(/\s+/)
+            : [];
+    // quote-aware tag scan: an attribute value may hold < or >
+    const htmlLeaks = (html: string): boolean => {
+      let i = 0;
+      while (i < html.length) {
+        const open = html.indexOf('<', i);
+        if (open === -1) return false;
+        const nameMatch = /^<([a-zA-Z][\w:-]*)/.exec(html.slice(open));
+        if (!nameMatch) {
+          i = open + 1;
+          continue;
+        }
+        const tag = nameMatch[1]!.toLowerCase();
+        let j = open + nameMatch[0].length;
+        const attrs = new Map<string, string>();
+        while (j < html.length && html[j] !== '>') {
+          const attrMatch = /^\s+([a-zA-Z][\w:-]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/.exec(
+            html.slice(j),
+          );
+          if (!attrMatch) {
+            j++;
+            continue;
+          }
+          const raw = attrMatch[2] ?? '';
+          const quoted = raw.startsWith('"') || raw.startsWith("'");
+          attrs.set(attrMatch[1]!.toLowerCase(), quoted ? raw.slice(1, -1) : raw);
+          j += attrMatch[0].length;
+        }
+        for (const [attr, value] of attrs) {
+          if (candidatesOf(attr, value).some((c) => c && isHidden(c))) return true;
+          // meta refresh and param carry their URL in content/value
+          if (tag === 'meta' && attr === 'content') {
+            const refresh = /url\s*=\s*(.+)$/i.exec(value);
+            if (refresh && isHidden(refresh[1]!.trim().replace(/^['"]|['"]$/g, ''))) return true;
+          }
+          if (tag === 'param' && attr === 'value' && isHidden(value)) return true;
+        }
+        i = j + 1;
+        if (tag === 'style') {
+          const close = html.toLowerCase().indexOf('</style', i);
+          const css = close === -1 ? html.slice(i) : html.slice(i, close);
+          const urls = [
+            ...[...css.matchAll(/@import\s+(?:url\(\s*)?['"]([^'"]+)['"]/gi)].map((m) => m[1]!),
+            ...[...css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)].map((m) => m[1]!),
+          ];
+          if (urls.some((url) => isHidden(url))) return true;
+          i = close === -1 ? html.length : close;
+        }
+      }
+      return false;
+    };
+    type Token = (typeof tokens)[number];
+    const walk = (list: Token[]): boolean => {
+      for (const token of list) {
+        if (token.type === 'link_open' && isHidden(String(token.attrGet('href') ?? ''))) return true;
+        if (token.type === 'image' && isHidden(String(token.attrGet('src') ?? ''))) return true;
+        if (
+          (token.type === 'html_inline' || token.type === 'html_block') &&
+          htmlLeaks(token.content)
+        )
+          return true;
+        if (token.children && walk(token.children)) return true;
+      }
+      return false;
+    };
+    return walk(tokens);
   }
 
   /**

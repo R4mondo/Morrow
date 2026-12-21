@@ -1402,9 +1402,10 @@ function PagePicker({
   onPick: (id: PageId) => void;
 }) {
   const [query, setQuery] = useState('');
-  // 1332 G2: locked titles are neither listed nor searchable here
-  const pages = findPagesByTitle(getState(), query, 10).filter(
-    (page) => page.id !== exclude && !getSession().unreadable.has(page.id),
+  // locked titles are neither listed nor searchable (gate at the
+  // findPagesByTitle出口, 1332 increment P1)
+  const pages = findPagesByTitle(getState(), query, 10, getSession().unreadable).filter(
+    (page) => page.id !== exclude,
   );
   return (
     <Popover anchor={element} onClose={onClose} label={t('canvas.addAPage')} className="option-picker">

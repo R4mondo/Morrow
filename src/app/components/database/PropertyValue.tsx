@@ -831,7 +831,7 @@ function RelationPicker({
             (page) => !query.trim() || displayTitle(page).toLowerCase().includes(query.trim().toLowerCase()),
           )
           .slice(0, 50)
-      : findPagesByTitle(state, query, 12)
+      : findPagesByTitle(state, query, 12, getSession().unreadable)
   ).filter((page) => page.id !== row.id);
   const toggle = (title: string) => {
     const next = chosen.has(title.toLowerCase())

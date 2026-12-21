@@ -238,9 +238,18 @@ function makeSnippet(
   };
 }
 
-export function findPagesByTitle(state: WorkspaceState, query: string, limit = 8): PageMeta[] {
+// 1332 increment P1: the locked-title gate lives at this出口, not
+// per caller — the any-page relation branch and BulkEdit listed and
+// searched locked titles while sibling pickers filtered. unreadable
+// is required so a future caller cannot forget it.
+export function findPagesByTitle(
+  state: WorkspaceState,
+  query: string,
+  limit: number,
+  unreadable: ReadonlySet<string>,
+): PageMeta[] {
   const folded = foldText(query.trim());
-  const pages = livePages(state.pages);
+  const pages = livePages(state.pages).filter((page) => !unreadable.has(page.id));
   if (!folded) {
     return [...pages]
       .sort((a, b) => (b.lastOpenedAt ?? b.updatedAt) - (a.lastOpenedAt ?? a.updatedAt))

@@ -56,7 +56,7 @@ export function SyncedBlock({
       subscribe: (listener) => getSession().subscribe(listener),
       open: (id, target) => openPage(id, null, target),
       findPages: (query) =>
-        findPagesByTitle(getState(), query, 8).map((page) => ({
+        findPagesByTitle(getState(), query, 8, getSession().unreadable).map((page) => ({
           id: page.id,
           title: displayTitle(page),
           path: '',

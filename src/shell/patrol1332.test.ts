@@ -77,7 +77,7 @@ describe('G2 locked canvas concealed at the CanvasView出口', () => {
   it('CanvasView self-guards unreadable and PagePicker filters locked titles', () => {
     const view = read('../app/components/CanvasView.tsx');
     expect(view).toMatch(/getSession\(\)\.unreadable\.has\(pageId\)/);
-    expect(view).toMatch(/findPagesByTitle\(getState\(\), query, 10\)\.filter\(\s*\(page\) => page\.id !== exclude && !getSession\(\)\.unreadable\.has\(page\.id\)/);
+    expect(view).toMatch(/findPagesByTitle\(getState\(\), query, 10, getSession\(\)\.unreadable\)/);
   });
 });
 

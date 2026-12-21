@@ -1453,6 +1453,12 @@ fn is_stamp_key(key: &str) -> bool {
 }
 
 fn strip_comment(value: &str) -> &str {
+    // 1332 increment F2: a value that is only a comment (`tags: # c`)
+    // is an empty node in YAML — its block items / pending scalar
+    // carry the stamp, and judging "# c" as a scalar hid them
+    if value.trim_start().starts_with('#') {
+        return "";
+    }
     match value.find(" #") {
         Some(at) => value[..at].trim_end(),
         None => value,
@@ -1545,7 +1551,14 @@ fn peer_may_receive_page(text: &str) -> bool {
             if in_tags {
                 // 1312 F2: `- "l\\u0033"` is the tag l3 decoded; an
                 // escaped item in a tags block is not judged here
-                if item.contains('\\') {
+                // 1332 increment F2: an alias item (`- *a`) resolves
+                // somewhere this scanner cannot see, and a block
+                // scalar item (`- |`) hides its text indented below
+                if item.contains('\\')
+                    || item.starts_with('*')
+                    || item.starts_with('|')
+                    || item.starts_with('>')
+                {
                     ambiguous = true;
                 } else if is_level_tag(item) {
                     consider(item, &mut explicit);
@@ -1573,14 +1586,28 @@ fn peer_may_receive_page(text: &str) -> bool {
             // A nested stamp under an ordinary parent is not a page
             // stamp; one with no parent, or under a stamp, is not
             // judged exactly and withholds
-            if let Some(kind) = pending_scalar.take() {
+            if let Some(kind) = pending_scalar {
                 let value = strip_yaml_prefixes(strip_comment(trimmed));
-                if kind == "classification" {
-                    consider(value, &mut explicit);
-                } else if value.contains('\\') {
-                    ambiguous = true;
-                } else if is_level_tag(value) {
-                    consider(value, &mut explicit);
+                if value.is_empty() {
+                    // 1332 increment F2: an anchor/tag alone on the
+                    // pending line (`tags:\n  &a\n  [l3]`) prefixes
+                    // the node on the next line; it does not consume
+                    // the pending stamp
+                } else {
+                    pending_scalar = None;
+                    if kind == "classification" {
+                        consider(value, &mut explicit);
+                    } else if value.contains('\\')
+                        || value.starts_with('*')
+                        || value.starts_with('|')
+                        || value.starts_with('>')
+                    {
+                        // alias / block-scalar pending tags node: the
+                        // level sits somewhere this scanner cannot see
+                        ambiguous = true;
+                    } else if is_level_tag(value) {
+                        consider(value, &mut explicit);
+                    }
                 }
             } else if let Some((key, _)) = trimmed.split_once(':') {
                 let key = strip_yaml_prefixes(key);
@@ -1637,11 +1664,21 @@ fn peer_may_receive_page(text: &str) -> bool {
                 if value.is_empty() {
                     in_tags = true;
                     pending_scalar = Some("tags");
+                } else if value.starts_with('|') || value.starts_with('>') {
+                    // 1332 increment F2: a tags block scalar
+                    // (`tags: |` + indented l3) is a string node the
+                    // tag reader splits; its text is not judged here
+                    ambiguous = true;
                 } else if value
                     .split(|c: char| c == ',' || c.is_whitespace())
-                    .any(|token| token.starts_with('*'))
+                    .any(|token| {
+                        token
+                            .trim_matches(|c| c == '[' || c == ']' || c == '"' || c == '\'')
+                            .starts_with('*')
+                    })
                 {
-                    // an alias resolves somewhere this scanner cannot see
+                    // an alias resolves somewhere this scanner cannot
+                    // see, flow brackets included (`tags: [*a]`)
                     ambiguous = true;
                 } else {
                     for token in value.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -2172,12 +2209,37 @@ mod tests {
             "---\nclassification: L1\ntags: &a\n  - l3\n---\nsecret\n",
             "---\nclassification: L1\ntags: !!seq\n  - l3\n---\nsecret\n",
             "---\nclassification: L1\ntags:\n  \"l\\u0033\"\n---\nsecret\n",
+            // 1332 increment F2: comment-only stamp values whose
+            // block items / pending scalar carry the level, tags
+            // aliases in block/flow/pending form, an anchor alone
+            // on the pending line, tags block scalars
+            "---\nclassification: L1\ntags: # comment\n  - l3\n---\nsecret\n",
+            "---\nclassification: L1\nclassification: # c\n  L3\n---\nsecret\n",
+            "---\nclassification: L1\nx: &a l3\ntags:\n  - *a\n---\nsecret\n",
+            "---\nclassification: L1\nx: &a l3\ntags: [*a]\n---\nsecret\n",
+            "---\nclassification: L1\nx: &a l3\ntags:\n  *a\n---\nsecret\n",
+            "---\nclassification: L1\ntags:\n  &a\n  [l3]\n---\nsecret\n",
+            "---\nclassification: L1\nclassification:\n  &a\n  L3\n---\nsecret\n",
+            "---\nclassification: L1\ntags: |\n  l3\n---\nsecret\n",
+            "---\nclassification: L1\ntags: >\n  l3\n---\nsecret\n",
         ] {
             assert!(!peer_may_receive_page(text), "served: {text:?}");
         }
         // ordinary low pages still serve, comments and all
         assert!(peer_may_receive_page(
             "---\nclassification: L1 # open matter\ntags:\n  - l1 # note\n  - matter\n---\nbody\n"
+        ));
+        // 1332 increment F2 controls: comment-only tags value with
+        // low block items, anchor-only pending line over a low flow
+        // list, a block scalar under an ordinary key
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1\ntags: # note\n  - l1\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page(
+            "---\nclassification: L1\ntags:\n  &a\n  [l1]\n---\nbody\n"
+        ));
+        assert!(peer_may_receive_page(
+            "---\ntitle: |\n  multi\n  line\nclassification: L1\n---\nbody\n"
         ));
         assert!(peer_may_receive_page(
             "---\ntitle: \"Quoted: title\"\nclassification: L2\nproperties:\n  classification: L3\n---\nbody\n"

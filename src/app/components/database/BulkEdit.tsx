@@ -5,7 +5,7 @@ import type { DatabaseDef, PageId, PageMeta, PropDef, PropValue } from '../../..
 import { displayTitle } from '../../../core/model';
 import { findPagesByTitle } from '../../../core/search';
 import { t } from '../../i18n';
-import { useWorkspace } from '../../workspace';
+import { getSession, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { PageIcon } from '../Sidebar';
 import { ensureOption, setValues } from './data';
@@ -335,7 +335,9 @@ function BulkEditPopover({
   const renderRelationEditor = () => {
     const soleSelectedId = selectedRows.length === 1 ? selectedRows[0]!.id : null;
     const chosen = new Set(items.map((item) => item.toLowerCase()));
-    const found = findPagesByTitle(state, query, 12).filter((page) => page.id !== soleSelectedId);
+    const found = findPagesByTitle(state, query, 12, getSession().unreadable).filter(
+      (page) => page.id !== soleSelectedId,
+    );
     const toggle = (title: string) => {
       const lower = title.toLowerCase();
       setItems((current) =>

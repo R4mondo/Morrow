@@ -663,7 +663,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
           subscribe: (listener) => getSession().subscribe(listener),
           open: (id, target) => openPage(id, null, target),
           findPages: (query) =>
-            findPagesByTitle(getState(), query, 8)
+            findPagesByTitle(getState(), query, 8, getSession().unreadable)
               .filter((page) => page.id !== pageId)
               .map((page) => ({
                 id: page.id,
