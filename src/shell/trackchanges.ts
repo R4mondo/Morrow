@@ -1011,7 +1011,11 @@ export function applyPlainTextChangeToDoc(
           (block.type === 'paragraph' || block.type === 'heading') &&
           !(block.content ?? []).some((child) => child.type !== 'text' || child.text),
       );
-    if (flatIsBase || emptyBase) {
+    // patrol 1712 pin: an empty base over a doc holding non-text
+    // blocks (image-only) refuses — flat [] == base [] only
+    // because zero-line blocks emit nothing, and where inserted
+    // text belongs around them is not in the plain text either
+    if ((flatIsBase && baseLines.length > 0) || emptyBase) {
       let head = 0;
       while (
         head < baseLines.length &&
