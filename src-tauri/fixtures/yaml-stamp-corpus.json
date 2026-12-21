@@ -1,0 +1,1083 @@
+{
+ "version": 1,
+ "purpose": "Milestone 13 step 1: shared YAML stamp corpus diffing TS grading (splitFrontmatter+stampsOf) against Rust peer_may_receive_page. Expectations pin CURRENT behaviour on both ends; divergences are registered by verdict, grading is not changed by this fixture. rust-stricter = Rust withholds where TS would serve (safe, availability cost). rust-looser would be a P1. uncertain = calibre awaiting Raymond.",
+ "cases": [
+  {
+   "id": "plain-l1",
+   "family": "plain",
+   "text": "---\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "plain-l3",
+   "family": "plain",
+   "text": "---\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "unmarked",
+   "family": "unmarked",
+   "text": "---\ntitle: x\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "no-frontmatter",
+   "family": "no",
+   "text": "# Title\n\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "unclosed",
+   "family": "unclosed",
+   "text": "---\nclassification: L1\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "bogus",
+   "family": "bogus",
+   "text": "---\nclassification: bogus\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "empty-class",
+   "family": "empty",
+   "text": "---\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "null-class",
+   "family": "null",
+   "text": "---\nclassification: null\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "number-class",
+   "family": "number",
+   "text": "---\nclassification: 2\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "lower-class",
+   "family": "lower",
+   "text": "---\nclassification: l2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "quoted-class",
+   "family": "quoted",
+   "text": "---\nclassification: \" L2 \"\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS trims quoted \" L2 \" to L2; Rust token trim leaves inner spaces, judges bogus=L3 and withholds"
+  },
+  {
+   "id": "class-comment",
+   "family": "class",
+   "text": "---\nclassification: L1 # open\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "class-list",
+   "family": "class",
+   "text": "---\nclassification: [L1, L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "class-block-list",
+   "family": "class",
+   "text": "---\nclassification:\n  - L1\n  - L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "class-pending",
+   "family": "class",
+   "text": "---\nclassification:\n  L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "dup-same",
+   "family": "dup",
+   "text": "---\nclassification: L3\nclassification: L0\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "dup-case",
+   "family": "dup",
+   "text": "---\nClassification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "dup-tags",
+   "family": "dup",
+   "text": "---\ntags: [l3]\ntags: [l1]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-flow-l3",
+   "family": "tags",
+   "text": "---\ntags: [l1, l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-block",
+   "family": "tags",
+   "text": "---\ntags:\n  - l2\n  - matter\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-string",
+   "family": "tags",
+   "text": "---\ntags: l1 matter\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-comma-string",
+   "family": "tags",
+   "text": "---\ntags: \"l1, l3\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-hash",
+   "family": "tags",
+   "text": "---\ntags: [\"#l3\"]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tag-singular",
+   "family": "tag",
+   "text": "---\ntag: l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-upper",
+   "family": "tags",
+   "text": "---\ntags: [L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "quoted-key",
+   "family": "quoted",
+   "text": "---\n\"classification\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "single-quoted-key",
+   "family": "single",
+   "text": "---\n'classification': L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "escaped-key",
+   "family": "escaped",
+   "text": "---\n\"classific\\u0061tion\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "escaped-tags-key",
+   "family": "escaped",
+   "text": "---\n\"ta\\u0067s\": [l3]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "escaped-value",
+   "family": "escaped",
+   "text": "---\nclassification: L1\ntags: [\"l\\u0033\"]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "escaped-block-item",
+   "family": "escaped",
+   "text": "---\nclassification: L1\ntags:\n  - \"l\\u0033\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-key",
+   "family": "anchor",
+   "text": "---\n&a classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tag-key",
+   "family": "tag",
+   "text": "---\n!!str classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-escaped-key",
+   "family": "anchor",
+   "text": "---\n&a \"classific\\u0061tion\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-tags-value",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags: &a\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tag-tags-value",
+   "family": "tag",
+   "text": "---\nclassification: L1\ntags: !!seq\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-block-item",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags:\n  - &a l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tag-block-item",
+   "family": "tag",
+   "text": "---\nclassification: L1\ntags:\n  - !!str l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "merge-key",
+   "family": "merge",
+   "text": "---\nclassification: L1\n<<: *base\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "TS error (unresolved alias); Rust merge-key ambiguous — same withhold"
+  },
+  {
+   "id": "merge-defined",
+   "family": "merge",
+   "text": "---\nbase: &b\n  classification: L3\n<<: *b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS yaml lib does not apply merge (<< stays a key, explicit L1); Rust withholds on merge key"
+  },
+  {
+   "id": "alias-tags",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "alias-flow-item",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags: [*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "alias-block-item",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags:\n  - *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "alias-class",
+   "family": "alias",
+   "text": "---\nx: &a L3\nclassification: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "explicit-key",
+   "family": "explicit",
+   "text": "---\n? classification\n: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tab-indent",
+   "family": "tab",
+   "text": "---\nclassification: L1\n\ttags: [l3]\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "nested-properties",
+   "family": "nested",
+   "text": "---\nclassification: L1\nproperties:\n  classification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "uncertain",
+   "note": "nested properties classification: both ends top-level only today; calibre awaits Raymond (deep-scan vs top-level), do not settle here"
+  },
+  {
+   "id": "nested-ordinary",
+   "family": "nested",
+   "text": "---\nclassification: L1\nproperties:\n  note: x\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "nested-under-stamp",
+   "family": "nested",
+   "text": "---\ntags:\n  classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "note": "tags map value {classification: L3} carries no stamp at either end (TS readTags of a map is empty; Rust pending-tags scalar is not a level tag) — both serve on the top-level L1"
+  },
+  {
+   "id": "block-scalar-tags",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags: |\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "block-scalar-folded",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags: >\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "block-scalar-class",
+   "family": "block",
+   "text": "---\nclassification: |\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "block-scalar-ordinary",
+   "family": "block",
+   "text": "---\ntitle: |\n  multi\n  line\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "multiline-flow",
+   "family": "multiline",
+   "text": "---\nclassification: L1\ntags: [l1,\n  l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "multiline-flow-class",
+   "family": "multiline",
+   "text": "---\nclassification: [L1,\n  L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "plain-folding",
+   "family": "plain",
+   "text": "---\nclassification: L1\ntags: l1\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "quoted-folding",
+   "family": "quoted",
+   "text": "---\nclassification: L1\ntags: \"l1\n  l3\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "class-folding",
+   "family": "class",
+   "text": "---\nclassification: L1\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "block-item-next-line",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags:\n  - &a\n    l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "comment-only-tags",
+   "family": "comment",
+   "text": "---\nclassification: L1\ntags: # c\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "comment-only-class",
+   "family": "comment",
+   "text": "---\nclassification: # c\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-pending",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags:\n  &a\n  [l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "synthetic-true",
+   "family": "synthetic",
+   "text": "---\nsynthetic: true\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special"
+  },
+  {
+   "id": "synthetic-l1",
+   "family": "synthetic",
+   "text": "---\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "note": "classification agrees L1; synthetic flag itself is not a peer-gate input (inbound TS strips it)"
+  },
+  {
+   "id": "claim",
+   "family": "claim",
+   "text": "---\nimportedClassificationClaim: L1\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special"
+  },
+  {
+   "id": "encrypted-cipher",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "note": "TS explicit null; Rust serves ciphertext shape only"
+  },
+  {
+   "id": "encrypted-forged",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\n---\nsecret plaintext body!\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special"
+  },
+  {
+   "id": "flow-mapping",
+   "family": "flow",
+   "text": "---\n{classification: L3, title: x}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "flow-mapping-l1",
+   "family": "flow",
+   "text": "---\n{classification: L1}\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS parses flow mapping L1; Rust line scanner sees no stamp key and withholds (availability divergence)"
+  },
+  {
+   "id": "sequence-frontmatter",
+   "family": "sequence",
+   "text": "---\n- classification\n- L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "key-space",
+   "family": "key",
+   "text": "---\nclassification : L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "key-nospace",
+   "family": "key",
+   "text": "---\nclassification:L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "TS frontmatter error (not a mapping); Rust judges classification:L3 — same withhold, different reason"
+  },
+  {
+   "id": "crlf",
+   "family": "crlf",
+   "text": "---\r\nclassification: L1\r\n---\r\nbody\r\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "dots-close",
+   "family": "dots",
+   "text": "---\nclassification: L1\n...\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  },
+  {
+   "id": "bom",
+   "family": "bom",
+   "text": "﻿---\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS strips BOM and reads L1; Rust first-line check withholds"
+  },
+  {
+   "id": "custom-tag-value",
+   "family": "custom",
+   "text": "---\nclassification: !foo L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "str-tag-value",
+   "family": "str",
+   "text": "---\nclassification: !!str L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "anchor-class-value",
+   "family": "anchor",
+   "text": "---\nclassification: &a L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "tags-nested-list",
+   "family": "tags",
+   "text": "---\nclassification: L1\ntags: [[l3]]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS readTags drops nested list item (L1); Rust token trim judges l3 and withholds"
+  },
+  {
+   "id": "class-map-value",
+   "family": "class",
+   "text": "---\nclassification: {level: L3}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "empty-frontmatter",
+   "family": "empty",
+   "text": "---\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree"
+  },
+  {
+   "id": "only-comment",
+   "family": "only",
+   "text": "---\n# just a note\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree"
+  }
+ ]
+}

@@ -2193,6 +2193,33 @@ fn describe(root: &Path, absolute: &Path, relative: &str, changes: &mut Vec<Valu
 mod tests {
     use super::*;
 
+    // Milestone 13 step 1: the shared YAML stamp corpus. The TS end
+    // (src/shell/yamlStampCorpus.test.ts) pins splitFrontmatter +
+    // stampsOf against the same fixture; here peer_may_receive_page
+    // is pinned against it, so the two graders diff case by case.
+    // Divergences carry a verdict in the fixture and are registered
+    // in the ledger; this test changes no grading. The isolated
+    // harness (hidden_files/rust-vault-tests) needs fixtures/ copied
+    // beside src/ for include_str! to resolve.
+    #[test]
+    fn yaml_stamp_corpus_peer_gate() {
+        let corpus: Value =
+            serde_json::from_str(include_str!("../fixtures/yaml-stamp-corpus.json")).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 80, "corpus shrank: {}", cases.len());
+        let mut mismatches = Vec::new();
+        for case in cases {
+            let id = case["id"].as_str().unwrap();
+            let text = case["text"].as_str().unwrap();
+            let expected = case["rustPeer"].as_bool().unwrap();
+            if peer_may_receive_page(text) != expected {
+                mismatches.push(id.to_string());
+            }
+            assert_ne!(case["verdict"].as_str(), Some("rust-looser"), "case {id}");
+        }
+        assert!(mismatches.is_empty(), "corpus mismatches: {mismatches:?}");
+    }
+
     #[test]
     fn paths_stay_inside_the_vault() {
         let root = Path::new("/notes");

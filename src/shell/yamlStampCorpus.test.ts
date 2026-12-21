@@ -1,0 +1,70 @@
+// Milestone 13 step 1 (kimi26): shared YAML stamp corpus.
+// The same fixture (src-tauri/fixtures/yaml-stamp-corpus.json) is
+// read by the Rust peer-gate test in vault.rs, so TS grading and
+// peer_may_receive_page are diffed case by case instead of drifting
+// apart silently. Expectations pin current behaviour; divergences
+// carry a verdict in the fixture (rust-stricter / uncertain /
+// agree-special) and are registered in the ledger — this fixture
+// changes no grading.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { stampsOf } from '../core/syncGate';
+import { splitFrontmatter } from '../core/vault/frontmatter';
+
+interface CorpusCase {
+  id: string;
+  family: string;
+  text: string;
+  ts: { explicit: number | null; synthetic: boolean; claim: boolean; error: boolean };
+  rustPeer: boolean;
+  verdict: string;
+  note?: string;
+}
+
+const corpus = JSON.parse(
+  readFileSync(`${process.cwd()}/src-tauri/fixtures/yaml-stamp-corpus.json`, 'utf8'),
+) as { version: number; cases: CorpusCase[] };
+
+describe('yaml stamp corpus (TS end)', () => {
+  it('corpus is non-trivial and every case is classified', () => {
+    expect(corpus.cases.length).toBeGreaterThanOrEqual(80);
+    const ids = new Set(corpus.cases.map((c) => c.id));
+    expect(ids.size).toBe(corpus.cases.length);
+    for (const c of corpus.cases) {
+      expect(['agree', 'agree-special', 'rust-stricter', 'rust-looser', 'uncertain']).toContain(
+        c.verdict,
+      );
+      // a rust-looser case is a P1 by definition; none may be pinned
+      // into the corpus without a ledger registration and a fix queue
+      expect(c.verdict, c.id).not.toBe('rust-looser');
+      if (c.verdict === 'uncertain') expect(c.note, c.id).toBeTruthy();
+    }
+  });
+
+  it('TS grading matches the pinned expectation for every case', () => {
+    for (const c of corpus.cases) {
+      const split = splitFrontmatter(c.text);
+      const stamps = stampsOf(split.data);
+      expect(
+        {
+          explicit: stamps.explicit,
+          synthetic: stamps.synthetic,
+          claim: stamps.claim,
+          error: split.error !== null,
+        },
+        c.id,
+      ).toEqual(c.ts);
+    }
+  });
+
+  it('verdicts are consistent with the two pinned ends', () => {
+    for (const c of corpus.cases) {
+      const tsServes = c.ts.explicit !== null && c.ts.explicit < 3 && !c.ts.error;
+      if (c.verdict === 'agree') expect(c.rustPeer, c.id).toBe(tsServes);
+      if (c.verdict === 'rust-stricter') {
+        expect(tsServes, c.id).toBe(true);
+        expect(c.rustPeer, c.id).toBe(false);
+      }
+    }
+  });
+});

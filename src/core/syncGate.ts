@@ -24,7 +24,10 @@ interface Stamps {
   claim: boolean;
 }
 
-function stampsOf(data: Record<string, unknown> | null): Stamps {
+// exported for the milestone-13 dual-end corpus differential
+// (fixtures/yaml-stamp-corpus.json): the TS grading the Rust peer
+// gate is diffed against, case by case
+export function stampsOf(data: Record<string, unknown> | null): Stamps {
   let explicit: number | null = null;
   let synthetic = false;
   let claim = false;
