@@ -34,10 +34,10 @@ import type { DataLevel } from './egress';
  */
 export interface ToolEgressContext {
   remote: boolean;
-  // patrol 1152 P1: page history for the carrier scan; null when
-  // the load failed (fail closed), undefined for direct internal
-  // callers that assemble nothing for a model
-  history?: readonly Snapshot[] | null;
+  // patrol 1152 P1 + 1412 P2: page history for the carrier scan,
+  // required so a direct caller cannot silently skip the history
+  // scan; null when the load failed (fail closed)
+  history: readonly Snapshot[] | null;
 }
 
 export interface ToolCall {
@@ -245,7 +245,7 @@ function findPage(state: WorkspaceState, reference: string): PageMeta {
 
 // the page a read_page call read, for sending its pictures after it;
 // a page the model may not see at this locality yields no pictures either
-export function pageReadBy(call: ToolCall, ctx: ToolEgressContext = { remote: true }): PageId | null {
+export function pageReadBy(call: ToolCall, ctx: Pick<ToolEgressContext, 'remote'> = { remote: true }): PageId | null {
   if (call.name !== 'read_page') return null;
   try {
     const state = getState();
@@ -291,7 +291,7 @@ const pathOf = (state: WorkspaceState, id: PageId, ctx: ToolEgressContext) => {
 export function pageMarkdown(
   state: WorkspaceState,
   doc: DocNode | undefined,
-  ctx: ToolEgressContext = { remote: true },
+  ctx: Pick<ToolEgressContext, 'remote'> = { remote: true },
 ): string {
   const unreadable = getSession().unreadable;
   return docToMarkdown(finalDoc(doc ?? emptyDoc()), {
@@ -418,7 +418,7 @@ const clip = (value: string) =>
 // remotely, pages above the allowed level are excluded/withheld
 // before any content, title or snippet is formed, and every result
 // carries the level of what is actually inside it for chat's gate.
-export function runTool(call: ToolCall, ctx: ToolEgressContext = { remote: true }): ToolOutcome {
+export function runTool(call: ToolCall, ctx: ToolEgressContext): ToolOutcome {
   const state = getState();
   const unreadable = getSession().unreadable;
   const input = call.input;

@@ -142,10 +142,21 @@ export function removeCalendar(id: string): Promise<void> {
 // it had. Patrol 1152 P2: concurrent refreshes join one flight —
 // two callers used to double-fetch and double-log the same refresh.
 let refreshInFlight: Promise<void> | null = null;
+let refreshFlightForced = false;
 export function refreshCalendars(force = false): Promise<void> {
-  refreshInFlight ??= refreshCalendarsOnce(force).finally(() => {
-    refreshInFlight = null;
-  });
+  // patrol 1412 P2: a force refresh joining a non-force flight
+  // silently skipped calendars that were not due — chain a forced
+  // pass after the current flight instead
+  if (refreshInFlight && force && !refreshFlightForced) {
+    return refreshInFlight.then(() => refreshCalendars(true));
+  }
+  if (!refreshInFlight) {
+    refreshFlightForced = force;
+    refreshInFlight = refreshCalendarsOnce(force).finally(() => {
+      refreshInFlight = null;
+      refreshFlightForced = false;
+    });
+  }
   return refreshInFlight;
 }
 

@@ -236,8 +236,10 @@ export function outlineHeadings(
             ? firstText(node.attrs?.title, node.attrs?.href)
             : node.type === 'dateMention'
               ? firstText(
-                  typeof node.attrs?.date === 'string' && node.attrs?.time
-                    ? `${node.attrs.date} ${String(node.attrs.time)}`
+                  typeof node.attrs?.date === 'string' &&
+                    typeof node.attrs?.time === 'string' &&
+                    node.attrs.time
+                    ? `${node.attrs.date} ${node.attrs.time}`
                     : node.attrs?.date,
                 )
               : undefined;

@@ -36,7 +36,7 @@ beforeEach(async () => {
 });
 
 const call = (name: string, input: Record<string, unknown>) =>
-  runTool({ id: 't', name, input }, { remote: false });
+  runTool({ id: 't', name, input }, { remote: false, history: [] });
 const contentOf = (outcome: ReturnType<typeof runTool>) =>
   outcome.kind === 'result' ? outcome.content : JSON.stringify(outcome.proposal);
 

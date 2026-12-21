@@ -105,7 +105,7 @@ async function open(pages: PageMeta[], unreadable: string[] = []) {
   return opened.value;
 }
 const call = (name: string, input: Record<string, unknown>) =>
-  runTool({ id: 't', name, input }, { remote: false });
+  runTool({ id: 't', name, input }, { remote: false, history: [] });
 const content = (name: string, input: Record<string, unknown>) => {
   const outcome = call(name, input);
   return outcome.kind === 'result' ? outcome.content : JSON.stringify(outcome.proposal.after);

@@ -32,8 +32,8 @@ beforeEach(async () => {
   setSession(opened.value);
 });
 
-const remote = { remote: true };
-const local = { remote: false };
+const remote = { remote: true, history: [] };
+const local = { remote: false, history: [] };
 const call = (name: string, input: Record<string, unknown>, ctx = remote) =>
   runTool({ id: 't', name, input }, ctx);
 const content = (outcome: ReturnType<typeof runTool>) => (outcome.kind === 'result' ? outcome.content : '');
@@ -86,7 +86,7 @@ describe('assistant egress gate (P0-1)', () => {
   });
 
   it('default context fails closed: no ctx means remote', () => {
-    const out = runTool({ id: 't', name: 'read_page', input: { page: 'Secret' } });
+    const out = runTool({ id: 't', name: 'read_page', input: { page: 'Secret' } }, { remote: true, history: null });
     expect(content(out)).not.toContain('secretfact');
   });
 
