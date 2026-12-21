@@ -49,6 +49,9 @@ mime_guess = "2"
 dirs = "5"
 # spelling in several languages at once, with hunspell dictionaries, where the web view checks only one
 spellbook = "0.4"
+# milestone 13 step 2: event-layer YAML for the shadow stamp grader
+# beside the hand-written line scanner in vault.rs (recording only)
+yaml-rust2 = "0.13"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 trash = "5"

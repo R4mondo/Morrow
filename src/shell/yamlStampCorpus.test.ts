@@ -18,6 +18,7 @@ interface CorpusCase {
   ts: { explicit: number | null; synthetic: boolean; claim: boolean; error: boolean };
   rustPeer: boolean;
   verdict: string;
+  shadow: { explicit: number | null; synthetic: boolean; claim: boolean; error: boolean; peer: boolean };
   note?: string;
 }
 
@@ -86,7 +87,52 @@ describe('yaml stamp corpus (TS end)', () => {
       ts: { explicit: 3, synthetic: false, claim: false, error: false },
       rustPeer: true,
       verdict: 'agree-special',
+      shadow: { explicit: 3, synthetic: false, claim: false, error: false, peer: true },
     };
     expect(rustLooser(mutant)).toBe(true);
+  });
+
+  it('shadow grading is never looser than TS, divergences itemized', () => {
+    // Milestone 13 step 2: the Rust event-layer shadow grader pins
+    // TS-equivalent semantics in the fixture. Serving where TS
+    // would not (shadow-looser) must be zero, encrypted-cipher
+    // excepted as above; every shadow/scanner divergence is named
+    // here so a new one cannot slip in unregistered.
+    const tsServes = (c: CorpusCase) =>
+      c.ts.explicit !== null && c.ts.explicit < 3 && !c.ts.error;
+    for (const c of corpus.cases) {
+      expect(c.shadow.peer && !tsServes(c) && c.id !== 'encrypted-cipher', c.id).toBe(false);
+      expect(
+        {
+          explicit: c.shadow.explicit,
+          synthetic: c.shadow.synthetic,
+          claim: c.shadow.claim,
+          error: c.shadow.error,
+        },
+        c.id,
+      ).toEqual(c.ts);
+    }
+    const looserThanScanner = corpus.cases
+      .filter((c) => c.shadow.peer && !c.rustPeer)
+      .map((c) => c.id)
+      .sort();
+    expect(looserThanScanner).toEqual(
+      [
+        'alias-class-l1',
+        'bom',
+        'dup-empty-class',
+        'flow-mapping-l1',
+        'indented-top-l1',
+        'merge-defined',
+        'merge-seq',
+        'quoted-class',
+        'tags-l4',
+        'tags-nested-list',
+      ].sort(),
+    );
+    const stricterThanScanner = corpus.cases
+      .filter((c) => c.rustPeer && !c.shadow.peer)
+      .map((c) => c.id);
+    expect(stricterThanScanner).toEqual([]);
   });
 });
