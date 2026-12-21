@@ -200,14 +200,17 @@ export function FindBar({ editor, seed, onClose }: Props) {
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === 'Enter') {
                 event.preventDefault();
-                replaceCurrent(editor.state, editor.view.dispatch, replacement);
+                // S12: dispatch ignores editable=false — a read-only
+                // or trashed page must not be rewritten from here
+                if (editor.isEditable)
+                  replaceCurrent(editor.state, editor.view.dispatch, replacement);
               }
             }}
           />
           <button
             type="button"
             className="button small"
-            disabled={!find.count}
+            disabled={!find.count || !editor.isEditable}
             onClick={() => replaceCurrent(editor.state, editor.view.dispatch, replacement)}
           >
             {t('editor.replace')}
@@ -215,7 +218,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
           <button
             type="button"
             className="button small"
-            disabled={!find.count}
+            disabled={!find.count || !editor.isEditable}
             onClick={() => {
               // with a range, only the matches in it, the way they are lit
               const count = replaceAll(editor.state, editor.view.dispatch, replacement);

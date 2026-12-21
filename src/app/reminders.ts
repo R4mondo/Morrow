@@ -2,7 +2,7 @@
 // while morrow was closed as soon as it opens
 import { inlineText } from '../core/doc';
 import { displayTitle } from '../core/model';
-import type { DocNode } from '../core/model';
+import type { DocNode, PageId, PageMeta } from '../core/model';
 import { parseDateKey } from '../core/daily';
 import { formatRepeat, nextOccurrence, parseRepeat } from '../core/repeat';
 import { desktop } from './platform/desktop';
@@ -10,7 +10,7 @@ import { newId } from './platform/files';
 import { getPreferences, setPreferences } from './platform/preferences';
 import type { Reminder } from './platform/preferences';
 import { dateLocale, t } from './i18n';
-import { getState } from './workspace';
+import { getSession, getState } from './workspace';
 import { zonedMoment } from './zones';
 
 const CHECK_EVERY_MS = 30_000;
@@ -117,6 +117,26 @@ export function reminderText(doc: DocNode | undefined, date: string): string | n
   return found || null;
 }
 
+// S12: what a due reminder may say. An encrypted or unreadable
+// page's title and the words before its date are its content — the
+// desktop notification gets a generic notice instead, the date
+// itself is the reminder's own.
+export function reminderNotice(
+  page: PageMeta,
+  doc: DocNode | undefined,
+  date: string,
+  unreadable: ReadonlySet<PageId>,
+): { title: string; body: string } {
+  const day = parseDateKey(date);
+  const when = day
+    ? day.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })
+    : date;
+  if (page.encrypted || unreadable.has(page.id))
+    return { title: 'Morrow', body: t('reminders.body', { date: when }) };
+  const text = reminderText(doc, date);
+  return { title: displayTitle(page), body: t('reminders.body', { date: text ?? when }) };
+}
+
 function remind(now = Date.now()): void {
   const { reminders } = getPreferences();
   const due = reminders.filter((item) => item.at <= now);
@@ -129,12 +149,8 @@ function remind(now = Date.now()): void {
     const page = pages[item.pageId];
     // a reminder on a page that has gone is let go quietly
     if (!page || page.trashedAt !== null) continue;
-    const day = parseDateKey(item.date);
-    const when = day
-      ? day.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })
-      : item.date;
-    const text = reminderText(getState().docs[page.id], item.date);
-    desktop?.notify?.(displayTitle(page), t('reminders.body', { date: text ?? when }), page.id);
+    const notice = reminderNotice(page, getState().docs[page.id], item.date, getSession().unreadable);
+    desktop?.notify?.(notice.title, notice.body, page.id);
   }
 }
 

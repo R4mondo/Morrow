@@ -1,10 +1,10 @@
 // flashcard progress for the open vault, kept in .morrow/review.json
 import { useSyncExternalStore } from 'react';
-import { readReviewLog, schedule, writeReviewLog } from '../core/flashcards';
+import { collectCards, pruneReviewLog, readReviewLog, schedule, writeReviewLog } from '../core/flashcards';
 import type { Card, Grade, ReviewLog } from '../core/flashcards';
 import { t } from './i18n';
 import { toast } from './ui';
-import { getSession } from './workspace';
+import { getSession, getState } from './workspace';
 
 const FILE = 'review.json';
 let log: ReviewLog = {};
@@ -29,7 +29,16 @@ export async function loadReviews(): Promise<void> {
 }
 
 export function gradeCard(card: Card, grade: Grade): void {
-  log = { ...log, [card.id]: schedule(log[card.id], grade, new Date()) };
+  // S12: each grade also prunes progress for long-deleted cards
+  const live = new Set(
+    collectCards(getState(), getSession().unreadable).map((entry) => entry.id),
+  );
+  live.add(card.id);
+  log = pruneReviewLog(
+    { ...log, [card.id]: schedule(log[card.id], grade, new Date()) },
+    live,
+    new Date(),
+  );
   emit();
   if (saving) clearTimeout(saving);
   saving = setTimeout(() => {

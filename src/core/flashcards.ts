@@ -182,6 +182,23 @@ export function readReviewLog(raw: unknown): ReviewLog {
   return log;
 }
 
+// S12: review.json never pruned — progress for cards deleted from
+// the notes accumulated forever. An entry whose card no longer
+// exists and whose due date is long past (180 days) is dead; live
+// cards and recently-due entries (a page trashed or locked for a
+// while) keep their progress.
+export function pruneReviewLog(
+  log: ReviewLog,
+  liveCardIds: ReadonlySet<string>,
+  today: Date,
+): ReviewLog {
+  const cutoff = dateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 180));
+  const pruned: ReviewLog = {};
+  for (const [id, entry] of Object.entries(log))
+    if (liveCardIds.has(id) || entry.due >= cutoff) pruned[id] = entry;
+  return pruned;
+}
+
 export function writeReviewLog(log: ReviewLog): string {
   return `${JSON.stringify({ version: 1, cards: log })}\n`;
 }

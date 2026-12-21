@@ -82,6 +82,7 @@ describe('wave111 find bar and tag input IME keys', () => {
   const fakeEditor = () =>
     ({
       isDestroyed: false,
+      isEditable: true,
       state: {},
       view: { dispatch: vi.fn(), dom: document.createElement('div') },
       commands: { focus: vi.fn(), undo: vi.fn() },
