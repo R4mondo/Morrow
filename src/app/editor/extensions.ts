@@ -33,6 +33,7 @@ import { Fragment, Slice } from '@tiptap/pm/model';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Column, Columns, DateMention, RepeatingTasks, TableOfContents } from './Structure';
 import { Tab, Tabs } from './Tabs';
+import { RevisionDecorations } from './revisionDecorations';
 
 export interface ExtensionOptions extends PageLinkOptions {
   onBlockMenu: (request: BlockMenuRequest) => void;
@@ -412,6 +413,7 @@ export function createExtensions(options: ExtensionOptions): AnyExtension[] {
     ToggleSummary,
     DetailsContent,
     FindReplace,
+    RevisionDecorations,
     CopyFromInside,
     PasteOnEmptyLine,
     PasteMenu,

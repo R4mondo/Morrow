@@ -34,7 +34,7 @@ import { backlinksTo } from '../core/links';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
 import { getSession, getState, run, useSaveStatus, useWorkspace } from '../app/workspace';
-import { commitEditors } from '../app/editor/commits';
+import { commitEditors, pageEditor } from '../app/editor/commits';
 import { newId, saveFile } from '../app/platform/files';
 import {
   DEFAULT_DEMO_DATE,
@@ -81,7 +81,7 @@ import {
 import type { DotItem } from './dotnav';
 import { canvasFromDoc } from '../core/canvas';
 import { acceptAllRevisions, acceptRevision, applyPlainTextChangeToDoc, authorLabel, parseRevisions, rejectAllRevisions, rejectRevision } from './trackchanges';
-import { chooseAnchor, stackMarginTops, wordCount } from './inlineRevision';
+import { anchorSpecs, stackMarginTops, wordCount } from './inlineRevision';
 import { applyRevisionDecision, applyTypingToState } from './typingRevision';
 import { planAiSuggestion } from './suggestRevision';
 import type { RevisionEvent } from './trackchanges';
@@ -564,11 +564,6 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
   );
   const [openRev, setOpenRev] = useState<string | null>(null);
   const [tops, setTops] = useState<number[]>([]);
-  // visible ins/del line layer: ::highlight paint is not reliable in
-  // every Chromium build, so the underline/strikethrough is also drawn
-  // as positioned lines over the anchored words (pointer-events none)
-  const [marks, setMarks] = useState<{ kind: 'ins' | 'del'; left: number; top: number; width: number }[]>([]);
-  const rangesRef = useRef<{ id: string; range: Range }[]>([]);
   const decide = (next: string, event: RevisionEvent | null) => {
     if (!event) return;
     // wave11: a decision is already applying — a second click must not
@@ -598,87 +593,92 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
       ts: new Date().toISOString(),
     });
   };
-  // anchor layout: measure each revision's paragraph, draw the inline
-  // mark via CSS Custom Highlight (never mutates the ProseMirror DOM),
-  // and align its margin note to the paragraph top (Word balloons).
+  // anchor layout (N1 fix 2026-12-21): specs carry the edited
+  // occurrence ordinal derived from the marked text; the editor
+  // draws them as ProseMirror decorations (in-editor ins/del), and
+  // each margin note aligns to the decorated paragraph. No overlay
+  // lines, no first-occurrence search, no DOM class mutation.
   useLayoutEffect(() => {
-    const layout = () => {
+    let cancelled = false;
+    const marked = state?.marked;
+    const specs = marked
+      ? revisions.flatMap((rev) => anchorSpecs(marked, rev, state?.pending?.origin ?? rev.source))
+      : [];
+    const measure = () => {
+      if (cancelled) return;
       const wrap = document.querySelector('.whoop-doc-wrap');
-      const editor = wrap?.querySelector('.ProseMirror');
-      if (!wrap || !editor) return;
-      const editorText = editor.textContent ?? '';
+      if (!wrap) return;
       const wrapTop = wrap.getBoundingClientRect().top;
-      const insRanges: Range[] = [];
-      const delRanges: Range[] = [];
-      const found: { id: string; range: Range }[] = [];
       const rawTops: number[] = [];
-      editor.querySelectorAll('.whoop-anchor-para').forEach((el) => el.classList.remove('whoop-anchor-para'));
       for (const rev of revisions) {
-        const anchor = chooseAnchor(rev, editorText, state?.pending?.origin ?? rev.source);
-        const range = anchor ? findTextRange(editor, anchor.index, anchor.text.length) : null;
-        if (anchor && range) {
-          (anchor.kind === 'ins' ? insRanges : delRanges).push(range);
-          found.push({ id: rev.id, range });
-          const para = (range.startContainer.parentElement as HTMLElement | null)?.closest('p,h1,h2,h3,li,blockquote');
-          para?.classList.add('whoop-anchor-para');
-          rawTops.push((para ?? editor).getBoundingClientRect().top - wrapTop);
-        } else {
-          rawTops.push(rawTops.length ? rawTops[rawTops.length - 1]! + 110 : 120);
-        }
+        const el = wrap.querySelector(`.whoop-rev[data-whoop-rev="${CSS.escape(rev.id)}"]`);
+        const para = el?.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th');
+        if (para) rawTops.push(para.getBoundingClientRect().top - wrapTop);
+        else rawTops.push(rawTops.length ? rawTops[rawTops.length - 1]! + 110 : 120);
       }
-      rangesRef.current = found;
-      const wrapRect = wrap.getBoundingClientRect();
-      const lines: typeof marks = [];
-      for (const [kind, ranges] of [['ins', insRanges], ['del', delRanges]] as const) {
-        for (const range of ranges) {
-          for (const rect of range.getClientRects()) {
-            lines.push({
-              kind,
-              left: rect.left - wrapRect.left,
-              top: (kind === 'ins' ? rect.bottom - 2 : rect.top + rect.height * 0.55) - wrapRect.top,
-              width: rect.width,
-            });
-          }
-        }
-      }
-      setMarks((prev) => (JSON.stringify(prev) === JSON.stringify(lines) ? prev : lines));
       const stacked = stackMarginTops(rawTops, 92, 18);
-      setTops((prev) => (prev.length === stacked.length && prev.every((t, i) => Math.abs(t - stacked[i]!) < 1) ? prev : stacked));
-      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
-      const HighlightCtor = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-      if (highlights && HighlightCtor) {
-        if (insRanges.length) highlights.set('whoop-ins', new HighlightCtor(...insRanges));
-        else highlights.delete('whoop-ins');
-        if (delRanges.length) highlights.set('whoop-del', new HighlightCtor(...delRanges));
-        else highlights.delete('whoop-del');
-      }
+      setTops((prev) =>
+        prev.length === stacked.length && prev.every((t, i) => Math.abs(t - stacked[i]!) < 1)
+          ? prev
+          : stacked,
+      );
     };
-    layout();
-    const editor = document.querySelector('.whoop-doc-wrap .ProseMirror');
-    const ro = typeof ResizeObserver !== 'undefined' && editor ? new ResizeObserver(layout) : null;
-    if (editor && ro) ro.observe(editor);
-    window.addEventListener('resize', layout);
+    const apply = () => {
+      const editor = pageEditor(page.id);
+      if (!editor) return false;
+      void import('../app/editor/revisionDecorations').then((m) => {
+        if (cancelled) return;
+        m.setRevisionAnchors(editor, specs);
+        requestAnimationFrame(measure);
+      });
+      return true;
+    };
+    // N2: the editor is lazy; if sidecar state lands first, wait for
+    // the editor subtree to mount instead of never laying out
+    let mo: MutationObserver | null = null;
+    if (!apply()) {
+      const wrap = document.querySelector('.whoop-doc-wrap');
+      if (wrap && typeof MutationObserver !== 'undefined') {
+        mo = new MutationObserver(() => {
+          if (apply()) mo?.disconnect();
+        });
+        mo.observe(wrap, { childList: true, subtree: true });
+      }
+    } else {
+      measure();
+    }
+    window.addEventListener('resize', measure);
     // clicking the underlined/struck words opens the decision in place
     const onClick = (e: MouseEvent) => {
-      for (const { id, range } of rangesRef.current) {
-        for (const rect of range.getClientRects()) {
-          if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-            setOpenRev(id);
-            return;
-          }
-        }
-      }
+      const el = (e.target as HTMLElement | null)?.closest?.('[data-whoop-rev]');
+      const id = el?.getAttribute('data-whoop-rev');
+      if (id) setOpenRev(id);
     };
-    editor?.addEventListener('click', onClick as EventListener);
+    const wrap = document.querySelector('.whoop-doc-wrap');
+    wrap?.addEventListener('click', onClick as EventListener);
     return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', layout);
-      editor?.removeEventListener('click', onClick as EventListener);
-      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
-      highlights?.delete('whoop-ins');
-      highlights?.delete('whoop-del');
+      cancelled = true;
+      mo?.disconnect();
+      window.removeEventListener('resize', measure);
+      wrap?.removeEventListener('click', onClick as EventListener);
     };
-  }, [revisions, text, state?.pending?.origin]);
+    // page.id is stable for this mount (key={open.id})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revisions, text, state?.marked, state?.pending?.origin]);
+  // leaving the document clears its decorations; the next document's
+  // editor starts clean and receives only its own specs
+  useEffect(
+    () => () => {
+      const editor = pageEditor(page.id);
+      if (editor) {
+        void import('../app/editor/revisionDecorations').then((m) =>
+          m.setRevisionAnchors(editor, []),
+        );
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const jumpHeading = (index: number) => {
     const heads = document.querySelectorAll(
       '.whoop-doc-wrap .ProseMirror h1,.whoop-doc-wrap .ProseMirror h2,.whoop-doc-wrap .ProseMirror h3',
@@ -687,10 +687,6 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
   };
   return (
     <>
-      {marks.map((m, i) => (
-        <span key={i} aria-hidden className={`whoop-mark-line whoop-mark-${m.kind}`}
-          style={{ left: m.left, top: m.top, width: m.width }} />
-      ))}
       <div className="whoop-margin">
         {headings.length > 1 && (
           <nav className="whoop-outline" aria-label="Document outline">
@@ -785,33 +781,6 @@ function DocRevisions({ page, text, headings, onEvent, onResolveText, registerTy
       </div>
     </>
   );
-}
-
-// Range over the editor's concatenated text nodes (textContent order),
-// so an anchor offset from chooseAnchor maps back into the DOM without
-// touching ProseMirror's own tree.
-function findTextRange(root: Element, index: number, length: number): Range | null {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let seen = 0;
-  let startNode: Text | null = null;
-  let startOffset = 0;
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const text = node as Text;
-    const len = text.data.length;
-    if (!startNode && index < seen + len) {
-      startNode = text;
-      startOffset = index - seen;
-    }
-    if (startNode && index + length <= seen + len) {
-      const range = document.createRange();
-      range.setStart(startNode, startOffset);
-      range.setEnd(text, index + length - seen);
-      return range;
-    }
-    seen += len;
-  }
-  return null;
 }
 
 // Cmd+K: search titles and body text across the vault, Enter opens

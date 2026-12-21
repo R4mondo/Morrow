@@ -55,6 +55,24 @@ export function focusedEditor(): Editor | null {
   return focused && !focused.isDestroyed ? focused : null;
 }
 
+// page editors by page id, so the Whoop shell can hand the open
+// document's editor its tracked-revision anchor specs (decorations)
+// without owning the editor instance. Last mount wins; unmount only
+// clears its own registration.
+const pageEditors = new Map<string, Editor>();
+
+export function registerPageEditor(pageId: string, editor: Editor): () => void {
+  pageEditors.set(pageId, editor);
+  return () => {
+    if (pageEditors.get(pageId) === editor) pageEditors.delete(pageId);
+  };
+}
+
+export function pageEditor(pageId: string): Editor | null {
+  const editor = pageEditors.get(pageId);
+  return editor && !editor.isDestroyed ? editor : null;
+}
+
 // routes native menu undo and redo to the editor, or to a plain text field
 export function undoRedo(direction: 'undo' | 'redo'): void {
   const active = document.activeElement;

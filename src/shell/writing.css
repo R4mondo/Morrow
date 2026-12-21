@@ -45,20 +45,14 @@
 .whoop.ap-root .whoop-doc>h1{font-family:var(--whoop-font-family,serif);font-size:1.78em;
   font-weight:650;line-height:1.28;margin:0 0 20px;color:#262a30}
 
-/* inline revision marks: the half present in the editor, Word-style.
-   Custom Highlight paints without touching the ProseMirror DOM; the
-   paragraph tick is the fallback when the API is unavailable. */
-::highlight(whoop-ins){text-decoration:underline;text-decoration-color:#25466a;
-  text-decoration-thickness:1.5px;text-underline-offset:3px;background:rgba(37,70,106,.15)}
-::highlight(whoop-del){text-decoration:line-through;text-decoration-color:#8a4b3f;
-  text-decoration-thickness:1.5px;background:rgba(138,75,63,.15)}
-.whoop.ap-root .whoop-editor .ProseMirror .whoop-anchor-para{position:relative}
-.whoop.ap-root .whoop-editor .ProseMirror .whoop-anchor-para::before{content:"";
-  position:absolute;left:-22px;top:.35em;width:3px;height:1em;background:#25466a;border-radius:2px}
-
-.whoop.ap-root .whoop-mark-line{position:absolute;height:1.5px;pointer-events:none;z-index:2}
-.whoop.ap-root .whoop-mark-ins{background:#25466a}
-.whoop.ap-root .whoop-mark-del{background:#8a4b3f}
+/* inline revision marks: ProseMirror decorations drawn by the editor
+   itself (revisionDecorations.ts) on the edited occurrence only */
+.whoop.ap-root .whoop-editor .ProseMirror .whoop-rev{cursor:pointer;border-radius:2px}
+.whoop.ap-root .whoop-editor .ProseMirror .whoop-rev-ins{text-decoration:underline;
+  text-decoration-color:#25466a;text-decoration-thickness:1.5px;text-underline-offset:3px;
+  background:rgba(37,70,106,.13)}
+.whoop.ap-root .whoop-editor .ProseMirror .whoop-rev-del{text-decoration:line-through;
+  text-decoration-color:#8a4b3f;text-decoration-thickness:1.5px;background:rgba(138,75,63,.13)}
 
 /* margin column: outline on top, notes anchored to their paragraph */
 .whoop.ap-root .whoop-margin{position:relative;min-width:0;margin-top:14px}

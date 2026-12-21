@@ -12,7 +12,8 @@ import {
   appearanceRootClass,
   clampAppearance,
 } from './appearance';
-import { chooseAnchor, stackMarginTops, wordCount } from './inlineRevision';
+import { chooseAnchors, stackMarginTops, wordCount } from './inlineRevision';
+import { applySuggestion, parseRevisions, revisionFromTextChange } from './trackchanges';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shell = readFileSync(path.join(here, 'Shell.tsx'), 'utf8');
@@ -49,26 +50,49 @@ describe('single habit surface, no variant choice', () => {
 });
 
 describe('inline anchor choice (the half that lives in the editor)', () => {
-  const text = 'An email purporting to be from Vostrel requested a change.';
+  // N1 (2026-12-21): anchors resolve the edited occurrence ordinal
+  // derived from marked text; repeated-word regressions live in
+  // inlineAnchor.test.ts
+  const typing = (base: string, next: string) => {
+    const r = revisionFromTextChange(base, next, 'You', { id: 'r1' });
+    if (!r.ok) throw new Error(r.error);
+    return { marked: r.text, rev: parseRevisions(r.text)[0]! };
+  };
   it('typing revision: inserted text is in the editor -> ins anchor', () => {
-    const a = chooseAnchor({ deleted: 'Vostrel requested', inserted: 'purporting to be from Vostrel requested' }, text, 'user');
-    expect(a).toEqual({ kind: 'ins', text: 'purporting to be from Vostrel requested', index: 9 });
+    const base = 'Vostrel requested a change.';
+    const next = 'An email purporting to be from Vostrel requested a change.';
+    const { marked, rev } = typing(base, next);
+    const a = chooseAnchors(marked, rev, next, 'user');
+    expect(a).toHaveLength(1);
+    expect(a[0]!.kind).toBe('ins');
+    expect(next.slice(a[0]!.index, a[0]!.index + a[0]!.text.length)).toBe(a[0]!.text);
   });
   it('AI pending: vault still holds the original -> del anchor on the old wording', () => {
-    const a = chooseAnchor({ deleted: 'Vostrel requested', inserted: 'An email purporting to be from Vostrel requested' }, 'Vostrel requested a change.', 'ai');
-    expect(a).toEqual({ kind: 'del', text: 'Vostrel requested', index: 0 });
+    const base = 'Vostrel requested a change.';
+    const r = applySuggestion(base, 'Vostrel requested', 'An email purporting to be from Vostrel requested', 'AI', {
+      id: 'r1', source: 'ai', cleanBase: true,
+    });
+    if (!r.ok) throw new Error(r.error);
+    const rev = parseRevisions(r.text)[0]!;
+    expect(chooseAnchors(r.text, rev, base, 'ai')).toEqual([
+      { kind: 'del', text: 'Vostrel requested', index: 0, occurrence: 1 },
+    ]);
   });
-  it('pure insertion / pure deletion anchor on whichever half exists', () => {
-    expect(chooseAnchor({ inserted: 'alleged ' }, 'the alleged dispute', 'user')?.kind).toBe('ins');
-    expect(chooseAnchor({ deleted: 'alleged ' }, 'the alleged dispute', 'user')?.kind).toBe('del');
+  it('pure insertion anchors; pure user deletion draws nothing (absent half never falls back)', () => {
+    const ins = typing('the dispute', 'the alleged dispute');
+    expect(chooseAnchors(ins.marked, ins.rev, 'the alleged dispute', 'user')[0]?.kind).toBe('ins');
+    const del = typing('the alleged dispute', 'the dispute');
+    expect(chooseAnchors(del.marked, del.rev, 'the dispute', 'user')).toEqual([]);
   });
   it('block-boundary whitespace in the diff does not break the anchor', () => {
-    const a = chooseAnchor({ inserted: '\nChecked against the bundle.' }, '…end. Checked against the bundle.', 'user');
-    expect(a).toEqual({ kind: 'ins', text: 'Checked against the bundle.', index: 6 });
+    const { marked, rev } = typing('First ends.', 'First ends.\nChecked against the bundle.');
+    const a = chooseAnchors(marked, rev, 'First ends.Checked against the bundle.', 'user');
+    expect(a).toHaveLength(1);
+    expect(a[0]!.text).toBe('Checked against the bundle.');
   });
-  it('no anchor when neither half is present (margin note still shows)', () => {
-    expect(chooseAnchor({ deleted: 'gone', inserted: 'also gone' }, text, 'user')).toBeNull();
-    expect(chooseAnchor({}, text, 'user')).toBeNull();
+  it('no anchor when the editor text no longer matches (margin note still shows)', () => {
+    const { marked, rev } = typing('Vostrel requested a change.', 'Vostrel demanded a change.');
+    expect(chooseAnchors(marked, rev, 'Something else entirely.', 'user')).toEqual([]);
   });
   it('margin notes stack without overlapping each other', () => {
     expect(stackMarginTops([100, 110, 400], 80, 16)).toEqual([100, 196, 400]);
@@ -99,16 +123,16 @@ describe('habit layout wiring (source shape)', () => {
     expect(shell).toContain('whoop-margin-note');
     expect(shell).toContain('whoop-outline');
     expect(shell).toContain('whoop-rev-pop');
-    expect(shell).toContain('whoop-ins');
-    expect(shell).toContain('whoop-del');
+    expect(shell).toContain('data-whoop-rev');
+    expect(shell).toContain('setRevisionAnchors');
   });
   it('geometry: 36em text, margin column, narrow fallback, frameless', () => {
     expect(css).toMatch(/\.ws-habit[^{]*\.whoop-doc-wrap\{[^}]*grid-template-columns:minmax\(632px,calc\(var\(--whoop-font-size,18px\)\*36 \+ 112px\)\) 220px/);
     expect(css).toMatch(/is-narrow[^{]*\.whoop-doc-wrap\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
     expect(css).toContain('#faf8f3');
     expect(css).toContain('caret-color:#25466a');
-    expect(css).toContain('::highlight(whoop-ins)');
-    expect(css).toContain('::highlight(whoop-del)');
+    expect(css).toContain('.whoop-rev-ins');
+    expect(css).toContain('.whoop-rev-del');
     expect(css).not.toMatch(/\.ws-(paper|minimal|margin)\b/);
     expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.whoop-reset-btn/);
     expect(css).toMatch(/has\(\.whoop-doc-wrap\)[^{]*\.ap-capsule span:last-child\{display:none\}/);

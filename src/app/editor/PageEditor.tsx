@@ -49,7 +49,7 @@ import { setUi } from '../ui';
 import { targetPane, usePane } from '../tabs';
 import { getSession, getState, run } from '../workspace';
 import type { BlockMenuRequest } from './BlockHandle';
-import { registerCommit, setFocusedEditor } from './commits';
+import { registerCommit, registerPageEditor, setFocusedEditor } from './commits';
 import { revealAt } from './Blocks';
 import { linkedBlockIds, pageIdFromHref } from '../../core/links';
 import { openTab } from '../tabs';
@@ -779,6 +779,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
     };
     instance.on('focus', () => setFocusedEditor(instance));
     const unregister = registerCommit(commit);
+    const unregisterPageEditor = registerPageEditor(pageId, instance);
     setEditor(instance);
     callbacks.current.onReady?.(instance);
 
@@ -786,6 +787,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       commit();
       pendingCommit.current = null;
       unregister();
+      unregisterPageEditor();
       setFocusedEditor(null, instance);
       setEditor(null);
       setBlockMenu(null);
