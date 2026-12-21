@@ -9,8 +9,10 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
+  Layers,
+  Minus,
   FilePlus2,
   Folder,
   FolderOpen,
@@ -74,6 +76,8 @@ import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
+import { TYPOGRAPHY_LIMITS, docZoomPercent, fontSizeForDocZoom, wheelZoomSteps } from './appearance';
+import { desktop } from '../app/platform/desktop';
 import { CanvasTabs, CanvasEmptyGuide, addCardToCanvas, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
 import {
   DotNav,
@@ -355,8 +359,11 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText, registerTyping, onDowngrade }: {
+function DocRevisions({ page, text, headings, synthetic, fontSize, onFontSize, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
+  /** reading size (Aa font size): status-bar −/%/+ zoom, 18px = 100% */
+  fontSize: number;
+  onFontSize: (fontSize: number) => void;
   /** Word navigation pane / Obsidian outline: document headings */
   headings: { level: number; text: string }[];
   /** synthetic vault: status bar says so on the doc screen too
@@ -863,6 +870,23 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
           Track changes {state?.tracking === false ? 'off' : 'on'}
         </button>
         <span className="whoop-top-spacer" />
+        <span className="whoop-zoom-ctl" role="group" aria-label="Reading size">
+          <button className="whoop-zoom-btn" aria-label="Reading size smaller"
+            title="Reading size smaller (or Ctrl/⌘+scroll over the document)"
+            onClick={() => onFontSize(fontSize - 1)}>
+            <Minus size={13} aria-hidden />
+          </button>
+          <button className="whoop-zoom-pct" aria-label={`Reading size ${docZoomPercent(fontSize)} percent, reset to 100 percent`}
+            title="Reset reading size to 100%"
+            onClick={() => onFontSize(fontSizeForDocZoom(100))}>
+            {docZoomPercent(fontSize)}%
+          </button>
+          <button className="whoop-zoom-btn" aria-label="Reading size larger"
+            title="Reading size larger (or Ctrl/⌘+scroll over the document)"
+            onClick={() => onFontSize(fontSize + 1)}>
+            <Plus size={13} aria-hidden />
+          </button>
+        </span>
         {synthetic && <span>Synthetic demo</span>}
         {synthetic && (
           <button className="whoop-status-btn" onClick={suggest} disabled={!state}
@@ -1084,6 +1108,55 @@ export function Shell({ webDemo }: ShellProps) {
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number; page: PageMeta; folder: boolean } | null>(null);
   const { appearance, setAppearance, updateTypography, rootRef, rootClass } = useAppearance();
   const [focus, setFocus] = useFocusMode();
+  // document zoom (2026-12-22 habit fix): pinch / ctrl/meta+wheel over
+  // the document steps the Aa font size (--whoop-font-size, one source
+  // with the Aa popover and the status-bar −/%/+). Non-passive native
+  // listener: React wheel handlers cannot preventDefault the browser's
+  // own pinch-zoom. Canvas/lightbox keep their own wheel zoom — they
+  // are not inside .whoop-doc-wrap.
+  const typographyRef = useRef(appearance.typography);
+  useEffect(() => {
+    typographyRef.current = appearance.typography;
+  }, [appearance.typography]);
+  useEffect(() => {
+    let accumulated = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const target = e.target as Element | null;
+      if (!target || typeof target.closest !== 'function' || !target.closest('.whoop-doc-wrap')) return;
+      e.preventDefault();
+      const r = wheelZoomSteps(accumulated, e.deltaY, e.deltaMode);
+      accumulated = r.remainder;
+      if (r.steps !== 0) {
+        // shadow the size in the ref so a burst of wheel events steps
+        // from the last step, not from the last render
+        const t = typographyRef.current;
+        const fontSize = Math.min(
+          TYPOGRAPHY_LIMITS.fontSize.max,
+          Math.max(TYPOGRAPHY_LIMITS.fontSize.min, t.fontSize + r.steps),
+        );
+        typographyRef.current = { ...t, fontSize };
+        updateTypography(typographyRef.current);
+      }
+    };
+    document.addEventListener('wheel', onWheel, { passive: false });
+    return () => document.removeEventListener('wheel', onWheel);
+  }, [updateTypography]);
+  // desktop window zoom (⌘± in the tauri bridge) shows its percent for
+  // a moment, like the old App shell; web has no bridge, no pill
+  const [windowZoom, setWindowZoom] = useState<number | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const stop = desktop?.onZoom?.((percent) => {
+      setWindowZoom(percent);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setWindowZoom(null), 1400);
+    });
+    return () => {
+      stop?.();
+      window.clearTimeout(timer);
+    };
+  }, []);
   const restoredRef = useRef(false);
   // demo-closure: DocRevisions registers its typing handler here;
   // DocScreen editor commits feed it prev/next plain text
@@ -1213,14 +1286,16 @@ export function Shell({ webDemo }: ShellProps) {
   // tokens still apply, while escaping the rail/main overflow clipping
   // that cut them off at the sidebar edge (brief 72 A5)
   const vaultBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [vaultMenuPos, setVaultMenuPos] = useState<{ left: number; top: number } | null>(null);
+  // the switcher lives at the rail foot (Obsidian habit, 2026-12-22),
+  // so its menu anchors by `bottom` and opens upward
+  const [vaultMenuPos, setVaultMenuPos] = useState<{ left: number; bottom: number } | null>(null);
   const toggleVaultMenu = () => {
     if (vaultMenuOpen) { setVaultMenuOpen(false); return; }
     const r = vaultBtnRef.current?.getBoundingClientRect();
     if (r) {
       setVaultMenuPos({
         left: Math.max(8, Math.min(r.left, window.innerWidth - 296)),
-        top: r.bottom + 8,
+        bottom: Math.max(8, window.innerHeight - r.top + 8),
       });
     }
     setVaultMenuOpen(true);
@@ -2051,62 +2126,77 @@ export function Shell({ webDemo }: ShellProps) {
         onDismiss={() => setDismissedTips((d) => new Set(d).add(s))}
       />
     ) : null;
+  // vault/name selector at the rail foot above Settings (Obsidian vault
+  // switcher habit, 2026-12-22): the traffic-light row keeps only the
+  // logo + collapse button. Collapsed rail: icon only, same slot.
+  const vaultSwitcher = (
+    <div className={`whoop-vault-wrap whoop-vault-foot${effCollapsed ? ' whoop-vault-foot--icon' : ''}`}>
+      <button
+        ref={vaultBtnRef}
+        className={`whoop-vault-btn${effCollapsed ? ' whoop-vault-btn--icon' : ''}`}
+        aria-haspopup="menu"
+        aria-expanded={vaultMenuOpen}
+        aria-label={effCollapsed ? `Vault: ${vaultLabel} — switch vault` : undefined}
+        title={`${vaultLabel} — current vault, one vault is one case`}
+        onClick={toggleVaultMenu}
+        onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
+      >
+        {effCollapsed ? (
+          <Layers size={16} aria-hidden />
+        ) : (
+          <>
+            <span className="whoop-vault-text">
+              <span className="whoop-vault">{vaultLabel}</span>
+              <span className="whoop-vault-sub">
+                {syntheticVault ? 'Synthetic demo · CC BY 4.0' : 'Case vault · local first'}
+              </span>
+            </span>
+            <ChevronsUpDown size={14} aria-hidden />
+          </>
+        )}
+      </button>
+      {vaultMenuOpen && document.querySelector('.whoop') && createPortal(
+        <>
+          <div className="whoop-vault-backdrop" onClick={() => setVaultMenuOpen(false)} />
+          <div className="whoop-vault-menu" role="menu" aria-label="Vault"
+            style={vaultMenuPos ? { left: vaultMenuPos.left, bottom: vaultMenuPos.bottom } : undefined}>
+            <div className="whoop-vault-menu-head">Vault · one case per vault</div>
+            <div className="whoop-vault-menu-item on" role="menuitem" aria-current="true">
+              <Check size={14} aria-hidden />
+              <span>
+                {vaultLabel}
+                <small>
+                  {syntheticVault ? 'Synthetic demo vault' : 'Case vault'} · {treeCounts.files} files ·{' '}
+                  {boards.length} canvas{boards.length === 1 ? '' : 'es'}
+                </small>
+              </span>
+            </div>
+            <button className="whoop-vault-menu-item" role="menuitem" disabled
+              title={webDemo ? 'Not available in the web demo' : 'Vault switching is not wired yet'}>
+              <span className="whoop-vault-menu-spacer" />
+              <span>
+                Open another vault…
+                <small>{webDemo ? 'Desktop app only — not in this web demo' : 'Not wired yet — this build opens one vault'}</small>
+              </span>
+            </button>
+          </div>
+        </>,
+        document.querySelector('.whoop')!,
+      )}
+    </div>
+  );
 
   return (
     <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed: frameRailCollapsed, railWidth, rightOpen, rightWidth }) }}>
       {focus && <FocusHint onExit={() => setFocus(false)} />}
+      {windowZoom !== null && (
+        <div className="whoop-zoom-pill" role="status" aria-label={`Window zoom ${windowZoom} percent`}>
+          {windowZoom}%
+        </div>
+      )}
       <aside aria-hidden={focus || undefined} className={`whoop-rail${effCollapsed ? ' collapsed' : ''}${railOverlay ? ' ww-layout-rail-overlay' : ''}`}>
         <div className="whoop-rail-top" data-tauri-drag-region>
           <span className="whoop-mark-wrap" title="Whoop Whoop" data-tauri-drag-region><WhoopMark size={effCollapsed ? 20 : 22} /></span>
-          {!effCollapsed && (
-            <div className="whoop-vault-wrap">
-              <button
-                ref={vaultBtnRef}
-                className="whoop-vault-btn"
-                aria-haspopup="menu"
-                aria-expanded={vaultMenuOpen}
-                title={`${vaultLabel} — current vault, one vault is one case`}
-                onClick={toggleVaultMenu}
-                onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
-              >
-                <span className="whoop-vault-text">
-                  <span className="whoop-vault">{vaultLabel}</span>
-                  <span className="whoop-vault-sub">
-                    {syntheticVault ? 'Synthetic demo · CC BY 4.0' : 'Case vault · local first'}
-                  </span>
-                </span>
-                <ChevronDown size={13} aria-hidden />
-              </button>
-              {vaultMenuOpen && document.querySelector('.whoop') && createPortal(
-                <>
-                  <div className="whoop-vault-backdrop" onClick={() => setVaultMenuOpen(false)} />
-                  <div className="whoop-vault-menu" role="menu" aria-label="Vault"
-                    style={vaultMenuPos ? { left: vaultMenuPos.left, top: vaultMenuPos.top } : undefined}>
-                    <div className="whoop-vault-menu-head">Vault · one case per vault</div>
-                    <div className="whoop-vault-menu-item on" role="menuitem" aria-current="true">
-                      <Check size={14} aria-hidden />
-                      <span>
-                        {vaultLabel}
-                        <small>
-                          {syntheticVault ? 'Synthetic demo vault' : 'Case vault'} · {treeCounts.files} files ·{' '}
-                          {boards.length} canvas{boards.length === 1 ? '' : 'es'}
-                        </small>
-                      </span>
-                    </div>
-                    <button className="whoop-vault-menu-item" role="menuitem" disabled
-                      title={webDemo ? 'Not available in the web demo' : 'Vault switching is not wired yet'}>
-                      <span className="whoop-vault-menu-spacer" />
-                      <span>
-                        Open another vault…
-                        <small>{webDemo ? 'Desktop app only — not in this web demo' : 'Not wired yet — this build opens one vault'}</small>
-                      </span>
-                    </button>
-                  </div>
-                </>,
-                document.querySelector('.whoop')!,
-              )}
-            </div>
-          )}
           <button className="whoop-icon-btn" aria-label={effCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={effCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleRailFrame}>
             {effCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
           </button>
@@ -2239,6 +2329,7 @@ export function Shell({ webDemo }: ShellProps) {
             </Collapse>
           </>
         )}
+        {vaultSwitcher}
         <button
           className={`whoop-nav-settings${screen === 'settings' ? ' on' : ''}`}
           aria-label="Settings"
@@ -2480,6 +2571,8 @@ export function Shell({ webDemo }: ShellProps) {
             }}
           />
           <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} text={docText(state.docs[open.id])}
+            fontSize={appearance.typography.fontSize}
+            onFontSize={(fontSize) => updateTypography({ ...appearance.typography, fontSize })}
             headings={outlineHeadings(state.docs[open.id])}
             registerTyping={registerTyping}
             onDowngrade={(claim) => guardedEdit(() => {

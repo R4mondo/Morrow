@@ -76,4 +76,33 @@ describe('macOS traffic lights vs rail top (2026-12-20)', () => {
     expect(css).not.toMatch(/traffic-light-dot|fake-light/);
     expect(shell).not.toMatch(/traffic-light-dot|fake-light/);
   });
+
+  // habit fix 2026-12-22: the vault/name selector leaves the traffic-
+  // light row (Obsidian vault switcher habit: rail foot, above
+  // Settings, menu opens upward). The light row keeps logo + collapse.
+  it('rail top holds only logo + collapse, no vault selector', () => {
+    const topStart = shell.indexOf('className="whoop-rail-top"');
+    const topEnd = shell.indexOf('className="whoop-search-btn"', topStart);
+    const top = shell.slice(topStart, topEnd);
+    expect(top).toContain('whoop-mark-wrap');
+    expect(top).toContain('Collapse sidebar');
+    expect(top).not.toContain('whoop-vault-btn');
+    expect(top).not.toContain('vaultLabel');
+  });
+
+  it('vault selector sits at the rail foot, above Settings', () => {
+    const vault = shell.indexOf('whoop-vault-foot');
+    const settings = shell.indexOf('whoop-nav-settings');
+    expect(vault).toBeGreaterThan(-1);
+    expect(settings).toBeGreaterThan(vault);
+    // collapsed rail keeps an icon-only switcher in the same foot slot
+    expect(shell).toContain('whoop-vault-btn--icon');
+  });
+
+  it('vault menu opens upward from the foot anchor', () => {
+    const toggle = shell.slice(shell.indexOf('const toggleVaultMenu'), shell.indexOf('const toggleVaultMenu') + 700);
+    expect(toggle).toContain('bottom:');
+    expect(toggle).not.toContain('top: r.bottom');
+    expect(shell).toMatch(/vaultMenuPos \? \{ left: vaultMenuPos\.left, bottom: vaultMenuPos\.bottom \}/);
+  });
 });

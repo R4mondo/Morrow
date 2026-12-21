@@ -16,6 +16,7 @@ import {
   LETTERS_COMMENT,
   LARGE_QUOTE_COMMENT,
   HEADER_COLUMN,
+  NO_HEADER_ROW,
   imageWidth,
   toggleLevel,
 } from './serialize';
@@ -222,6 +223,10 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
   // set by the comment morrow writes above a table whose first column is a header
   let headerColumn = false;
   let tableHasHeaderColumn = false;
+  // set by the comment above a table whose header row was toggled off:
+  // markdown still writes the --- line, the first row comes back as data
+  let noHeaderRow = false;
+  let tableHasNoHeaderRow = false;
   // the widths from a comment above a table, for its cells
   let columnWidths: number[] = [];
   let tableWidths: number[] = [];
@@ -232,6 +237,7 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
   for (const token of tokens) {
     if (token.type !== 'table_open' && token.type !== 'html_block') {
       headerColumn = false;
+      noHeaderRow = false;
       columnWidths = [];
       mergedCells = [];
     }
@@ -259,6 +265,8 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'table_open':
         tableHasHeaderColumn = headerColumn;
         headerColumn = false;
+        tableHasNoHeaderRow = noHeaderRow;
+        noHeaderRow = false;
         tableWidths = columnWidths;
         columnWidths = [];
         tableMerges = mergedCells;
@@ -271,7 +279,12 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'th_open':
       case 'td_open': {
         const index = (top().content ?? []).length;
-        const header = token.type === 'th_open' || (tableHasHeaderColumn && index === 0);
+        // the row is already pushed into the table, so the first row is
+        // the one that makes the table hold exactly one row
+        const firstRow = (stack[stack.length - 2]?.content ?? []).length === 1;
+        const header =
+          (token.type === 'th_open' && !(tableHasNoHeaderRow && firstRow)) ||
+          (tableHasHeaderColumn && index === 0);
         const width = tableWidths[index] ?? 0;
         open({
           type: header ? 'tableHeader' : 'tableCell',
@@ -302,6 +315,8 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'table_close':
         if (top().type === 'table') mergeCells(top(), tableMerges, tableWidths);
         tableMerges = [];
+        tableHasNoHeaderRow = false;
+        tableHasHeaderColumn = false;
         close();
         break;
       case 'inline': {
@@ -344,6 +359,10 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'html_block':
         if (token.content.trim() === HEADER_COLUMN) {
           headerColumn = true;
+          break;
+        }
+        if (token.content.trim() === NO_HEADER_ROW) {
+          noHeaderRow = true;
           break;
         }
         {

@@ -254,6 +254,65 @@ describe('markdown import', () => {
     ).toBe('tableCell');
   });
 
+  // habit fix 2026-12-22: Header row toggled off must survive save/reopen
+  // (was: serialize always wrote the --- line and parse always revived
+  // the first row as tableHeader, so the toggle never stuck)
+  it('keeps a table with no header row through a save and load', () => {
+    const cell = (type: string, value: string): DocNode => ({ type, content: [p(text(value))] });
+    const doc: DocNode = {
+      type: 'doc',
+      content: [
+        {
+          type: 'table',
+          content: [
+            { type: 'tableRow', content: [cell('tableCell', 'INV-1041'), cell('tableCell', '500')] },
+            { type: 'tableRow', content: [cell('tableCell', 'INV-1077'), cell('tableCell', '300')] },
+          ],
+        },
+      ],
+    };
+    const markdown = docToMarkdown(doc);
+    expect(markdown.startsWith('<!-- no-header-row -->\n| INV-1041 |')).toBe(true);
+    const rows = markdownToDoc(markdown).content![0]!.content!;
+    expect(rows.map((r) => r.content!.map((c) => c.type))).toEqual([
+      ['tableCell', 'tableCell'],
+      ['tableCell', 'tableCell'],
+    ]);
+    // stable: a second save is byte-identical, no comment pile-up
+    expect(docToMarkdown(markdownToDoc(markdown))).toBe(markdown);
+    // a plain markdown table from another app still gets its header row
+    const plain = markdownToDoc('| a | b |\n| --- | --- |\n| c | d |').content![0]!.content!;
+    expect(plain[0]!.content!.map((c) => c.type)).toEqual(['tableHeader', 'tableHeader']);
+    expect(docToMarkdown({ type: 'doc', content: [{ type: 'table', content: plain }] })).not.toContain(
+      'no-header-row',
+    );
+  });
+
+  it('keeps header column on while header row is off, and vice versa', () => {
+    const cell = (type: string, value: string): DocNode => ({ type, content: [p(text(value))] });
+    const colOnly: DocNode = {
+      type: 'doc',
+      content: [
+        {
+          type: 'table',
+          content: [
+            { type: 'tableRow', content: [cell('tableHeader', 'Ada'), cell('tableCell', '36')] },
+            { type: 'tableRow', content: [cell('tableHeader', 'Bo'), cell('tableCell', '41')] },
+          ],
+        },
+      ],
+    };
+    const markdown = docToMarkdown(colOnly);
+    expect(markdown).toContain('<!-- header-column -->');
+    expect(markdown).toContain('<!-- no-header-row -->');
+    const rows = markdownToDoc(markdown).content![0]!.content!;
+    expect(rows.map((r) => r.content!.map((c) => c.type))).toEqual([
+      ['tableHeader', 'tableCell'],
+      ['tableHeader', 'tableCell'],
+    ]);
+    expect(docToMarkdown(markdownToDoc(markdown))).toBe(markdown);
+  });
+
   it('keeps lists and pictures inside table cells through a save and load', () => {
     const item = (type: string, value: string, ...rest: DocNode[]): DocNode => ({
       type,

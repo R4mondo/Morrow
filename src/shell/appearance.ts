@@ -335,11 +335,50 @@ export function focusShortcutAction(e: KeyEventLike, focus: boolean): 'toggle' |
   return null;
 }
 
+// --- document zoom (2026-12-22 habit fix) ---------------------------------
+//
+// Word/Obsidian habit: pinch or ⌘/Ctrl+scroll over the document zooms
+// the reading size, the status bar shows − / % / +. The zoomed value is
+// the Aa font size itself (--whoop-font-size), one source: Aa, wheel and
+// status bar can never disagree. 100% = the 18px Chambers default.
+// ⌘+ / ⌘− stay the desktop window zoom (tauri bridge), Aa no longer
+// claims them.
+
+/** Reading size as a zoom percent: 18px = 100%. */
+export function docZoomPercent(fontSize: number): number {
+  return Math.round((clampTypography({ fontSize }).fontSize / DEFAULT_TYPOGRAPHY.fontSize) * 100);
+}
+
+/** Font size for a zoom percent, clamped to the typography limits. */
+export function fontSizeForDocZoom(percent: number): number {
+  const px = (percent / 100) * DEFAULT_TYPOGRAPHY.fontSize;
+  return clampTypography({ fontSize: px }).fontSize;
+}
+
+/**
+ * One ctrl/meta+wheel event folded into font-size steps. Mouse notches
+ * arrive as |deltaY|≈100, trackpad pinch as a trickle of small deltas;
+ * both accumulate against a 50-unit step, the remainder carries over.
+ * deltaMode: 0 pixel, 1 line, 2 page (WheelEvent spec).
+ */
+export function wheelZoomSteps(
+  accumulated: number,
+  deltaY: number,
+  deltaMode: number,
+): { steps: number; remainder: number } {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return { steps: 0, remainder: accumulated };
+  const scale = deltaMode === 1 ? 20 : deltaMode === 2 ? 400 : 1;
+  const total = accumulated - deltaY * scale;
+  const steps = Math.trunc(total / 50);
+  return { steps, remainder: total - steps * 50 };
+}
+
 /** Human-readable shortcut labels for Settings / tooltips (icon-first UI). */
 export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '⌘K', action: 'Search the case' },
   { keys: '⌘⇧F', action: 'Focus workspace (hide both rails)' },
   { keys: 'Esc', action: 'Leave focus workspace' },
-  { keys: '⌘+ / ⌘−', action: 'Reading size up / down (in Aa)' },
+  { keys: '⌘/Ctrl + scroll', action: 'Reading size (over the document)' },
+  { keys: '⌘+ / ⌘−', action: 'Window zoom (desktop app)' },
 ];
 

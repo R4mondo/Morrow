@@ -353,6 +353,10 @@ export function toggleLevel(value: unknown): 1 | 2 | 3 | 4 | 5 | 6 | null {
 }
 
 export const HEADER_COLUMN = '<!-- header-column -->';
+// markdown tables always carry a header row (the --- line); a table whose
+// header row was toggled off keeps that state in a comment above it, the
+// same trick as the header column, so save/reopen does not revive it
+export const NO_HEADER_ROW = '<!-- no-header-row -->';
 // a table's column widths in pixels, a comment above it like the header column, other apps leave it out
 export const COLUMN_WIDTHS = (widths: number[]) => `<!-- column-widths: ${widths.join(' ')} -->`;
 export const COLUMN_WIDTHS_PATTERN = /^<!--\s*column-widths:\s*([\d ]+?)\s*-->$/;
@@ -478,6 +482,12 @@ function table(node: DocNode, options: SerializeOptions): string {
   // with a header cell when it is on
   const later = grid.slice(1).filter((row) => row[0]);
   const headerColumn = later.length > 0 && later.every((row) => row[0]?.type === 'tableHeader');
+  // header row off: no first-row cell is a header cell. With a header
+  // column on, the corner cell is a header either way, so it does not
+  // count; the rest of the row decides
+  const firstRowCells = (grid[0] ?? []).filter(Boolean) as DocNode[];
+  const rowCells = headerColumn ? firstRowCells.slice(1) : firstRowCells;
+  const noHeaderRow = rowCells.length > 0 && rowCells.every((cell) => cell.type !== 'tableHeader');
   // the widths columns were dragged to, by the first row's cells, 0 for one left to fit. a merged cell
   // holds one width for each column it covers
   const widths: number[] = [];
@@ -490,7 +500,13 @@ function table(node: DocNode, options: SerializeOptions): string {
   }
   const sized = widths.some((width) => width > 0) ? [COLUMN_WIDTHS(widths)] : [];
   const merged = spans.length > 0 ? [MERGED_CELLS(spans)] : [];
-  return [...(headerColumn ? [HEADER_COLUMN] : []), ...sized, ...merged, ...lines].join('\n');
+  return [
+    ...(headerColumn ? [HEADER_COLUMN] : []),
+    ...(noHeaderRow ? [NO_HEADER_ROW] : []),
+    ...sized,
+    ...merged,
+    ...lines,
+  ].join('\n');
 }
 
 export function wikiLink(node: DocNode, options: SerializeOptions, inTable = false): string {

@@ -667,3 +667,20 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:0px
 html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek .whoop-rail-top{padding-left:74px}
 html[data-desktop="darwin"] .whoop-rail.collapsed .whoop-rail-top{padding-top:30px;width:100%;align-items:center}
 html[data-desktop="darwin"] .whoop-rail.collapsed::before{width:80px;height:38px}
+
+/* =====================================================================
+   2026-12-22 habit fix: vault/name selector leaves the traffic-light
+   row for the rail foot above Settings (Obsidian vault switcher).
+   The light row keeps logo + collapse only; the switcher menu anchors
+   by bottom and opens upward (Shell.tsx toggleVaultMenu). Collapsed
+   rail: icon-only switcher in the same foot slot.
+   ===================================================================== */
+.whoop .whoop-vault-foot{margin-top:auto;flex:none;padding-top:6px}
+.whoop .whoop-vault-foot .whoop-vault-btn{margin:0;padding:7px 10px;border-radius:8px}
+.whoop .whoop-vault-foot--icon{display:flex;justify-content:center}
+.whoop .whoop-vault-btn--icon{width:34px;height:34px;justify-content:center;padding:0}
+.whoop .whoop-nav-settings{margin-top:2px}
+.whoop>.whoop-vault-menu{max-height:min(70vh,520px);overflow:auto}
+/* the foot-anchored menu sets inline bottom; the old top:calc(100%+8px)
+   from polish-nav must not fight it (top+bottom stretched it off-screen) */
+.whoop>.whoop-vault-menu{top:auto}

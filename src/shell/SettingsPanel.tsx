@@ -488,7 +488,10 @@ export interface AaPopoverProps {
 /**
  * Top-bar Aa capsule (Obsidian/Word-style). Sliders apply live through
  * onChange; the shell writes CSS variables, so the document behind the
- * popover reflows as you drag. ⌘+ / ⌘− adjust size while it is open.
+ * popover reflows as you drag. ⌘+ / ⌘− are NOT claimed here: they stay
+ * the desktop window zoom (2026-12-22 habit fix — the popover used to
+ * swallow them as ±1px, which read as zoom being broken). Reading size
+ * zooms via ⌘/Ctrl+scroll over the document and the status bar −/%/+.
  */
 export function AaPopover({ typography, onChange }: AaPopoverProps) {
   const [open, setOpen] = useState(false);
@@ -531,11 +534,6 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
-      if ((e.metaKey || e.ctrlKey) && (e.key === '+' || e.key === '=' || e.key === '-')) {
-        e.preventDefault();
-        const delta = e.key === '-' ? -1 : 1;
-        onChange(clampTypography({ ...t, fontSize: t.fontSize + delta }));
-      }
     };
     document.addEventListener('mousedown', onDoc);
     window.addEventListener('keydown', onKey);
@@ -563,7 +561,7 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
           <div className="ap-pop-head">
             <Type size={15} aria-hidden /> Typography
             <span className="ap-spacer" />
-            <span className="ap-kbd">⌘+ / ⌘−</span>
+            <span className="ap-kbd">{t.fontSize}px</span>
             <button className="ap-icon-btn" aria-label="Close typography" title="Close" onClick={() => setOpen(false)}>
               <X size={15} aria-hidden />
             </button>
