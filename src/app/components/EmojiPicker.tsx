@@ -372,8 +372,16 @@ function MineGrid({ current, onPick }: { current: string | null; onPick: (icon: 
   const add = async () => {
     const files = await pickFiles('image/png,image/jpeg,image/gif,image/webp,image/svg+xml', true);
     let added = 0;
-    for (const file of files) if (await addCustomEmoji(file)) added++;
-    if (added < files.length) toast(t('emoji.mineTooLarge'), { tone: 'error' });
+    let blocked: string | null = null;
+    for (const file of files) {
+      try {
+        if (await addCustomEmoji(file)) added++;
+      } catch (error) {
+        blocked = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (blocked) toast(blocked, { tone: 'error' });
+    else if (added < files.length) toast(t('emoji.mineTooLarge'), { tone: 'error' });
   };
   return (
     <>

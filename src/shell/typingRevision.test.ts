@@ -82,15 +82,19 @@ describe('typing state reducer', () => {
     expect(out.event).toBeNull();
   });
 
-  it('continued typing coalesces into one revision against the original base', () => {
+  it('continued typing coalesces against the original base; a disjoint append is its own revision', () => {
+    // patrol 1652 (S8 P2 disjoint coalesce): appending a sentence at
+    // the end is disjoint from the first edit — it no longer merges
+    // into one span swallowing the unchanged middle, and its
+    // creation logs. Original/final readings are unchanged.
     const step1 = BASE.replace('requested', 'allegedly requested');
     const step2 = `${step1} The Tribunal notes it.`;
     const a = applyTypingToState(fresh, BASE, step1, { author: 'You', ts: TS, baseVersion: 7 });
     const b = applyTypingToState(a.state, step1, step2, { author: 'You', ts: TS, baseVersion: 8 });
-    expect(parseRevisions(b.state.marked!)).toHaveLength(1);
+    expect(parseRevisions(b.state.marked!)).toHaveLength(2);
     expect(plainText(b.state.marked!, 'original')).toBe(BASE);
     expect(plainText(b.state.marked!, 'final')).toBe(step2);
-    expect(b.event).toBeNull(); // coalesced update does not re-log creation
+    expect(b.event?.kind).toBe('revision.created');
     // typing back to the original clears the pending revision
     const c = applyTypingToState(b.state, step2, BASE, { author: 'You', ts: TS, baseVersion: 9 });
     expect(c.state.pending).toBeNull();

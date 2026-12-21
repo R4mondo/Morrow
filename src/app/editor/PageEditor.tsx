@@ -15,7 +15,7 @@ import { newId } from '../platform/files';
 import { updateDatabase } from '../components/database/data';
 import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle, foldText, pageIdByTitle, resolveLinkTarget } from '../../core/search';
-import { ancestorsOf, isEffectivelyTrashed } from '../../core/tree';
+import { ancestorsOf, isEffectivelyTrashed, visibleTitleOf } from '../../core/tree';
 import { dateKey, parseDateKey } from '../../core/daily';
 import {
   Bell,
@@ -162,9 +162,11 @@ function embedHtml(id: PageId, hostId: PageId, anchor: string | null): string | 
   const html = docToHtml(doc, {
     href: (target) => (state.pages[target] ? `#/page/${target}` : null),
     assetPath: (fileId) => getSession().fileUrl(fileId) ?? '',
-    titleOf: (target) => (state.pages[target] ? displayTitle(state.pages[target]) : null),
+    // patrol 1652: embed html prints with the host page — concealed
+    // targets mask here as in exports, alias stays author text
+    titleOf: (target) => visibleTitleOf(state.pages, target, getSession().unreadable),
     renderMath: (latex, display) =>
-      katex.renderToString(latex, { throwOnError: false, displayMode: display }),
+      katex.renderToString(latex, { throwOnError: false, displayMode: display, trust: false }),
   });
   byAnchor.set(anchor ?? '', html);
   return html;

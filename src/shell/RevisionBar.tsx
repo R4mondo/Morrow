@@ -289,7 +289,7 @@ export function RevisionBar({
                 <div className="tc-meta">
                   <span className="tc-dot" style={{ background: color.fg }} aria-hidden />
                   <span className="tc-author">{authorLabel(rev.author)}</span>
-                  {rev.source === 'ai' && <span className="tc-badge">AI suggestion</span>}
+                  {rev.source === 'ai' && <span className="tc-badge">AI suggestion (unverified)</span>}
                   <span>{KIND_LABEL[rev.kind]}</span>
                   {when && <span>· {when}</span>}
                 </div>

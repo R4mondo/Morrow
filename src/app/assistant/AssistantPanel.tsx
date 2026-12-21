@@ -47,7 +47,7 @@ function renderMarkdown(markdown: string): string {
     assetPath: () => '',
     titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
     renderMath: (latex, display) =>
-      katex.renderToString(latex, { throwOnError: false, displayMode: display }),
+      katex.renderToString(latex, { throwOnError: false, displayMode: display, trust: false }),
   });
 }
 

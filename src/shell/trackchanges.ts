@@ -205,6 +205,18 @@ function serializeMeta(meta: Meta): string {
   return pairs.length ? `[${pairs.join(';')}]` : '';
 }
 
+/** One revision as marked text (del half then ins half, same meta). */
+export function serializeRevision(
+  deleted: string | undefined,
+  inserted: string | undefined,
+  meta: Meta,
+): string {
+  return (
+    (deleted ? markup('del', deleted, meta) : '') +
+    (inserted ? markup('ins', inserted, meta) : '')
+  );
+}
+
 function markup(kind: 'del' | 'ins', content: string, meta: Meta): string {
   const open = kind === 'del' ? '{--' : '{++';
   const close = kind === 'del' ? '--}' : '++}';
@@ -951,6 +963,84 @@ export function applyPlainTextChangeToDoc(
   }
   const oldSpan = basePlain.slice(prefix, basePlain.length - suffix);
   const newSpan = nextPlain.slice(prefix, nextPlain.length - suffix);
+
+  // Patrol 1652 (S8 P2): a whole-paragraph deletion/insertion spans
+  // the block separator, so no single text node carries it and the
+  // text-node path below refused forever — Reject of a deleted
+  // paragraph could never write back. When the changed lines align
+  // to whole top-level blocks, splice blocks instead: removed lines
+  // drop their blocks, inserted lines land as paragraph blocks (the
+  // deleted block's own type — heading/list — is not in the plain
+  // text and cannot be recovered here; its words come back).
+  // Positional, not searched: the doc's block lines must reproduce
+  // basePlain exactly or this refuses like the path below.
+  if (oldSpan.includes('\n') || newSpan.includes('\n') || !basePlain || !nextPlain) {
+    const blockLines = (block: DocNode): string[] => {
+      const parts: string[] = [];
+      const walkBlock = (n: DocNode) => {
+        if (n.text) parts.push(n.text);
+        if (n.type === 'paragraph' || n.type === 'heading' || n.type === 'listItem')
+          parts.push('\n');
+        n.content?.forEach(walkBlock);
+      };
+      walkBlock(block);
+      return plainText(parts.join('')).replace(/\n{3,}/g, '\n\n').trim().split('\n');
+    };
+    const blocks = doc.content ?? [];
+    const perBlock = blocks.map(blockLines);
+    const flat = perBlock.flat();
+    const baseLines = basePlain ? basePlain.split('\n') : [];
+    const nextLines = nextPlain ? nextPlain.split('\n') : [];
+    // an empty doc / single empty paragraph reads as no lines
+    const flatIsBase =
+      flat.length === baseLines.length && flat.every((line, i) => line === baseLines[i]);
+    const emptyBase = baseLines.length === 0 && flat.every((line) => line === '');
+    if (flatIsBase || emptyBase) {
+      let head = 0;
+      while (
+        head < baseLines.length &&
+        head < nextLines.length &&
+        baseLines[head] === nextLines[head]
+      )
+        head++;
+      let tail = 0;
+      while (
+        tail < baseLines.length - head &&
+        tail < nextLines.length - head &&
+        baseLines[baseLines.length - 1 - tail] === nextLines[nextLines.length - 1 - tail]
+      )
+        tail++;
+      const removedEnd = baseLines.length - tail;
+      const insertedLines = nextLines.slice(head, nextLines.length - tail);
+      // line index -> block index at each block boundary
+      const boundary = new Map<number, number>();
+      let at = 0;
+      perBlock.forEach((lines, i) => {
+        boundary.set(at, i);
+        at += lines.length;
+      });
+      boundary.set(at, blocks.length);
+      const fromBlock = emptyBase ? 0 : boundary.get(head);
+      const toBlock = emptyBase ? blocks.length : boundary.get(removedEnd);
+      if (fromBlock !== undefined && toBlock !== undefined) {
+        const clone: DocNode = JSON.parse(JSON.stringify(doc)) as DocNode;
+        const kept = clone.content ?? [];
+        const insertedBlocks: DocNode[] = insertedLines.map((line) => ({
+          type: 'paragraph',
+          content: line ? [{ type: 'text', text: line }] : [],
+        }));
+        clone.content = [
+          ...kept.slice(0, fromBlock),
+          ...insertedBlocks,
+          ...kept.slice(toBlock),
+        ];
+        if (clone.content.length === 0)
+          clone.content = [{ type: 'paragraph', content: [] }];
+        return clone;
+      }
+    }
+    if (!basePlain || !nextPlain) return null;
+  }
 
   // What to find in a text node, and what to put in its place. A pure
   // insertion (the common AI-suggestion shape: words added before an

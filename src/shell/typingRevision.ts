@@ -5,14 +5,26 @@
 // committed prev/next plain text; it decides the new pending state.
 // - Track changes off: typing lands directly, no revision, no event.
 // - Track on, nothing pending: the diff becomes one user revision.
-// - Track on, user revision pending: continued typing coalesces —
-//   re-diff from the ORIGINAL base to the latest text, so a typing
-//   session is one Accept/Reject decision, and typing back to the
-//   original clears it. Coalesced updates do not re-log creation.
+// - Track on, user revision pending: continued typing at the same
+//   spot coalesces into that revision; a disjoint edit elsewhere
+//   becomes its own revision (patrol 1652 S8 P2 — one re-diff span
+//   swallowed the unchanged middle into a single del/ins, so Reject
+//   rolled back both edits and the margin note showed untouched
+//   wording as deleted). Typing back to the original clears it.
+//   Coalesced updates do not re-log creation; a new disjoint
+//   revision logs its own.
 // - AI revision pending: typing does not create/overwrite (single
 //   slot); the generic edit disclosure line still records the edit.
 
-import { parseRevisions, plainText, revisionFromTextChange } from './trackchanges';
+import {
+  authorLabel,
+  escapeRevisionText,
+  parseRevisions,
+  parseSegments,
+  plainText,
+  revisionFromTextChange,
+  serializeRevision,
+} from './trackchanges';
 import type { RevisionEvent } from './trackchanges';
 import { hashText } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
@@ -46,6 +58,10 @@ export function applyTypingToState(
       ? { state: { marked: null, pending: null, tracking: state.tracking }, event: null }
       : { state, event: null };
   }
+  if (coalescing) {
+    const disjoint = applyDisjointTyping(state, prevText, nextText, base, opts);
+    if (disjoint) return disjoint;
+  }
   const r = revisionFromTextChange(base, nextText, opts.author, {
     id: coalescing ? state.pending!.revisionIds[0] : undefined,
     ts: coalescing ? state.pending!.suggestedAt : opts.ts,
@@ -70,6 +86,245 @@ export function applyTypingToState(
       tracking: state.tracking,
     },
     event: coalescing ? null : r.event,
+  };
+}
+
+type TypingUnit =
+  | { kind: 'plain'; text: string }
+  | {
+      kind: 'rev';
+      id: string;
+      deleted?: string;
+      inserted?: string;
+      author?: string;
+      ts?: string;
+      note?: string;
+    };
+
+/**
+ * Patrol 1652 (S8 P2 disjoint coalesce): apply one typing commit to
+ * the pending marked text unit by unit. An edit inside one revision's
+ * inserted half updates that revision; an edit inside unchanged text
+ * becomes a new revision beside the old ones. Anything spanning
+ * units (or foreign revisions the pending record does not own)
+ * returns null and the caller falls back to the single-span re-diff.
+ */
+function applyDisjointTyping(
+  state: DocRevisionState,
+  prevText: string,
+  nextText: string,
+  base: string,
+  opts: { author: string; ts: string; baseVersion: number },
+): TypingOutcome | null {
+  const pending = state.pending!;
+  const marked = state.marked!;
+  const owned = new Set(pending.revisionIds);
+  const existing = parseRevisions(marked);
+  if (existing.length !== owned.size || existing.some((rev) => !owned.has(rev.id))) return null;
+
+  const units: TypingUnit[] = [];
+  const segments = parseSegments(marked);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg.type === 'plain') {
+      units.push({ kind: 'plain', text: seg.text });
+      continue;
+    }
+    const next = segments[i + 1];
+    const paired =
+      next !== undefined &&
+      next.type !== 'plain' &&
+      next.type !== seg.type &&
+      seg.revisionId !== '' &&
+      next.revisionId === seg.revisionId &&
+      next.start === seg.end;
+    const del = seg.type === 'del' ? seg : paired && next.type === 'del' ? next : undefined;
+    const ins = seg.type === 'ins' ? seg : paired && next.type === 'ins' ? next : undefined;
+    units.push({
+      kind: 'rev',
+      id: seg.revisionId,
+      deleted: del?.text,
+      inserted: ins?.text,
+      author: seg.author,
+      ts: seg.ts,
+      note: seg.note,
+    });
+    if (paired) i++;
+  }
+
+  // the commit's own diff in final-text coordinates
+  let p = 0;
+  const maxP = Math.min(prevText.length, nextText.length);
+  while (p < maxP && prevText[p] === nextText[p]) p++;
+  let suffix = 0;
+  while (
+    suffix < prevText.length - p &&
+    suffix < nextText.length - p &&
+    prevText[prevText.length - 1 - suffix] === nextText[nextText.length - 1 - suffix]
+  )
+    suffix++;
+  let q = prevText.length - suffix;
+  let deletedEdit = prevText.slice(p, q);
+  let insertedEdit = nextText.slice(p, nextText.length - suffix);
+  if (!deletedEdit && !insertedEdit) return null;
+  // a pure insertion/deletion diff is position-ambiguous where the
+  // typed text repeats the preceding characters ("must pay" ->
+  // "must promptly pay" diffs inside "pay"); take the leftmost
+  // position so continuation typing attributes to the revision it
+  // continues instead of spawning a disjoint one two characters on
+  while (
+    p > 0 &&
+    ((insertedEdit && !deletedEdit && prevText[p - 1] === insertedEdit[insertedEdit.length - 1]) ||
+      (deletedEdit && !insertedEdit && prevText[p - 1] === deletedEdit[deletedEdit.length - 1]))
+  ) {
+    if (insertedEdit)
+      insertedEdit = prevText[p - 1]! + insertedEdit.slice(0, -1);
+    else deletedEdit = prevText[p - 1]! + deletedEdit.slice(0, -1);
+    p--;
+    q--;
+  }
+
+  // final-text range of each unit
+  const ranges: { start: number; end: number }[] = [];
+  let at = 0;
+  for (const unit of units) {
+    const length = unit.kind === 'plain' ? unit.text.length : (unit.inserted ?? '').length;
+    ranges.push({ start: at, end: at + length });
+    at += length;
+  }
+  if (at !== prevText.length) return null;
+
+  let event: RevisionEvent | null = null;
+  const applyToRev = (index: number): boolean => {
+    const unit = units[index]!;
+    if (unit.kind !== 'rev') return false;
+    const range = ranges[index]!;
+    const ins = unit.inserted ?? '';
+    const nextIns = ins.slice(0, p - range.start) + insertedEdit + ins.slice(q - range.start);
+    if (nextIns === (unit.deleted ?? '')) {
+      units[index] = { kind: 'plain', text: unit.deleted ?? '' };
+    } else {
+      unit.inserted = nextIns || undefined;
+    }
+    return true;
+  };
+  const applyToPlain = (index: number): boolean => {
+    const unit = units[index]!;
+    if (unit.kind !== 'plain') return false;
+    const range = ranges[index]!;
+    let id = `u${Date.parse(opts.ts).toString(36)}${units.length.toString(36)}`;
+    while (owned.has(id)) id += 'x';
+    const before = unit.text.slice(0, p - range.start);
+    const after = unit.text.slice(q - range.start);
+    units.splice(
+      index,
+      1,
+      ...(before ? [{ kind: 'plain', text: before } as TypingUnit] : []),
+      {
+        kind: 'rev',
+        id,
+        deleted: deletedEdit || undefined,
+        inserted: insertedEdit || undefined,
+        author: opts.author,
+        ts: opts.ts,
+      } as TypingUnit,
+      ...(after ? [{ kind: 'plain', text: after } as TypingUnit] : []),
+    );
+    const snip = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
+    event = {
+      kind: 'revision.created',
+      actor: 'user',
+      summary: `Revision by ${authorLabel(opts.author)}: "${snip(deletedEdit)}" -> "${snip(insertedEdit)}"`,
+      revisionIds: [id],
+      author: opts.author,
+      ts: opts.ts,
+    };
+    return true;
+  };
+
+  let applied = false;
+  if (!deletedEdit) {
+    // pure insertion: continuation of the revision whose inserted
+    // half it lands in/at the end of, else a new revision in plain
+    // text, else typing into a deletion point revives it as replace
+    const insAt = units.findIndex(
+      (unit, i) =>
+        unit.kind === 'rev' &&
+        unit.inserted &&
+        ranges[i]!.start < p &&
+        p <= ranges[i]!.end,
+    );
+    const insStart = units.findIndex(
+      (unit, i) => unit.kind === 'rev' && unit.inserted && ranges[i]!.start === p,
+    );
+    const plainAt = units.findIndex(
+      (unit, i) => unit.kind === 'plain' && ranges[i]!.start <= p && p <= ranges[i]!.end,
+    );
+    const delAt = units.findIndex(
+      (unit, i) =>
+        unit.kind === 'rev' && !unit.inserted && ranges[i]!.start === p,
+    );
+    if (insAt !== -1) applied = applyToRev(insAt);
+    else if (plainAt !== -1 && (insStart === -1 || ranges[plainAt]!.start < p))
+      applied = applyToPlain(plainAt);
+    else if (insStart !== -1) applied = applyToRev(insStart);
+    else if (plainAt !== -1) applied = applyToPlain(plainAt);
+    else if (delAt !== -1) applied = applyToRev(delAt);
+  } else {
+    const touched = units
+      .map((unit, i) => ({ unit, range: ranges[i]! }))
+      .filter(({ range }) =>
+        range.start === range.end
+          ? p < range.start && range.start < q
+          : range.start < q && p < range.end,
+      );
+    if (touched.length === 1) {
+      const index = units.indexOf(touched[0]!.unit);
+      const range = touched[0]!.range;
+      if (range.start <= p && q <= range.end)
+        applied =
+          touched[0]!.unit.kind === 'rev' ? applyToRev(index) : applyToPlain(index);
+    }
+  }
+  if (!applied) return null;
+
+  let nextMarked = '';
+  units.forEach((unit, i) => {
+    if (unit.kind === 'plain') {
+      nextMarked += escapeRevisionText(unit.text);
+      if (unit.text.endsWith('\\') && units[i + 1]?.kind === 'rev') nextMarked += '\\';
+    } else {
+      nextMarked += serializeRevision(unit.deleted, unit.inserted, {
+        id: unit.id,
+        author: unit.author,
+        ts: unit.ts,
+        source: 'user',
+        note: unit.note,
+      });
+    }
+  });
+  if (
+    plainText(nextMarked, 'final') !== nextText ||
+    plainText(nextMarked, 'original') !== base
+  )
+    return null;
+  const revs = parseRevisions(nextMarked);
+  if (revs.length === 0)
+    return { state: { marked: null, pending: null, tracking: state.tracking }, event: null };
+  return {
+    state: {
+      marked: nextMarked,
+      pending: {
+        ...pending,
+        revisionIds: revs.map((rev) => rev.id),
+        baseHash: hashText(base),
+        from: revs.map((rev) => rev.deleted ?? '').join(''),
+        to: revs.map((rev) => rev.inserted ?? '').join(''),
+        vaultHash: hashText(nextText),
+      },
+      tracking: state.tracking,
+    },
+    event,
   };
 }
 

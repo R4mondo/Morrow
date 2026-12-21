@@ -187,7 +187,12 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     case 'table':
       return table(node, options);
     case 'image': {
-      const alt = String(node.attrs?.alt ?? '').replace(/[[\]]/g, '');
+      // patrol 1652 (export uncertain): alt rides inside ![...](src)
+      // — brackets were stripped but raw HTML / newlines in alt are
+      // live in some renderers' alt parsing; safe export makes the
+      // whole alt inert attribute text
+      const rawAlt = String(node.attrs?.alt ?? '').replace(/[[\]]/g, '');
+      const alt = options.safeExport ? inertAttr(rawAlt) : rawAlt;
       const target =
         typeof node.attrs?.fileId === 'string' ? options.filePath?.(node.attrs.fileId) : undefined;
       const rawSrc = target ?? (typeof node.attrs?.src === 'string' ? node.attrs.src : null);
@@ -197,10 +202,11 @@ function block(node: DocNode, options: SerializeOptions): string | null {
       const width = imageWidth(node.attrs?.width);
       const label = width ? `${alt}|${width}` : alt;
       // the caption is the picture's title, which other markdown apps show too
-      const caption = String(node.attrs?.caption ?? '')
+      const rawCaption = String(node.attrs?.caption ?? '')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/["\\]/g, '\\$&');
+      const caption = options.safeExport ? inertAttr(rawCaption) : rawCaption;
       return src
         ? `![${label}](${target ? formatFileHref(src) : formatHref(src)}${caption ? ` "${caption}"` : ''})`
         : `*[image${alt ? `: ${alt}` : ''}]*`;
@@ -504,7 +510,14 @@ export function wikiLink(node: DocNode, options: SerializeOptions, inTable = fal
       ? `${inTable ? '\\|' : '|'}${options.safeExport ? inertAttr(node.attrs.alias) : node.attrs.alias}`
       : '';
   const embed = node.attrs?.embed === true ? '!' : '';
-  return `${embed}[[${target.replace(/[[\]|]/g, '')}${anchor}${alias.replace(/[[\]]/g, '')}]]`;
+  // patrol 1652 (export uncertain): the target was only stripped of
+  // brackets/bar — a stored target carrying newlines broke out of
+  // [[...]] and the rest rendered as live markdown (tracking image,
+  // injected heading). Safe export makes it inert like anchor/alias.
+  const safeTarget = options.safeExport
+    ? inertAttr(target)
+    : target.replace(/[[\]|]/g, '');
+  return `${embed}[[${safeTarget}${anchor}${alias.replace(/[[\]]/g, '')}]]`;
 }
 
 function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): string {

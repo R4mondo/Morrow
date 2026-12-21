@@ -27,6 +27,14 @@ export interface RecordedSaveDeps {
    * path — automatic backup — passes 'failed' (口径5, kimi26).
    */
   failureWord?: string;
+  /**
+   * Patrol 1652: decoration-only imports (custom emoji) may run
+   * before/without a workspace session — no session means no log to
+   * record into and must not block the feature. A session whose log
+   * is broken still fails closed; only the absent-session case is
+   * optional.
+   */
+  optionalLog?: boolean;
   /** overrides for the two user notices, when "export" is the wrong noun */
   notices?: {
     blocked?: (error: unknown) => string;
@@ -112,7 +120,13 @@ export async function recordedImport(
   run: () => Promise<string | null>,
   deps: RecordedSaveDeps = {},
 ): Promise<string | null> {
-  const log = deps.log ?? morrowLog();
+  let log: DisclosureLog;
+  try {
+    log = deps.log ?? morrowLog();
+  } catch (error) {
+    if (deps.optionalLog && !deps.log) return run();
+    throw error;
+  }
   const notify = deps.notify ?? ((message: string) => toast(message, { tone: 'error' }));
   try {
     await log.append('user', 'import', `Import started (Morrow): ${label} (source names withheld)`);

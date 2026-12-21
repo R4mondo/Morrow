@@ -267,14 +267,14 @@ const InlineMathDollar = Extension.create({
 export function mathExtensions() {
   return [
     InlineMath.configure({
-      katexOptions: { throwOnError: false, strict: false, output: 'html' },
+      katexOptions: { throwOnError: false, strict: false, output: 'html', trust: false },
       onClick: (node, pos) => {
         const view = currentView(node);
         if (view) editMath(view, node, pos);
       },
     }),
     BlockMath.configure({
-      katexOptions: { throwOnError: false, displayMode: true, strict: false, output: 'html' },
+      katexOptions: { throwOnError: false, displayMode: true, strict: false, output: 'html', trust: false },
       onClick: (node, pos) => {
         const view = currentView(node);
         if (view) editMath(view, node, pos);

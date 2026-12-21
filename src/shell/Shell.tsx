@@ -480,7 +480,10 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
     // a planning/read error is never blamed on the editor flush
     const outcome = planAiSuggestion({
       state,
-      candidates: REVISION_CANDIDATES,
+      // patrol 1652 (S8 P2): the candidates are hardcoded Aldermere
+      // demo wording — in a real vault they must not pose as an AI
+      // check (or fire on a coincidental phrase)
+      candidates: synthetic ? REVISION_CANDIDATES : [],
       flush: commitEditors,
       readState: () => stateRef.current,
       readDocText: () => docText(getState().docs[page.id]),
@@ -787,7 +790,12 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
           <div key={rev.id} className="whoop-margin-note" style={{ top: tops[i] ?? 120 }}>
             <button className="whoop-margin-meta" aria-expanded={openRev === rev.id}
               onClick={() => setOpenRev(openRev === rev.id ? null : rev.id)}>
-              {authorLabel(rev.author)}{rev.source === 'ai' ? ' · AI' : ''}
+              {authorLabel(rev.author)}
+              {state?.pending?.origin === 'ai'
+                ? ' · AI'
+                : rev.source === 'ai'
+                  ? ' · AI (unverified)'
+                  : ''}
             </button>
             <div className="whoop-margin-body">
               {rev.deleted !== undefined && <del>{rev.deleted}</del>}
@@ -839,10 +847,12 @@ function DocRevisions({ page, text, headings, synthetic, onEvent, onResolveText,
         </button>
         <span className="whoop-top-spacer" />
         {synthetic && <span>Synthetic demo</span>}
-        <button className="whoop-status-btn" onClick={suggest} disabled={!state}
-          title="AI checks attribution wording and proposes a tracked revision">
-          AI · Check attribution
-        </button>
+        {synthetic && (
+          <button className="whoop-status-btn" onClick={suggest} disabled={!state}
+            title="AI checks attribution wording and proposes a tracked revision">
+            AI · Check attribution
+          </button>
+        )}
       </div>
     </>
   );

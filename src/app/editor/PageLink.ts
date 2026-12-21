@@ -176,6 +176,9 @@ export const PageLink = Node.create<PageLinkOptions>({
         }
         dom.href = id ? `#/page/${id}` : '#';
         dom.dataset.pageId = id ?? '';
+        // patrol 1652: print scrub keeps author alias, masks labels
+        if (alias) dom.dataset.alias = '1';
+        else delete dom.dataset.alias;
         const unresolved = id === null && target() !== '';
         dom.classList.toggle('is-unresolved', unresolved);
         dom.classList.toggle('is-missing', id === null && !unresolved);

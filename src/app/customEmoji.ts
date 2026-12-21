@@ -3,6 +3,7 @@
 // the short name that calls it up, so they sync with the vault
 import { useSyncExternalStore } from 'react';
 import { desktop } from './platform/desktop';
+import { recordedImport } from './platform/recordedSave';
 
 const FOLDER = '.morrow/emoji';
 const TYPES: Record<string, string> = {
@@ -116,6 +117,29 @@ export async function addCustomEmoji(file: File, wanted?: string): Promise<Custo
   if (!kind || file.size > MAX_EMOJI_BYTES || !desktop?.vault) return null;
   const base = emojiName(wanted ?? file.name) || 'emoji';
   const data = await file.arrayBuffer();
+  // patrol 1652: the picture enters the vault (.morrow/emoji, syncs
+  // with it) — recorded like every other import entrance, counts
+  // only, never the file name. No workspace session must not block
+  // a decoration; a broken disclosure log fails closed.
+  let stored: CustomEmoji | null = null;
+  await recordedImport(
+    'custom emoji import',
+    async () => {
+      stored = await storeCustomEmoji(base, kind, data);
+      return stored ? '1 emoji image stored' : null;
+    },
+    { optionalLog: true },
+  );
+  return stored;
+}
+
+async function storeCustomEmoji(
+  base: string,
+  kind: string,
+  data: ArrayBuffer,
+): Promise<CustomEmoji | null> {
+  if (!desktop?.vault) return null;
+  const vault = desktop.vault;
   let taken = await takenNames();
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? '' : `_${n}`;
@@ -124,7 +148,7 @@ export async function addCustomEmoji(file: File, wanted?: string): Promise<Custo
     const name = `${base.slice(0, 32 - suffix.length)}${suffix}`;
     if (taken.has(name)) continue;
     try {
-      await desktop.vault.createFile(`${FOLDER}/${name}.${kind}`, data);
+      await vault.createFile(`${FOLDER}/${name}.${kind}`, data);
     } catch (error) {
       // someone took the name between listing and creating: number past it, else fail
       taken = await takenNames();

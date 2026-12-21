@@ -69,6 +69,7 @@ import { commitEditors } from './editor/commits';
 import { storeFiles } from './platform/attachments';
 import { desktop } from './platform/desktop';
 import { newId, pickFiles, stamp } from './platform/files';
+import { scrubPrintPageLinks } from './platform/printScrub';
 import { recordedEgress, recordedImport, recordedSaveFile } from './platform/recordedSave';
 import type { RecordedSaveDeps } from './platform/recordedSave';
 import { getPreferences, setPreferences } from './platform/preferences';
@@ -1122,6 +1123,11 @@ export async function exportPagePdf(id: PageId): Promise<void> {
   root.spellcheck = false;
   for (const [element] of checked) element.spellcheck = false;
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // patrol 1652: print captures the live DOM — concealed pageLink
+  // labels mask for the print exactly as in every other export
+  const restorePrintLabels = scrubPrintPageLinks(document, (other) =>
+    visibleTitleOf(getState().pages, other, getSession().unreadable),
+  );
   try {
     // wave9: PDF print is egress too — intent line before the dialog
     let pdfPath = '';
@@ -1136,6 +1142,7 @@ export async function exportPagePdf(id: PageId): Promise<void> {
     if (saved) toast(t('toasts.pdfSaved', { filename: pdfPath.split(/[\\/]/).pop() ?? 'PDF' }));
     else if (pdfError) toast(t('toasts.pdfExportFailed', { error: pdfError }), { tone: 'error' });
   } finally {
+    restorePrintLabels();
     root.classList.remove('is-printing');
     delete root.dataset.printPane;
     root.spellcheck = spelling;

@@ -9,7 +9,7 @@ const FONTS = import.meta.glob('/node_modules/katex/dist/fonts/*.woff2', {
 }) as Record<string, () => Promise<string>>;
 
 export function renderMathHtml(latex: string, display: boolean): string {
-  return katex.renderToString(latex, { output: 'htmlAndMathml', displayMode: display, throwOnError: false });
+  return katex.renderToString(latex, { output: 'htmlAndMathml', displayMode: display, throwOnError: false, trust: false });
 }
 
 // the class katex itself puts on a formula, its display wrapper, or a formula that did not parse. a class

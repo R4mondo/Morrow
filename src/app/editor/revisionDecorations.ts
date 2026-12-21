@@ -31,14 +31,26 @@ interface RevisionDecorationState {
 
 export const revisionDecorationsKey = new PluginKey<RevisionDecorationState>('whoopRevisionDecorations');
 
-/** Concatenated text-node text plus the PM position of every char.
- *  This is the same text basis docText() diffs (text nodes only, no
- *  block separators), so an occurrence ordinal derived from marked
- *  text means the same thing here. */
+/** Text-node text plus the PM position of every char, with a block
+ *  separator between textblocks — the same basis docText() diffs
+ *  (paragraph/heading/listItem each end a line), so an occurrence
+ *  ordinal derived from marked text means the same thing here.
+ *  Patrol 1652 (S8 P2): without separators a needle could form
+ *  across a block boundary ("sh" + "all …") and steal the anchor
+ *  from the edited occurrence, or shift its ordinal. */
 function docTextWithPositions(doc: PMNode): { text: string; posAt: number[] } {
   let text = '';
   const posAt: number[] = [];
+  let blocks = 0;
   doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      if (blocks > 0) {
+        text += '\n';
+        posAt.push(pos);
+      }
+      blocks++;
+      return true;
+    }
     if (!node.isText) return true;
     const value = node.text ?? '';
     for (let i = 0; i < value.length; i++) posAt.push(pos + i);
