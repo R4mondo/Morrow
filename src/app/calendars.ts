@@ -143,22 +143,39 @@ export function removeCalendar(id: string): Promise<void> {
 export async function refreshCalendars(force = false): Promise<void> {
   await loadCalendars();
   if (!desktop?.fetchCalendar) return;
-  let changed = false;
-  const next = await Promise.all(
-    calendars.map(async (calendar) => {
-      if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS)) return calendar;
-      try {
-        const fetched = await desktop!.fetchCalendar!(calendar.url);
-        if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return calendar;
-        const events = parseIcs(fetched);
-        changed = true;
-        return { ...calendar, events, updatedAt: Date.now() };
-      } catch {
-        return calendar;
-      }
-    }),
+  const due = calendars.some(
+    (calendar) => calendar.url && (force || Date.now() - calendar.updatedAt >= REFRESH_MS),
   );
-  if (changed) await save(next);
+  if (!due) return;
+  // E2: the hourly auto-refresh is a network fetch + import with no
+  // user click; it records like the first subscription did. A broken
+  // disclosure log fetches nothing (fail-closed) and keeps old events.
+  try {
+    await recordedImport('calendar subscription refresh', async () => {
+      let refreshed = 0;
+      let total = 0;
+      const next = await Promise.all(
+        calendars.map(async (calendar) => {
+          if (!calendar.url || (!force && Date.now() - calendar.updatedAt < REFRESH_MS))
+            return calendar;
+          try {
+            const fetched = await desktop!.fetchCalendar!(calendar.url);
+            if (new TextEncoder().encode(fetched).length > MAX_ICS_BYTES) return calendar;
+            const events = parseIcs(fetched);
+            refreshed++;
+            total += events.length;
+            return { ...calendar, events, updatedAt: Date.now() };
+          } catch {
+            return calendar;
+          }
+        }),
+      );
+      if (refreshed > 0) await save(next);
+      return refreshed > 0 ? `${refreshed} calendars, ${total} events` : null;
+    });
+  } catch {
+    // intent line unwritable: nothing fetched, old events stay
+  }
 }
 
 // every event on each day, from all the calendars

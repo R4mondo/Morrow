@@ -125,7 +125,7 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     case 'bulletList':
       return listItems(node, () => '- ', options);
     case 'orderedList': {
-      const start = typeof node.attrs?.start === 'number' ? Math.max(0, Math.floor(node.attrs.start)) : 1;
+      const start = listStart(node.attrs?.start);
       return listItems(node, (index) => `${start + index}. `, options);
     }
     case 'taskList':
@@ -440,7 +440,7 @@ function cellBlock(node: DocNode, options: SerializeOptions): string {
 function listHtml(list: DocNode, options: SerializeOptions): string {
   const ordered = list.type === 'orderedList';
   const task = list.type === 'taskList';
-  const start = typeof list.attrs?.start === 'number' ? Math.max(0, Math.floor(list.attrs.start)) : 1;
+  const start = listStart(list.attrs?.start);
   const open = ordered
     ? `<ol${start !== 1 ? ` start="${start}"` : ''}>`
     : `<ul${task ? ' data-type="taskList"' : ''}>`;
@@ -565,10 +565,10 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
       closeTo(0);
       const latex = String(node.attrs?.latex ?? '').trim();
       if (options.safeExport && latex.includes('$')) {
-        // D3: same fence-break as block math, inline — degrade to a
-        // code span whose fence outruns any backtick run inside
-        const fence = '`'.repeat(longestRun(latex, '`') + 1);
-        out += `${pendingSpace}${fence}${latex.replace(/</g, '&lt;')}${fence}`;
+        // D3/E1: same fence-break as block math, inline — degrade via
+        // codeSpan, whose fence outruns any backtick run inside and
+        // pads edge backticks so they cannot merge with the fence
+        out += `${pendingSpace}${codeSpan(latex.replace(/</g, '&lt;'))}`;
       } else {
         out += `${pendingSpace}$${options.safeExport ? latex.replace(/</g, '&lt;') : latex}$`;
       }
@@ -716,5 +716,15 @@ function longestRun(text: string, char: string): number {
 }
 
 function clampLevel(level: unknown): number {
-  return typeof level === 'number' ? Math.min(6, Math.max(1, Math.floor(level))) : 1;
+  return typeof level === 'number' && Number.isFinite(level)
+    ? Math.min(6, Math.max(1, Math.floor(level)))
+    : 1;
+}
+
+// E3: orderedList start is an untrusted number (imported/hand-edited
+// doc) — NaN/Infinity/huge used to interpolate verbatim
+function listStart(start: unknown): number {
+  return typeof start === 'number' && Number.isFinite(start)
+    ? Math.min(1_000_000, Math.max(0, Math.floor(start)))
+    : 1;
 }

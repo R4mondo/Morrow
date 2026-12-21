@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { commitEditors } from '../editor/commits';
 import { useTranslation } from '../i18n';
 import { copyText, desktop, isMobile } from '../platform/desktop';
+import { recordedCopy } from '../platform/recordedSave';
 import type { CloudFolder, SyncStatus } from '../platform/desktop';
 import { copyVaultFrom, noteSyncProblem, syncDiagnostics, syncWith } from '../sync';
 import { switchVault } from '../vaults';
@@ -179,9 +180,11 @@ export function NetworkSettings() {
           type="button"
           className="button small"
           onClick={() =>
-            void syncDiagnostics()
-              .then((text) => copyText(text))
-              .then((copied) =>
+            // E2: diagnostics carry listen addresses/peer names —
+            // clipboard egress, recorded like every other copy exit
+            void recordedCopy('sync diagnostics', () =>
+              syncDiagnostics().then((text) => copyText(text)),
+            ).then((copied) =>
                 copied
                   ? toast(t('settings.sync.diagnosticsCopied'))
                   : toast(t('editor.couldNotCopy'), { tone: 'error' }),

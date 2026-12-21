@@ -8,6 +8,7 @@ import { openHref } from '../editor/EditorMenus';
 import { useTranslation } from '../i18n';
 import { tr } from '../i18n/rich';
 import { copyText, desktop } from '../platform/desktop';
+import { recordedCopy } from '../platform/recordedSave';
 import type { AssistantProviderId, AssistantSettings as Settings, McpLaunch } from '../platform/desktop';
 import { setPreferences, usePreferences } from '../platform/preferences';
 
@@ -146,7 +147,7 @@ export function AssistantSettings() {
             );
 
   const handleCopy = async () => {
-    const success = await copyText(mcpJson);
+    const success = await recordedCopy('MCP config', () => copyText(mcpJson));
     if (success) {
       setMcpCopied(true);
       setTimeout(() => setMcpCopied(false), 2000);
