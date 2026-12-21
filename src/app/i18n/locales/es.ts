@@ -288,6 +288,9 @@ export const es: TranslationSchema = {
       customCssDiscard: 'Descartar cambios',
       customCssSaved: 'CSS personalizado guardado.',
       customCssFailed: 'No se pudo guardar el CSS.',
+      customCssTrust: 'Confiar en el CSS de esta bóveda',
+      customCssUntrust: 'Dejar de confiar en el CSS de esta bóveda',
+      customCssTrustConfirm: '¿Aplicar el CSS personalizado de esta bóveda ahora y en cada apertura? El CSS de la bóveda puede cambiar toda la app, incluso ocultar la interfaz de bloqueo y divulgación. Confía solo en CSS que hayas leído.',
     },
     vault: {
       knownTitle: 'Tus bóvedas',

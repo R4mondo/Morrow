@@ -71,7 +71,9 @@ export function sanitizeCustomCss(text: string): string {
 // restyling the app — hiding lock/disclosure UI, overlaying fake
 // content — even with external beacons stripped. It now applies
 // only for a vault the user has trusted: saving CSS in Settings, or
-// opening the CSS editor there to review it, trusts that vault.
+// explicitly trusting it there after review (1332 G3 — merely
+// opening the editor must not trust before the user has read it,
+// and trust is revocable).
 // Trust is stored per vault scope (hashed location, no path kept).
 const TRUST_KEY = 'morrow.customCssTrusted';
 
@@ -91,6 +93,24 @@ function trustedScopes(storage: CssTrustStorage): string[] {
 
 export function customCssTrusted(storage: CssTrustStorage, location: string | null): boolean {
   return trustedScopes(storage).includes(vaultScope(location));
+}
+
+export function untrustCustomCss(storage: CssTrustStorage, location: string | null): void {
+  try {
+    const scope = vaultScope(location);
+    storage.setItem(
+      TRUST_KEY,
+      JSON.stringify(trustedScopes(storage).filter((entry) => entry !== scope)),
+    );
+  } catch {
+    // storage unavailable: nothing persisted to revoke
+  }
+  // stop applying it in this session too, QuickCapture copy included
+  try {
+    apply('');
+  } catch {
+    // no document (tests): the stored revocation still stands
+  }
 }
 
 export function trustCustomCss(storage: CssTrustStorage, location: string | null): void {

@@ -76,16 +76,24 @@ export function docAttrText(node: DocNode | undefined): string {
     // cards included) were carrier-invisible, so quoting a text card
     // verbatim classified L1
     if (n.type === 'canvas' && n.attrs) {
-      for (const list of [n.attrs.nodes, n.attrs.keptNodes, n.attrs.edges, n.attrs.keptEdges]) {
-        if (!Array.isArray(list)) continue;
-        for (const card of list as Array<Record<string, unknown>>) {
-          if (!card || typeof card !== 'object') continue;
-          for (const key of ['text', 'label', 'url', 'file', 'subpath']) {
-            const v = card[key];
-            if (typeof v === 'string' && v.trim()) parts.push(revisionPlainText(v));
-          }
+      // 1332 G1: kept unknown cards keep arbitrary fields (content,
+      // title, nested meta…) — a five-key whitelist left their
+      // wording carrier-invisible. Deep-scan every string value in
+      // every card/edge, bounded so a hostile canvas cannot make
+      // the scan unbounded.
+      let budget = 20000;
+      const deep = (value: unknown, depth: number): void => {
+        if (budget-- <= 0 || depth > 8) return;
+        if (typeof value === 'string') {
+          if (value.trim()) parts.push(revisionPlainText(value));
+        } else if (Array.isArray(value)) {
+          for (const item of value) deep(item, depth + 1);
+        } else if (value && typeof value === 'object') {
+          for (const item of Object.values(value)) deep(item, depth + 1);
         }
-      }
+      };
+      for (const list of [n.attrs.nodes, n.attrs.keptNodes, n.attrs.edges, n.attrs.keptEdges])
+        if (Array.isArray(list)) deep(list, 0);
     }
     for (const mark of n.marks ?? []) {
       const href = (mark as { attrs?: Record<string, unknown> }).attrs?.href;

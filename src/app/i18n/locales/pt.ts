@@ -288,6 +288,9 @@ export const pt: TranslationSchema = {
       customCssDiscard: 'Descartar alterações',
       customCssSaved: 'CSS personalizado salvo.',
       customCssFailed: 'Não foi possível salvar o CSS.',
+      customCssTrust: 'Confiar no CSS deste cofre',
+      customCssUntrust: 'Parar de confiar no CSS deste cofre',
+      customCssTrustConfirm: 'Aplicar o CSS personalizado deste cofre agora e em cada abertura? O CSS do cofre pode restilizar todo o app, incluindo ocultar a interface de bloqueio e divulgação. Confie apenas em CSS que você leu.',
     },
     vault: {
       knownTitle: 'Seus cofres',

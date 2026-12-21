@@ -288,6 +288,9 @@ export const ru: TranslationSchema = {
       customCssDiscard: 'Отменить изменения',
       customCssSaved: 'Свой CSS сохранён.',
       customCssFailed: 'Не удалось сохранить CSS.',
+      customCssTrust: 'Доверять CSS этого хранилища',
+      customCssUntrust: 'Перестать доверять CSS этого хранилища',
+      customCssTrustConfirm: 'Применять пользовательский CSS этого хранилища сейчас и при каждом открытии? CSS хранилища может изменить всё приложение, включая скрытие интерфейса блокировки и раскрытия. Доверяйте только прочитанному CSS.',
     },
     vault: {
       knownTitle: 'Ваши хранилища',

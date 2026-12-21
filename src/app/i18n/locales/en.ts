@@ -283,6 +283,9 @@ export const en = {
       customCssDiscard: 'Discard changes',
       customCssSaved: 'Custom CSS saved.',
       customCssFailed: 'Could not save the CSS.',
+      customCssTrust: 'Trust this vault CSS',
+      customCssUntrust: 'Stop trusting this vault CSS',
+      customCssTrustConfirm: 'Apply this vault custom CSS now and on every open? Vault CSS can restyle the whole app, including hiding lock and disclosure UI. Only trust CSS you have read.',
     },
     vault: {
       knownTitle: 'Your vaults',

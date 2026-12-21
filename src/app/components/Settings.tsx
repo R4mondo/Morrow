@@ -16,7 +16,14 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatShortcut } from '../actions';
 import { AssistantSettings } from '../assistant/AssistantSettings';
-import { previewCustomCss, saveCustomCss, trustCustomCss, useCustomCss } from '../customCss';
+import {
+  customCssTrusted,
+  previewCustomCss,
+  saveCustomCss,
+  trustCustomCss,
+  untrustCustomCss,
+  useCustomCss,
+} from '../customCss';
 import { openHref } from '../editor/EditorMenus';
 import { commitEditors } from '../editor/commits';
 import { useTranslation } from '../i18n';
@@ -724,6 +731,16 @@ function CustomCss() {
   const saved = useCustomCss();
   const [draft, setDraft] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // 1332 G3: trust is explicit and revocable — opening the editor
+  // to review foreign CSS trusts nothing, and the draft previews
+  // live only for a vault already trusted
+  const [trusted, setTrusted] = useState(() => {
+    try {
+      return customCssTrusted(localStorage, getSession().location);
+    } catch {
+      return false;
+    }
+  });
   const text = draft ?? saved;
   return (
     <SettingsGroup>
@@ -732,18 +749,7 @@ function CustomCss() {
           type="button"
           className="button small"
           aria-expanded={open}
-          onClick={() => {
-            // S10: opening the editor to review this vault's CSS
-            // trusts the vault, so it applies on later opens
-            if (!open) {
-              try {
-                trustCustomCss(localStorage, getSession().location);
-              } catch {
-                // storage unavailable: preview/save still apply now
-              }
-            }
-            setOpen(!open);
-          }}
+          onClick={() => setOpen(!open)}
         >
           {open
             ? t('settings.appearance.customCssClose')
@@ -762,17 +768,43 @@ function CustomCss() {
             value={text}
             onChange={(event) => {
               setDraft(event.target.value);
-              previewCustomCss(event.target.value);
+              if (trusted) previewCustomCss(event.target.value);
             }}
           />
           <div className="settings-actions">
+            {saved.trim() &&
+              (trusted ? (
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    untrustCustomCss(localStorage, getSession().location);
+                    setTrusted(false);
+                  }}
+                >
+                  {t('settings.appearance.customCssUntrust')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    if (!window.confirm(t('settings.appearance.customCssTrustConfirm'))) return;
+                    trustCustomCss(localStorage, getSession().location);
+                    setTrusted(true);
+                    previewCustomCss(text);
+                  }}
+                >
+                  {t('settings.appearance.customCssTrust')}
+                </button>
+              ))}
             <button
               type="button"
               className="button small"
               disabled={draft === null}
               onClick={() => {
                 setDraft(null);
-                previewCustomCss(saved);
+                if (trusted) previewCustomCss(saved);
               }}
             >
               {t('settings.appearance.customCssDiscard')}

@@ -1025,6 +1025,13 @@ export function CanvasView({
   );
   const selectedNodes = data.nodes.filter((node) => selected.has(node.id));
 
+  // 1332 G2: the concealment gate lives at this出口, not in each
+  // caller — a locked/unreadable canvas shows the locked hint in
+  // every shell (the Whoop canvas screen rendered it full-display
+  // editable), and its retained cards never paint
+  if (getSession().unreadable.has(pageId))
+    return <p className="muted small">{t('encrypt.lockedHint')}</p>;
+
   return (
     <div
       ref={rootRef}
@@ -1395,7 +1402,10 @@ function PagePicker({
   onPick: (id: PageId) => void;
 }) {
   const [query, setQuery] = useState('');
-  const pages = findPagesByTitle(getState(), query, 10).filter((page) => page.id !== exclude);
+  // 1332 G2: locked titles are neither listed nor searchable here
+  const pages = findPagesByTitle(getState(), query, 10).filter(
+    (page) => page.id !== exclude && !getSession().unreadable.has(page.id),
+  );
   return (
     <Popover anchor={element} onClose={onClose} label={t('canvas.addAPage')} className="option-picker">
       <input
