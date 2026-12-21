@@ -1672,6 +1672,7 @@ export const es: TranslationSchema = {
     zoomIn: 'Acercar',
     saveImage: 'Guardar como imagen',
     imageFailed: 'No se pudo guardar el lienzo como imagen.',
+    imageConcealed: 'Este lienzo está cifrado, no se puede leer o está en la papelera, así que no se puede guardar como imagen.',
     savedImage: 'Lienzo guardado como imagen.',
     fitEverythingInView: 'Ajustar todo a la vista',
     deleteSelection: 'Eliminar la selección',

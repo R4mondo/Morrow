@@ -1672,6 +1672,7 @@ export const pt: TranslationSchema = {
     zoomIn: 'Aumentar zoom',
     saveImage: 'Salvar como imagem',
     imageFailed: 'Não foi possível salvar a tela como imagem.',
+    imageConcealed: 'Este quadro está criptografado, ilegível ou na lixeira, então não pode ser salvo como imagem.',
     savedImage: 'Quadro salvo como imagem.',
     fitEverythingInView: 'Ajustar tudo à tela',
     deleteSelection: 'Excluir a seleção',

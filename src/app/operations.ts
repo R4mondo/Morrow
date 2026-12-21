@@ -62,7 +62,7 @@ import {
   workspaceMarkdownFiles,
 } from '../core/portability';
 import type { BackupFile } from '../core/portability';
-import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages } from '../core/tree';
+import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages, visibleTitleOf } from '../core/tree';
 import { commitEditors } from './editor/commits';
 import { storeFiles } from './platform/attachments';
 import { desktop } from './platform/desktop';
@@ -872,7 +872,7 @@ export async function exportPageHtml(id: PageId): Promise<void> {
       pictures.set(fileId, `data:${file.meta.type};base64,${bytesToBase64(new Uint8Array(file.data))}`);
   }
   const body = docToHtml(finalDoc(doc), {
-    titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
+    titleOf: (other) => visibleTitleOf(state.pages, other, getSession().unreadable),
     // other pages are not in the file, their links stay as their names
     href: () => null,
     assetPath: (fileId) => pictures.get(fileId) ?? '',
@@ -935,7 +935,7 @@ export async function exportPageDocx(id: PageId): Promise<void> {
   const files = docToDocx(finalDoc(doc), {
     title,
     picture: (fileId) => pictures.get(fileId) ?? null,
-    titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
+    titleOf: (other) => visibleTitleOf(state.pages, other, getSession().unreadable),
   });
   const entries: Record<string, Uint8Array> = {};
   for (const [path, content] of Object.entries(files))
@@ -1015,7 +1015,8 @@ async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
   if (!includeAttachments) return [];
   // wave27: only the files of the pages the backup carries — an
   // encrypted page's cover/attachments must not ride along in plaintext
-  const ids = backupFileIds(getState(), await getSession().allSnapshots(), getSession().unreadable);
+  // B4: no snapshot files — the backup carries no snapshots
+  const ids = backupFileIds(getState(), [], getSession().unreadable);
   const files: BackupFile[] = [];
   for (const id of ids) {
     const file = await getSession().getFile(id);

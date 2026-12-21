@@ -9,6 +9,20 @@ export interface SerializeOptions {
   linkTarget?: (id: PageId) => string | null;
   // relative path an exported file is written to, null when it is not exported
   filePath?: (fileId: string) => string | null;
+  // export/share serialisation (patrol 2026-12-21 B2/B5): raw HTML is
+  // fenced inert, embeds/links/images keep only safe schemes, and a
+  // link whose target title is concealed does not fall back to the
+  // stored label. Vault writing leaves this off for round-trip fidelity.
+  safeExport?: boolean;
+}
+
+// scheme allowlist for exported markdown, case/whitespace/control-proof
+export function safeExportHref(href: string): boolean {
+  // eslint-disable-next-line no-control-regex -- stripping control padding is the point
+  const cleaned = href.replace(/^[\s\u0000-\u0020]+/, '');
+  if (cleaned.startsWith('//')) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1]?.toLowerCase();
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme);
 }
 
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'underline', 'highlight', 'textColor'];
@@ -110,13 +124,24 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     }
     case 'blockMath':
       return `$$\n${String(node.attrs?.latex ?? '').trim()}\n$$`;
-    case 'rawBlock':
-      return String(node.attrs?.text ?? '');
+    case 'rawBlock': {
+      const raw = String(node.attrs?.text ?? '');
+      if (!options.safeExport) return raw;
+      // active content travels inert: fenced, never live markup
+      const fence = '`'.repeat(Math.max(3, longestRun(raw, '`') + 1));
+      return `${fence}html\n${raw.replace(/</g, '&lt;')}\n${fence}`;
+    }
     case 'horizontalRule':
       return '---';
     case 'webEmbed': {
-      // the way obsidian shows a website in a note
-      const src = String(node.attrs?.src ?? '').replace(/"/g, '%22');
+      // the way obsidian shows a website in a note; on export only
+      // https embeds stay frames, anything else degrades to a link
+      const rawSrc = String(node.attrs?.src ?? '');
+      if (options.safeExport && !/^https:/i.test(rawSrc.trim()))
+        return safeExportHref(rawSrc)
+          ? `[${escapeText(rawSrc)}](${formatHref(rawSrc.trim())})`
+          : '*[embedded page omitted on export]*';
+      const src = rawSrc.replace(/"/g, '%22');
       const height = Number(node.attrs?.height);
       return `<iframe src="${src}"${Number.isFinite(height) && height > 0 ? ` height="${Math.round(height)}"` : ''}></iframe>`;
     }
@@ -127,9 +152,12 @@ function block(node: DocNode, options: SerializeOptions): string | null {
         .replace(/\s+/g, ' ')
         .replace(/-{2,}/g, '-')
         .trim();
+      const href = String(node.attrs?.href ?? '');
       const title =
-        escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) || String(node.attrs?.href ?? '');
-      return `${BOOKMARK_COMMENT(description)}\n[${title}](${formatHref(String(node.attrs?.href ?? ''))})`;
+        escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) ||
+        (options.safeExport && !safeExportHref(href) ? 'link' : href);
+      if (options.safeExport && !safeExportHref(href)) return `${BOOKMARK_COMMENT(description)}\n${title}`;
+      return `${BOOKMARK_COMMENT(description)}\n[${title}](${formatHref(href)})`;
     }
     case 'table':
       return table(node, options);
@@ -137,7 +165,9 @@ function block(node: DocNode, options: SerializeOptions): string | null {
       const alt = String(node.attrs?.alt ?? '').replace(/[[\]]/g, '');
       const target =
         typeof node.attrs?.fileId === 'string' ? options.filePath?.(node.attrs.fileId) : undefined;
-      const src = target ?? (typeof node.attrs?.src === 'string' ? node.attrs.src : null);
+      const rawSrc = target ?? (typeof node.attrs?.src === 'string' ? node.attrs.src : null);
+      const src =
+        rawSrc && options.safeExport && !target && !safeExportHref(rawSrc) ? null : rawSrc;
       // a resized picture keeps its width the way obsidian writes it, ![alt|300](path)
       const width = imageWidth(node.attrs?.width);
       const label = width ? `${alt}|${width}` : alt;
@@ -424,10 +454,12 @@ function table(node: DocNode, options: SerializeOptions): string {
 export function wikiLink(node: DocNode, options: SerializeOptions, inTable = false): string {
   const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
   const stored = typeof node.attrs?.target === 'string' ? node.attrs.target : null;
+  const resolved = id ? (options.linkTarget?.(id) ?? options.titleOf?.(id)) : null;
+  // safe export: a concealed/missing target never falls back to the
+  // stored label, which may be the concealed page's old title
   const target =
-    (id ? (options.linkTarget?.(id) ?? options.titleOf?.(id)) : null) ??
-    stored ??
-    String(node.attrs?.label ?? '');
+    resolved ??
+    (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
   const anchor = typeof node.attrs?.anchor === 'string' ? `#${node.attrs.anchor}` : '';
   const alias = typeof node.attrs?.alias === 'string' ? `${inTable ? '\\|' : '|'}${node.attrs.alias}` : '';
   const embed = node.attrs?.embed === true ? '!' : '';
@@ -463,7 +495,11 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
       // a link shown as a small chip with the page's title, an ordinary link with "mention" as its title
       closeTo(0);
       const title = escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) || 'link';
-      out += `${pendingSpace}[${title}](${formatHref(String(node.attrs?.href ?? ''))} "${MENTION_TITLE}")`;
+      const href = String(node.attrs?.href ?? '');
+      out +=
+        options.safeExport && !safeExportHref(href)
+          ? pendingSpace + title
+          : `${pendingSpace}[${title}](${formatHref(href)} "${MENTION_TITLE}")`;
       pendingSpace = '';
       continue;
     }
@@ -492,7 +528,15 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
 
     const marks = sortMarks(node.marks ?? []);
     const isCode = marks.some((mark) => mark.type === 'code');
-    const wrapping = marks.filter((mark) => mark.type !== 'code');
+    const wrapping = marks.filter(
+      (mark) =>
+        mark.type !== 'code' &&
+        !(
+          options.safeExport &&
+          mark.type === 'link' &&
+          !safeExportHref(String(mark.attrs?.href ?? ''))
+        ),
+    );
     const [, lead = '', core = '', trail = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(node.text) ?? [];
 
     let keep = 0;

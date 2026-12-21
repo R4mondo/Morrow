@@ -68,13 +68,13 @@ describe('wave46 backup excludes an unreadable page, as its notice promises', ()
       [snapshot('acme', 'attachments/acme-old.png'), snapshot('open', 'attachments/open-old.png')],
       unreadable,
     );
-    expect([...ids].sort()).toEqual(['attachments/open-old.png', 'attachments/shared.png']);
+    expect([...ids].sort()).toEqual(['attachments/shared.png']);
   });
 
   it('operations passes the session unreadable set into both backup paths (wiring)', () => {
     const operations = read('src/app/operations.ts');
     expect(operations).toMatch(
-      /backupFileIds\(getState\(\), await getSession\(\)\.allSnapshots\(\), getSession\(\)\.unreadable\)/,
+      /backupFileIds\(getState\(\), \[\], getSession\(\)\.unreadable\)/,
     );
     expect(operations).toMatch(
       /createBackup\(getState\(\), new Date\(\), await backupFiles\(includeAttachments\), getSession\(\)\.unreadable\)/,

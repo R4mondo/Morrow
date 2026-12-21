@@ -1669,6 +1669,7 @@ export const ru: TranslationSchema = {
     zoomIn: 'Увеличить',
     saveImage: 'Сохранить как изображение',
     imageFailed: 'Не удалось сохранить холст как изображение.',
+    imageConcealed: 'Этот холст зашифрован, нечитаем или в корзине, поэтому его нельзя сохранить как картинку.',
     savedImage: 'Холст сохранён как изображение.',
     fitEverythingInView: 'Показать всё',
     deleteSelection: 'Удалить выделенное',

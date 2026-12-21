@@ -1660,6 +1660,7 @@ export const en = {
     zoomIn: 'Zoom in',
     saveImage: 'Save as image',
     imageFailed: 'The canvas could not be saved as a picture.',
+    imageConcealed: 'This canvas is encrypted, unreadable or in the trash, so it cannot be saved as a picture.',
     savedImage: 'Saved the canvas as an image.',
     fitEverythingInView: 'Fit everything in view',
     deleteSelection: 'Delete selection',

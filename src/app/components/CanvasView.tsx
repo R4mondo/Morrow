@@ -22,16 +22,17 @@ import { displayTitle } from '../../core/model';
 import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle } from '../../core/search';
 import { isImagePath } from '../../core/vault/paths';
+import { isEffectivelyTrashed, visibleTitleOf } from '../../core/tree';
 import { fileUrl } from '../platform/attachments';
 import { drawCanvas, takeCanvasImageRequest } from '../canvasImage';
 import { safeFileName } from '../../core/portability';
 import { desktop, openExternal } from '../platform/desktop';
 import { newId } from '../platform/files';
-import { recordedSaveFile } from '../platform/recordedSave';
+import { recordedEgress, recordedSaveFile } from '../platform/recordedSave';
 import { finalDoc } from '../../shell/trackchanges';
 import { openPage } from '../router';
 import { openDialog, toast } from '../ui';
-import { getState, run, useWorkspace } from '../workspace';
+import { getSession, getState, run, useWorkspace } from '../workspace';
 import { Emoji } from './Emoji';
 import { Popover } from './Popover';
 import { t } from '../i18n';
@@ -404,6 +405,13 @@ export function CanvasView({
   const saveImage = async () => {
     const root = rootRef.current;
     if (!root) return;
+    // B1: an encrypted/unreadable/trashed canvas does not leave as a
+    // picture, on either path
+    const self = getState().pages[pageId];
+    if (!self || self.encrypted || getSession().unreadable.has(pageId) || isEffectivelyTrashed(getState().pages, pageId)) {
+      toast(t('canvas.imageConcealed'), { tone: 'error' });
+      return;
+    }
     // a system whose window can't be photographed gets the canvas drawn by morrow instead
     if (!desktop?.exportPng) {
       await drawnImage();
@@ -419,13 +427,20 @@ export function CanvasView({
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const rect = root.getBoundingClientRect();
     const title = displayTitle(getState().pages[pageId]);
-    const result = await desktop
-      .exportPng(title, { x: rect.left, y: rect.top, width: rect.width, height: rect.height })
-      .catch((error: unknown) => ({ ok: false as const, error: String(error) }));
+    // B1: desktop screenshot egress is disclosure-recorded two-phase
+    // like every other save; intent failure means no picture
+    let exportError = '';
+    const saved = await recordedEgress('canvas image (.png)', async () => {
+      const result = await desktop!
+        .exportPng!(title, { x: rect.left, y: rect.top, width: rect.width, height: rect.height })
+        .catch((error: unknown) => ({ ok: false as const, error: String(error) }));
+      if (!result.ok && result.error) exportError = result.error;
+      return result.ok;
+    });
     setCapturing(false);
     setView(before);
-    if (result.ok) toast(t('canvas.savedImage'));
-    else if (result.error) toast(result.error, { tone: 'error' });
+    if (saved) toast(t('canvas.savedImage'));
+    else if (exportError) toast(exportError, { tone: 'error' });
   };
 
   const drawnImage = async () => {
@@ -446,9 +461,13 @@ export function CanvasView({
     }
     const pages = getState().pages;
     const drawn = drawCanvas(data, {
-      pageTitle: (id) => (pages[id] ? displayTitle(pages[id]!) : id),
+      // B1: concealed pages draw as missing — no title, no body text
+      pageTitle: (id) => visibleTitleOf(pages, id, getSession().unreadable) ?? 'Missing page',
       // as much as the card could show, the card's size decides how much is drawn
-      pageText: (id) => docToPlainText(finalDoc(getState().docs[id] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
+      pageText: (id) =>
+        visibleTitleOf(pages, id, getSession().unreadable) === null
+          ? ''
+          : docToPlainText(finalDoc(getState().docs[id] ?? { type: 'doc' })).slice(0, PAGE_CARD_CHARS),
       picture: (path) => pictures.get(path) ?? null,
       dark: document.documentElement.dataset.theme === 'dark',
     });

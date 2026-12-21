@@ -110,11 +110,8 @@ describe('wave29 snapshot files property values keep their files alive', () => {
   it('snapshotFileIds resolves the parent database definition from state', () => {
     const state = stateOf([dbPage(), row('r1', ['attachments/current.pdf'])]);
     expect([...snapshotFileIds([snapshot()], state)]).toEqual(['attachments/old-exhibit.pdf']);
-    // and backup carries the version-only file with the carried row
-    expect([...backupFileIds(state, [snapshot()])].sort()).toEqual([
-      'attachments/current.pdf',
-      'attachments/old-exhibit.pdf',
-    ]);
+    // B4: backup does not carry the version-only file
+    expect([...backupFileIds(state, [snapshot()])].sort()).toEqual(['attachments/current.pdf']);
   });
 
   it('a snapshot that recorded which properties were files survives a retype', () => {

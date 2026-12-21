@@ -117,7 +117,8 @@ describe('wave27 backup carries only the files of the pages it carries', () => {
       snapshot('ghost', 'attachments/ghost-old.png'),
       snapshot('open', 'attachments/open-old.png'),
     ]);
-    expect([...ids].sort()).toEqual(['attachments/open-old.png', 'attachments/shared.png']);
+    // B4 2026-12-21: version-only files no longer ride the backup
+    expect([...ids].sort()).toEqual(['attachments/shared.png']);
     // the GC view still counts every reference, encrypted included
     expect(referencedFileIds(state).has('attachments/secret-cover.png')).toBe(true);
   });
@@ -129,7 +130,7 @@ describe('wave27 backup carries only the files of the pages it carries', () => {
   });
 
   it('operations backupFiles goes through the backup-scoped collector (wiring)', () => {
-    expect(read('src/app/operations.ts')).toMatch(/backupFileIds\(getState\(\), await getSession\(\)\.allSnapshots\(\), getSession\(\)\.unreadable\)/);
+    expect(read('src/app/operations.ts')).toMatch(/backupFileIds\(getState\(\), \[\], getSession\(\)\.unreadable\)/);
   });
 });
 

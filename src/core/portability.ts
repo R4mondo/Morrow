@@ -12,7 +12,7 @@ import { readWorkspace } from './migrations';
 import { errorMessage, fail, ok } from './result';
 import type { Result } from './result';
 import { pageIdByTitle } from './search';
-import { childrenOf, livePages } from './tree';
+import { childrenOf, visibleTitleOf } from './tree';
 import { readPageText } from './vault/pageFile';
 import { pathKey, safeFileName } from './vault/paths';
 
@@ -92,19 +92,17 @@ export function referencedFileIds(state: WorkspaceState): Set<FileId> {
 // restore never brings back. A file shared with a carried page stays.
 export function backupFileIds(
   state: WorkspaceState,
-  snapshots: Snapshot[] = [],
+  // kept for call-site compatibility; snapshots are no longer read
+  _snapshots: Snapshot[] = [],
   unreadable: ReadonlySet<PageId> = new Set(),
 ): Set<FileId> {
   // wave46: an unreadable page is not carried, so neither are files
-  // only it (or its snapshots) name; a file shared with a carried
-  // page stays, same as the encrypted rule.
-  const ids = collectFileIds(state, (page) => !page.encrypted && !unreadable.has(page.id));
-  for (const snapshot of snapshots) {
-    const page = state.pages[snapshot.pageId];
-    if (!page || page.encrypted || unreadable.has(page.id)) continue;
-    for (const id of snapshotFileIds([snapshot], state)) ids.add(id);
-  }
-  return ids;
+  // only it names; a file shared with a carried page stays, same as
+  // the encrypted rule.
+  // B4 (2026-12-21): a backup carries no snapshots, so version-only
+  // attachment bytes are not carried either — deleted content does
+  // not ride the backup for a restore that cannot use it.
+  return collectFileIds(state, (page) => !page.encrypted && !unreadable.has(page.id));
 }
 
 // wave28: every file a page version holds — its doc's references and
@@ -668,13 +666,17 @@ export function pageMarkdown(
   state: WorkspaceState,
   id: PageId,
   filePath?: (fileId: FileId) => string | null,
+  unreadable: ReadonlySet<PageId> = new Set(),
 ): string {
   const page = state.pages[id];
   const doc = state.docs[id];
   if (!page || !doc) return '';
-  const titleOf = (target: PageId) => (state.pages[target] ? displayTitle(state.pages[target]) : null);
+  // B2/B5: concealed link titles stay concealed (stored label too)
+  // and the markdown carries no active content
+  const titleOf = (target: PageId) => visibleTitleOf(state.pages, target, unreadable);
   return pageToMarkdown(displayTitle(page), refreshLinkLabels(doc, titleOf), {
     titleOf,
+    safeExport: true,
     ...(filePath ? { filePath } : {}),
   });
 }
@@ -715,8 +717,21 @@ export function workspaceMarkdownFiles(
   // locked at load an empty file would pose as its export
   unreadable: ReadonlySet<PageId> = new Set(),
 ): { files: ExportFile[]; attachments: Map<FileId, string> } {
-  const live = livePages(state.pages).filter((page) => !page.encrypted && !unreadable.has(page.id));
-  const referenced = live.flatMap((page) => (state.docs[page.id] ? fileIdsInDoc(state.docs[page.id]!) : []));
+  // B3: attachments are collected from the pages actually exported
+  // (the visit below), not every live page — a child under an
+  // encrypted/unreadable parent, or past the depth cap, exports no
+  // page, so its attachment bytes must not ride the zip either.
+  const exported: PageMeta[] = [];
+  const collect = (parentId: PageId | null, depth: number) => {
+    if (depth > MAX_TREE_DEPTH) return;
+    for (const page of childrenOf(state.pages, parentId)) {
+      if (page.encrypted || unreadable.has(page.id)) continue;
+      exported.push(page);
+      collect(page.id, depth + 1);
+    }
+  };
+  collect(null, 0);
+  const referenced = exported.flatMap((page) => (state.docs[page.id] ? fileIdsInDoc(state.docs[page.id]!) : []));
   const attachments = new Map(
     [...attachmentNames(referenced, fileMetas)].map(([id, name]) => [id, `attachments/${name}`]),
   );
@@ -735,7 +750,7 @@ export function workspaceMarkdownFiles(
         const target = attachments.get(id);
         return target ? `${up}${target}` : null;
       };
-      files.push({ path: `${folder}${name}.md`, content: pageMarkdown(state, page.id, filePath) });
+      files.push({ path: `${folder}${name}.md`, content: pageMarkdown(state, page.id, filePath, unreadable) });
       visit(page.id, `${folder}${name}/`, depth + 1);
     }
   };

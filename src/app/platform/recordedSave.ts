@@ -9,12 +9,8 @@
 // filename: filenames carry page titles, and at L3 (every unmarked
 // page) titles are withheld from the exported log (wave8). Backup
 // stays a faithful vault copy — recorded here, never stripped.
-import {
-  DISCLOSURE_ANCHOR_FILE,
-  DISCLOSURE_FILE,
-  DisclosureLog,
-  recordedExport,
-} from '../../shell/disclosure';
+import { disclosureLogForSession, recordedExport } from '../../shell/disclosure';
+import type { DisclosureLog } from '../../shell/disclosure';
 import { toast } from '../ui';
 import { getSession } from '../workspace';
 import { saveFile } from './files';
@@ -38,17 +34,11 @@ export interface RecordedSaveDeps {
   };
 }
 
-// one log instance for the Morrow side; appends serialise across
-// instances/tabs via Web Locks + the re-read retry in DisclosureLog
-let sharedLog: DisclosureLog | null = null;
+// B6: the same per-session instance the shell and assistant use —
+// a second instance serialised only through Web Locks, and where
+// locks are unavailable concurrent appends could silently drop a line
 function morrowLog(): DisclosureLog {
-  sharedLog ??= new DisclosureLog({
-    read: () => getSession().readMeta(DISCLOSURE_FILE),
-    write: (text) => getSession().writeMeta(DISCLOSURE_FILE, text),
-    readAnchor: () => getSession().readMeta(DISCLOSURE_ANCHOR_FILE),
-    writeAnchor: (text) => getSession().writeMeta(DISCLOSURE_ANCHOR_FILE, text),
-  });
-  return sharedLog;
+  return disclosureLogForSession(getSession());
 }
 
 const extensionOf = (name: string) => {

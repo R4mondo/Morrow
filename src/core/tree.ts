@@ -1,4 +1,4 @@
-import { MAX_TREE_DEPTH } from './model';
+import { displayTitle, MAX_TREE_DEPTH } from './model';
 import type { PageId, PageMeta, WorkspaceState } from './model';
 
 type Pages = WorkspaceState['pages'];
@@ -75,6 +75,21 @@ export function isEffectivelyTrashed(pages: Pages, id: PageId): boolean {
   if (!page) return true;
   if (page.trashedAt !== null) return true;
   return ancestorsOf(pages, id).some((ancestor) => ancestor.trashedAt !== null);
+}
+
+// export/share title rule (patrol 2026-12-21 B2): a concealed page's
+// title never rides an export — encrypted, unreadable and effectively
+// trashed pages read as missing, stored link labels included by the
+// callers' concealment. The disclosure log withholds L3 titles; the
+// export surface now matches.
+export function visibleTitleOf(
+  pages: Pages,
+  id: PageId,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): string | null {
+  const page = pages[id];
+  if (!page || page.encrypted || unreadable.has(id) || isEffectivelyTrashed(pages, id)) return null;
+  return displayTitle(page);
 }
 
 const liveCache = new WeakMap<Pages, PageMeta[]>();

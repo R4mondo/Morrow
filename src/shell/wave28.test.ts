@@ -145,7 +145,7 @@ describe('wave28 a snapshot records the cover it versions', () => {
     expect([...snapshotFileIds([snapshot('a', null)])]).toEqual([]);
   });
 
-  it('backup carries a carried page snapshot cover; encrypted/deleted stay out', () => {
+  it('backup carries no snapshot cover (B4); current cover stays', () => {
     const state = stateOf([
       page('open', { cover: 'attachments/current.png' }),
       page('secret', { encrypted: true }),
@@ -155,7 +155,7 @@ describe('wave28 a snapshot records the cover it versions', () => {
       snapshot('secret', 'attachments/secret-cover.png'),
       snapshot('ghost', 'attachments/ghost-cover.png'),
     ]);
-    expect([...ids].sort()).toEqual(['attachments/current.png', 'attachments/old-cover.png']);
+    expect([...ids].sort()).toEqual(['attachments/current.png']);
   });
 
   it('GC and delete-forever candidates go through the snapshot collector (wiring)', () => {

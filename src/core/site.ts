@@ -6,7 +6,7 @@ import { docToPlainText, inlineText } from './doc';
 import { linksInDoc } from './links';
 import { displayTitle } from './model';
 import type { DocMark, DocNode, FileId, PageId, PageMeta, WorkspaceState } from './model';
-import { childrenOf, descendantsOf, livePages } from './tree';
+import { childrenOf, descendantsOf, livePages, visibleTitleOf } from './tree';
 import { isReservedRef, isWindowsReservedStem, pathKey, safeFileName } from './vault/paths';
 
 // the writing font picked in settings, which the page is shown in
@@ -39,6 +39,15 @@ const escape = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const SAFE_HREF = /^(https?:|mailto:)/i;
+
+function concealDocLinks(node: DocNode, context: RenderContext): DocNode {
+  if (node.type === 'pageLink' && typeof node.attrs?.id === 'string' && !node.attrs?.alias) {
+    const title = context.titleOf(node.attrs.id);
+    return { ...node, attrs: { ...node.attrs, label: title ?? 'Missing page', target: title ?? 'Missing page' } };
+  }
+  if (!node.content) return node;
+  return { ...node, content: node.content.map((child) => concealDocLinks(child, context)) };
+}
 
 export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const root = options.rootId ? state.pages[options.rootId] : undefined;
@@ -143,7 +152,8 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const context: RenderContext = {
     href,
     assetPath,
-    titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
+    // B2: only included, visible pages lend their title to the site
+    titleOf: (id) => (ids.has(id) ? visibleTitleOf(state.pages, id, options.unreadable) : null),
     renderMath: options.renderMath,
     unreadable: options.unreadable,
   };
@@ -167,7 +177,9 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
       ? `<p class="tags">${page.tags.map((tag) => `<span>#${escape(tag)}</span>`).join(' ')}</p>`
       : '';
     const description = escape(
-      docToPlainText(doc ?? { type: 'doc' })
+      // B2: the meta description is plain text of the doc, whose
+      // pageLink labels may name concealed pages
+      docToPlainText(concealDocLinks(doc ?? { type: 'doc' }, context))
         .slice(0, 160)
         .replace(/\s+/g, ' '),
     );
@@ -335,13 +347,13 @@ function inline(nodes: DocNode[] = [], context: RenderContext): string {
           return `<time class="date-mention" datetime="${escape(String(node.attrs?.date ?? ''))}">${escape(formatDate(String(node.attrs?.date ?? '')))}</time>`;
         case 'pageLink': {
           const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
+          // B2: a concealed target does not fall back to the stored
+          // label/target, which may be its old title; an alias the
+          // author wrote in this page is this page's own text
           const label = escape(
             String(
               node.attrs?.alias ??
-                (id ? context.titleOf(id) : null) ??
-                node.attrs?.label ??
-                node.attrs?.target ??
-                '',
+                (id ? (context.titleOf(id) ?? 'Missing page') : (node.attrs?.label ?? '')),
             ),
           );
           const target = id ? context.href(id) : null;
