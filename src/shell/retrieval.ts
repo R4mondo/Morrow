@@ -44,6 +44,14 @@ export interface RetrievalSection {
   /** heading the paragraphs sit under, when known */
   anchor?: string;
   text: string;
+  /**
+   * underlying paragraphs this section spans (a table row spans one
+   * paragraph per cell). ¶ numbering advances by the span so merging
+   * a row into one passage does not renumber what follows it.
+   * Empty text with a span advances ¶ without emitting a passage
+   * (a table header row, whose labels ride on each data row).
+   */
+  paragraphs?: number;
 }
 
 export interface RetrievalDoc {
@@ -429,25 +437,57 @@ interface Chunk {
 const FIELD_WEIGHTS: Record<string, number> = {
   date: 2.4, due: 2.4, amount: 2.4,
   party: 2.0, parties: 2.0, from: 2.0, to: 2.0, sender: 2.0, recipient: 2.0,
-  source: 2.0, exhibit: 2.0, account: 2.4,
+  exhibit: 2.0, account: 2.4,
   event: 1.8, title: 1.8, description: 1.8, status: 1.6,
 };
 
-function fieldWeight(doc: RetrievalDoc, field: string): number {
+/** a value that is only wikilinks points at evidence; it is not evidence */
+const LINK_ONLY = /^(\[\[[^\]]+\]\][\s·,;]*)+$/;
+
+function fieldWeight(doc: RetrievalDoc, field: string, value: string): number {
+  // 2026-12-22 (kimi26): `source: [[C-4 …]]` fragments were 40/178 of
+  // eval top5 passages. Pointer fields rank below prose; the row's
+  // fact fields (date/party/status) still carry the row.
+  if (field.toLowerCase() === 'source' || LINK_ONLY.test(value.trim())) return 0.5;
   const base = FIELD_WEIGHTS[field.toLowerCase()] ?? 1.4;
   const structured = doc.kind === 'chronology' || doc.kind === 'timetable';
   return structured ? base : Math.min(base, 1.5);
 }
 
+/** split one markdown table row line into trimmed cells, or null */
+function tableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return null;
+  const cells = trimmed.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  return cells.length >= 2 ? cells : null;
+}
+
+const isTableSeparator = (cells: string[]): boolean =>
+  cells.every((c) => /^:?-{2,}:?$/.test(c));
+
+/** header labels ride on the row: "Item: Total principal | Amount: GBP 500,000" */
+function rowText(header: string[] | null, cells: string[]): string {
+  return cells
+    .map((cell, i) => {
+      const label = header?.[i];
+      return label && label !== cell && cell ? `${label}: ${cell}` : cell;
+    })
+    .filter(Boolean)
+    .join(' | ');
+}
+
 function chunkDoc(doc: RetrievalDoc): Chunk[] {
   const chunks: Chunk[] = [];
-  const add = (text: string, locator: CitationLocator, weight = 1, indexText?: string) => {
+  const add = (
+    text: string, locator: CitationLocator, weight = 1, indexText?: string, indexOffset?: number,
+  ) => {
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean) return;
-    // field chunks display "party: Miriam Hart" but only the value is
-    // searchable — the label must not match a question about "either party"
+    // field chunks display the whole row but only the field's own value
+    // is searchable — the label must not match a question about "either
+    // party", and a neighbouring field must not lend its terms/entities
     const indexed = (indexText ?? clean).replace(/\s+/g, ' ').trim();
-    const offset = Math.max(clean.indexOf(indexed), 0);
+    const offset = indexOffset ?? Math.max(clean.indexOf(indexed), 0);
     const tokens = tokenize(indexed);
     const tf = new Map<string, number>();
     for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
@@ -459,38 +499,101 @@ function chunkDoc(doc: RetrievalDoc): Chunk[] {
     });
   };
 
-  for (const [field, value] of Object.entries(doc.fields ?? {})) {
-    if (value === null || value === undefined || value === '') continue;
-    const shown = Array.isArray(value) ? value.join(', ') : String(value);
-    add(`${field}: ${shown}`, { kind: 'field', field }, fieldWeight(doc, field), shown);
+  // 2026-12-22 (kimi26): a field passage carries its whole row
+  // (date · party · status · source), indexed by its own value only.
+  // Lone `source: [[…]]` fragments filled 40/178 eval top5 slots and
+  // told the model nothing; the row does.
+  const fieldEntries = Object.entries(doc.fields ?? {}).filter(
+    ([, value]) => value !== null && value !== undefined && value !== '',
+  );
+  const shownOf = (value: string | number | string[]): string =>
+    Array.isArray(value) ? value.join(', ') : String(value);
+  const row = fieldEntries
+    .map(([field, value]) => `${field}: ${shownOf(value as string | number | string[])}`)
+    .join(' · ');
+  for (const [field, value] of fieldEntries) {
+    const shown = shownOf(value as string | number | string[]);
+    const segmentAt = row.indexOf(`${field}: ${shown}`);
+    add(
+      row, { kind: 'field', field }, fieldWeight(doc, field, shown), shown,
+      segmentAt >= 0 ? segmentAt + field.length + 2 : undefined,
+    );
   }
 
   const sections: RetrievalSection[] =
     doc.sections ?? (doc.text ? [{ text: doc.text }] : []);
+  interface Block { text: string; paragraph: number; anchor?: string }
+  const blocks: Block[] = [];
   let paragraph = 0;
   let line = 0;
   for (const section of sections) {
-    for (const block of section.text.split(/\n\s*\n/)) {
+    const rawBlocks = section.text.split(/\n\s*\n/).filter((b) => b.trim());
+    if (!rawBlocks.length) {
+      // span-only section (table header): advance ¶, emit nothing
+      paragraph += section.paragraphs ?? 0;
+      continue;
+    }
+    rawBlocks.forEach((block, blockIndex) => {
       const blockLines = block.split('\n').filter((l) => l.trim());
-      if (!blockLines.length) continue;
       paragraph += 1;
-      // a multi-line block (email header, table row) cites by line;
+      const at = paragraph;
+      if (blockIndex === 0 && (section.paragraphs ?? 1) > 1) {
+        paragraph += (section.paragraphs ?? 1) - 1;
+      }
+      // markdown table: each data row is one passage with its header
+      // labels, never a lone cell ("Amount", "Total principal")
+      const rows = blockLines.map(tableCells);
+      if (rows.length > 1 && rows.every((r) => r !== null)) {
+        const header = rows[0] ?? null;
+        rows.forEach((cells, i) => {
+          line += 1;
+          if (i === 0 || !cells || isTableSeparator(cells)) return;
+          add(rowText(header, cells), {
+            kind: 'line', line, paragraph: at, anchor: section.anchor,
+          });
+        });
+        return;
+      }
+      // a multi-line block (email header) cites by line;
       // ordinary prose cites by paragraph
       if (blockLines.length > 1 && blockLines.every((l) => l.length <= 160)) {
         for (const l of blockLines) {
           line += 1;
-          add(l, { kind: 'line', line, paragraph, anchor: section.anchor });
+          add(l, { kind: 'line', line, paragraph: at, anchor: section.anchor });
         }
       } else {
         line += blockLines.length;
-        add(block, { kind: 'paragraph', paragraph, anchor: section.anchor });
+        blocks.push({ text: block, paragraph: at, anchor: section.anchor });
       }
+    });
+  }
+  // adjacent short paragraphs under one heading merge into a single
+  // answer-bearing passage (index entries, chronology body lines);
+  // the merged passage cites the first ¶ it spans
+  const SHORT = 160;
+  const TARGET = 140;
+  for (let i = 0; i < blocks.length;) {
+    const group = [blocks[i]!];
+    let length = group[0]!.text.replace(/\s+/g, ' ').trim().length;
+    while (
+      length < TARGET && group.length < 3 && i + group.length < blocks.length
+    ) {
+      const next = blocks[i + group.length]!;
+      const nextLength = next.text.replace(/\s+/g, ' ').trim().length;
+      if (next.anchor !== group[0]!.anchor || nextLength >= SHORT) break;
+      if (group[0]!.text.replace(/\s+/g, ' ').trim().length >= SHORT) break;
+      group.push(next);
+      length += nextLength + 1;
     }
+    add(group.map((b) => b.text).join('\n'), {
+      kind: 'paragraph', paragraph: group[0]!.paragraph, anchor: group[0]!.anchor,
+    });
+    i += group.length;
   }
   return chunks;
 }
 
-function snippetAround(text: string, at: number, span = 90): string {
+function snippetAround(text: string, at: number, span = 150): string {
   if (text.length <= span * 2 + 40) return text;
   const start = Math.max(0, Math.min(at - span, text.length - span * 2));
   const end = Math.min(text.length, start + span * 2);
@@ -740,7 +843,23 @@ export class HybridRetriever implements Retriever {
       picked.push(c);
       return true;
     };
-    for (const c of candidates) take(c, 1);
+    // 2026-12-22 (kimi26): prose floor — field/title fragments must
+    // not crowd every answer-bearing paragraph out of the top5.
+    // Reserve slots for the best prose passages first (only ones
+    // scoring within reach of the top hit, so a barely-matching
+    // paragraph never displaces a strong field fact).
+    const proseFloor = limit >= 5 ? 2 : limit >= 3 ? 1 : 0;
+    const topScore = candidates[0]?.score ?? 0;
+    let proseTaken = 0;
+    for (const c of candidates) {
+      if (proseTaken >= proseFloor) break;
+      if (c.locator.kind !== 'paragraph' && c.locator.kind !== 'line') continue;
+      if (c.score < topScore * 0.2) continue;
+      if (take(c, 1)) proseTaken += 1;
+    }
+    for (const c of candidates) {
+      if (!picked.includes(c)) take(c, 1);
+    }
     for (const c of candidates) {
       if (!picked.includes(c)) take(c, maxPerDoc);
     }
@@ -795,9 +914,44 @@ export function answerGrounding(
 function docSections(doc: DocNode | undefined): RetrievalSection[] {
   const sections: RetrievalSection[] = [];
   let heading = '';
+  // paragraphs a cell spans, as the old per-cell walk counted them
+  const cellParagraphs = (node: DocNode): number => {
+    let count = 0;
+    const visit = (n: DocNode) => {
+      if ((n.type === 'paragraph' || n.type === 'listItem') && docText(n).trim()) count += 1;
+      else n.content?.forEach(visit);
+    };
+    visit(node);
+    return count;
+  };
   const walk = (node: DocNode) => {
     if (node.type === 'heading') {
       heading = docText(node).trim();
+      return;
+    }
+    // 2026-12-22 (kimi26): a table row is one passage with its header
+    // labels — cells cited alone ("Amount") are not answer-bearing.
+    // The header row emits no passage of its own; its span still
+    // advances ¶ so later paragraphs keep their numbers.
+    if (node.type === 'table' || node.type === 'tableRow') {
+      const rows = node.type === 'table'
+        ? (node.content ?? []).filter((n) => n.type === 'tableRow')
+        : [node];
+      let header: string[] | null = null;
+      for (const rowNode of rows) {
+        const cells = rowNode.content ?? [];
+        const texts = cells.map((c) => docText(c).replace(/\s+/g, ' ').trim());
+        const span = cells.reduce((sum, c) => sum + cellParagraphs(c), 0);
+        const isHeader = cells.length > 0 && cells.every((c) => c.type === 'tableHeader');
+        if (isHeader) {
+          header = texts;
+          sections.push({ anchor: heading || undefined, text: '', paragraphs: span });
+          continue;
+        }
+        const text = rowText(header, texts);
+        if (text) sections.push({ anchor: heading || undefined, text, paragraphs: Math.max(span, 1) });
+        else if (span) sections.push({ anchor: heading || undefined, text: '', paragraphs: span });
+      }
       return;
     }
     if (node.type === 'paragraph' || node.type === 'listItem') {
