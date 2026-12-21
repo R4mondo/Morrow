@@ -328,7 +328,7 @@ describe('rendered panel', () => {
     expect(host.textContent).toContain('Rules · vault data');
     expect(host.textContent).toContain('Main thread answer.');
     // read-only processing note; the operable switch lives in the top bar
-    expect(host.textContent).toContain('Cloud · Demo · logged');
+    expect(host.textContent).toContain('Demo · local extract · logged'); // no endpoint configured: never Cloud (kimi26)
     expect(host.querySelector('button[role="switch"]')).toBeNull();
     const card = [...host.querySelectorAll('.rp-card-label')].find((b) => b.textContent?.includes('Hearing'))!;
     await click(card);

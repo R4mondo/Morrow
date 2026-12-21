@@ -276,6 +276,12 @@ export interface ChatRequest extends GatewayCallOpts {
   confirmed?: boolean;
   temperature?: number;
   maxTokens?: number;
+  /** Ollama only: false disables the model's thinking phase (2026-12-22
+   *  kimi26 — local MiniCPM thinking pushed most asks past the old 10s
+   *  timeout at no measured quality gain). Never sent to OpenAI-shaped
+   *  providers, and it changes nothing about egress: the guard above
+   *  runs on level + locality exactly as before. */
+  think?: boolean;
 }
 
 async function resolveApiKey(provider: ProviderConfig, opts: GatewayCallOpts): Promise<string | undefined> {
@@ -446,6 +452,7 @@ export async function chatCompletion(req: ChatRequest): Promise<ChatResult> {
         body: {
           model: provider.model,
           stream: false,
+          ...(req.think !== undefined ? { think: req.think } : {}),
           messages: req.messages,
           options: {
             ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),

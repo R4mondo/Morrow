@@ -37,7 +37,7 @@
 // message to append. Closing the main tab is allowed; "+" → AI chat
 // recreates it and the shared thread reappears.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent as ReactDragEvent } from 'react';
+import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import {
   ArrowUp,
   Blocks,
@@ -72,7 +72,10 @@ import {
   Unplug,
   X,
 } from 'lucide-react';
-import type { AiMode, AskResult, Passage, Reminder } from './ai';
+import type { AiConfig, AiMode, AskResult, Passage, Reminder } from './ai';
+import { modeNoteLabel, providerLocalityLabel, readAiConfig } from './ai';
+import { citedSourceNumbers, parseAnswer } from './answerText';
+import type { AnswerInline } from './answerText';
 import { isSubmitEnter } from './ime';
 import './polish-rail.css';
 import type { DisclosureEntry } from './disclosure';
@@ -948,6 +951,10 @@ export interface RightPanelTabsProps {
   chat: RpChatMessage[];
   busy?: boolean;
   aiMode: AiMode;
+  /** endpoint config for the locality note; defaults to readAiConfig()
+   *  (env), the same config askAi falls back to — the note must describe
+   *  the endpoint that will actually be called, not the mode name */
+  aiConfig?: AiConfig;
   /**
    * Ask from any AI tab. For the main thread (ctx.isMainThread) append to
    * `chat` as today and return void; for extra tabs resolve with the AI
@@ -1295,6 +1302,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             messages={active.id === RP_MAIN_AI_TAB_ID ? chat : (active.thread ?? [])}
             busy={active.id === RP_MAIN_AI_TAB_ID ? busy || busyTabs.has(active.id) : busyTabs.has(active.id)}
             aiMode={aiMode}
+            aiConfig={props.aiConfig ?? readAiConfig()}
             reminders={topReminders(reminders, state.dismissedReminders, 3, state.reminderOrder)}
             remindersSource={remindersSource}
             showReminders={active.id === RP_MAIN_AI_TAB_ID || (active.thread ?? []).length === 0}
@@ -1432,11 +1440,72 @@ const SKILL_GROUPS: { execution: RpSkillExecution; heading: string }[] = [
   { execution: 'unavailable', heading: 'Not connected' },
 ];
 
+/**
+ * Answer body (2026-12-22 kimi26): minimal markdown as React text nodes
+ * (never HTML), [n] citations as buttons jumping to their source.
+ * Citations naming a source that was not sent stay inert text.
+ */
+function AnswerText({
+  text,
+  sources,
+  onOpenDoc,
+}: {
+  text: string;
+  sources: Passage[];
+  onOpenDoc?: (pageId: string) => void;
+}) {
+  const renderInline = (nodes: AnswerInline[], keyPrefix: string): ReactNode[] =>
+    nodes.map((node, i) => {
+      const key = `${keyPrefix}-${i}`;
+      switch (node.kind) {
+        case 'text':
+          return node.text;
+        case 'bold':
+          return <strong key={key}>{renderInline(node.children, key)}</strong>;
+        case 'italic':
+          return <em key={key}>{renderInline(node.children, key)}</em>;
+        case 'code':
+          return <code key={key}>{node.text}</code>;
+        case 'cite': {
+          const source = sources[node.n - 1]!;
+          return (
+            <button
+              key={key}
+              type="button"
+              className="rp-cite"
+              title={`${source.title} · ${source.anchor} — open source at passage`}
+              aria-label={`Open source ${node.n}: ${source.title}`}
+              onClick={() => { onOpenDoc?.(source.pageId); jumpToPassage(source); }}
+            >
+              [{node.n}]
+            </button>
+          );
+        }
+      }
+    });
+  return (
+    <div className="rp-answer">
+      {parseAnswer(text, sources.length).map((block, i) =>
+        block.kind === 'list' ? (
+          block.ordered ? (
+            <ol key={i}>{block.items.map((item, j) => <li key={j}>{renderInline(item, `${i}-${j}`)}</li>)}</ol>
+          ) : (
+            <ul key={i}>{block.items.map((item, j) => <li key={j}>{renderInline(item, `${i}-${j}`)}</li>)}</ul>
+          )
+        ) : (
+          <p key={i}>{renderInline(block.children, `${i}`)}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 function AiTabView({
   tab,
   messages,
   busy,
   aiMode,
+  aiConfig,
   reminders,
   remindersSource,
   showReminders,
@@ -1459,6 +1528,7 @@ function AiTabView({
   messages: RpChatMessage[];
   busy: boolean;
   aiMode: AiMode;
+  aiConfig: AiConfig;
   reminders: Reminder[];
   remindersSource: 'rules' | 'model';
   showReminders: boolean;
@@ -1567,6 +1637,8 @@ function AiTabView({
         // clipboard unavailable: the answer is still selectable on screen
       });
   };
+
+  const modeNote = modeNoteLabel(aiMode, aiConfig);
 
   return (
     <>
@@ -1721,24 +1793,30 @@ function AiTabView({
                     </span>
                   )}
                 </div>
-                <p className="rp-answer">{m.text}</p>
+                <AnswerText text={m.text} sources={m.result?.sources ?? []} onOpenDoc={onOpenDoc} />
                 {m.result && m.result.sources.length > 0 && (
                   <div className="rp-sources" aria-label="Sources">
-                    {m.result.sources.map((s, n) => (
-                      <button
-                        key={`${s.pageId}-${n}`}
-                        className="rp-source"
-                        title={`${s.title} · ${s.anchor}${s.paragraph ? ` · ¶${s.paragraph}` : ''}${s.synthetic ? ' · synthetic demo data' : ''}${s.truncated ? ' · passage excerpted/truncated' : ''} — open source at passage`}
-                        onClick={() => { onOpenDoc?.(s.pageId); jumpToPassage(s); }}
-                      >
-                        <FileText size={11} aria-hidden />
-                        [{n + 1}] {s.title}
-                        {s.anchor !== 'properties' && ` · ${s.anchor}`}
-                        {s.paragraph ? ` · ¶${s.paragraph}` : ''}
-                        {s.synthetic && ' · synthetic'}
-                        {s.truncated && ' · truncated…'}
-                      </button>
-                    ))}
+                    {m.result.sources.map((s, n) => {
+                      // a retrieved source the answer never cites must not
+                      // borrow the cited ones' credibility (kimi26)
+                      const cited = citedSourceNumbers(m.text, m.result!.sources.length).has(n + 1);
+                      return (
+                        <button
+                          key={`${s.pageId}-${n}`}
+                          className={`rp-source${cited ? '' : ' uncited'}`}
+                          title={`${s.title} · ${s.anchor}${s.paragraph ? ` · ¶${s.paragraph}` : ''}${s.synthetic ? ' · synthetic demo data' : ''}${s.truncated ? ' · passage excerpted/truncated' : ''}${cited ? '' : ' · retrieved but not cited in the answer'} — open source at passage`}
+                          onClick={() => { onOpenDoc?.(s.pageId); jumpToPassage(s); }}
+                        >
+                          <FileText size={11} aria-hidden />
+                          [{n + 1}] {s.title}
+                          {s.anchor !== 'properties' && ` · ${s.anchor}`}
+                          {s.paragraph ? ` · ¶${s.paragraph}` : ''}
+                          {s.synthetic && ' · synthetic'}
+                          {s.truncated && ' · truncated…'}
+                          {!cited && ' · not cited'}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 {m.result && (
@@ -1901,13 +1979,15 @@ function AiTabView({
             <Blocks size={13} aria-hidden /> Skills
           </button>
           {/* read-only processing note: the operable switch lives in the
-              top bar (and Settings), never duplicated here */}
+              top bar (and Settings), never duplicated here. Locality is
+              the endpoint's, not the mode name's (kimi26): Demo with no
+              endpoint is a local extract, Local on a remote host is remote. */}
           <span
             className="rp-mode-note"
-            title="Where answers are processed · every use is logged to Disclosure · change it in the top bar"
+            title={`${providerLocalityLabel(aiMode, aiConfig)} · every use is logged to Disclosure · change it in the top bar`}
           >
-            {aiMode === 'demo' ? <Cloud size={13} aria-hidden /> : <Monitor size={13} aria-hidden />}
-            {aiMode === 'demo' ? 'Cloud · Demo · logged' : 'Local · logged'}
+            {modeNote.remote ? <Cloud size={13} aria-hidden /> : <Monitor size={13} aria-hidden />}
+            {modeNote.text}
           </span>
           <button className="rp-send" aria-label="Ask" title="Ask (Enter)" disabled={(!draft.trim() && !quote) || busy} onClick={submit}>
             <ArrowUp size={16} aria-hidden />

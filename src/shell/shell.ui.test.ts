@@ -77,7 +77,7 @@ describe.skipIf(!existsSync(VAULT))('shell interaction sweep', () => {
     expect(aiSwitch().getAttribute('aria-checked')).toBe('false');
     // one operable switch in the top bar; the rail only notes the mode
     expect(host.querySelectorAll('button[role="switch"][aria-label^="AI mode"]')).toHaveLength(1);
-    expect(text()).toContain('Cloud · Demo · logged');
+    expect(text()).toContain('Demo · local extract · logged'); // no endpoint configured: never Cloud (kimi26)
     expect(text()).toContain('Synthetic demo · CC BY 4.0');
     expect(text()).not.toContain('Demo date');
     expect(host.querySelector('[aria-label^="Save status"]')).toBeTruthy();
