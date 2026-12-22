@@ -47,13 +47,17 @@ export function emojiName(text: string): string {
     .slice(0, 32);
 }
 
-async function read(path: string): Promise<CustomEmoji | null> {
+async function read(path: string, size?: number): Promise<CustomEmoji | null> {
+  // skip oversized files before reading them whole into memory
+  if (size !== undefined && size > MAX_EMOJI_BYTES) return null;
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   const type = TYPES[ext];
   const name = emojiName(path.split('/').pop() ?? '');
   if (!type || !name) return null;
   const bytes = await desktop?.vault?.readBytes(path);
-  if (!bytes) return null;
+  // the add-entry cap must hold on load too: a synced or planted
+  // oversized file is skipped, not read whole into memory
+  if (!bytes || bytes.length > MAX_EMOJI_BYTES) return null;
   const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type }));
   return { name, path, url };
 }
@@ -63,7 +67,7 @@ export function loadCustomEmoji(force = false): Promise<void> {
   loaded ??= (async () => {
     try {
       const files = (await desktop?.vault?.list(FOLDER)) ?? [];
-      const items = await Promise.all(files.slice(0, 500).map((file) => read(file.path)));
+      const items = await Promise.all(files.slice(0, 500).map((file) => read(file.path, file.size)));
       publish(items.filter((item): item is CustomEmoji => item !== null));
     } catch {
       // no emoji of your own yet

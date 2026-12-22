@@ -259,6 +259,7 @@ pub fn chooser_start(start: Option<String>) -> PathBuf {
 fn copy_excluded(relative: &Path) -> bool {
     [
         ".trash",
+        ".morrow/deleted",
         ".morrow/history",
         ".morrow/whoop-revisions.json",
         ".morrow/whoop-disclosure.jsonl",
@@ -3423,6 +3424,7 @@ mod tests {
         // C4: trash, the disclosure log and per-computer bookkeeping
         // stay behind too
         assert!(copy_excluded(Path::new(".trash")));
+        assert!(copy_excluded(Path::new(".morrow/deleted")));
         assert!(copy_excluded(Path::new(".morrow/whoop-disclosure.jsonl")));
         assert!(copy_excluded(Path::new(".morrow/whoop-disclosure-anchor.json")));
         assert!(copy_excluded(Path::new(".morrow/recent.json")));

@@ -30,7 +30,9 @@ const Logo = lazy(() => import('./app/components/primitives').then((m) => ({ def
 
 const WHOOP_SHELL = import.meta.env.VITE_WHOOP_SHELL === '1';
 // index.html is shared with the desktop app; the demo build names itself
-if (WHOOP_SHELL) document.title = 'Whoop Whoop — Aldermere demo (synthetic data only)';
+// neutral title: whether the open vault is the synthetic demo is
+// shown in-app from the vault itself, never hardcoded here
+if (WHOOP_SHELL) document.title = 'Whoop Whoop';
 
 type BootState =
   | { kind: 'loading' }
