@@ -59,7 +59,9 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null> {
   const type = customEmojiType(ext);
   const name = emojiName(path.split('/').pop() ?? '');
   if (!type || !name) return null;
-  const bytes = await desktop?.vault?.readBytes(path);
+  // patrol 1212: one unreadable file is skipped, never fatal to the
+  // batch — Promise.all would otherwise drop every emoji
+  const bytes = await desktop?.vault?.readBytes(path).catch(() => null);
   // the add-entry cap must hold on load too: an honest size is
   // skipped before reading (above); a lying or racing size is read
   // then dropped here, so the cap holds either way (patrol 1152)
@@ -68,8 +70,13 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null> {
   return { name, path, url };
 }
 
+let loadGeneration = 0;
+
 export function loadCustomEmoji(force = false): Promise<void> {
   if (force) loaded = null;
+  // patrol 1212: a slower older load must never publish over a newer
+  // one (removed emoji resurrecting, live URLs revoked)
+  const generation = force ? ++loadGeneration : loadGeneration;
   loaded ??= (async () => {
     try {
       const files = (await desktop?.vault?.list(FOLDER)) ?? [];
@@ -80,7 +87,19 @@ export function loadCustomEmoji(force = false): Promise<void> {
       for (let i = 0; i < queue.length; i += 16) {
         items.push(...(await Promise.all(queue.slice(i, i + 16).map((file) => read(file.path, file.size)))));
       }
-      publish(items.filter((item): item is CustomEmoji => item !== null));
+      if (generation !== loadGeneration) return;
+      // patrol 1212: two files answering to one name (dup.png/dup.gif)
+      // publish once — first by path, deterministic; the rest stay
+      // taken names for addCustomEmoji via takenNames
+      const seen = new Set<string>();
+      const unique = items
+        .filter((item): item is CustomEmoji => item !== null)
+        .sort((a, b) => a.path.localeCompare(b.path))
+        .filter((item) => !seen.has(item.name) && seen.add(item.name));
+      for (const item of items) {
+        if (item && !unique.includes(item)) URL.revokeObjectURL(item.url);
+      }
+      publish(unique);
     } catch {
       // no emoji of your own yet
     }

@@ -337,6 +337,12 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
      never hides; at phone width the icon-only save status sheds so
      save-as/Aa/focus are not clipped by the nowrap bar */
   .whoop-top .w-save-status{display:none}
+  /* patrol 1212: the bar also carries the mode pill, clock badge and
+     Reset demo; shed the Demo/Local words (switch + aria stay) and
+     let the badge ellipsize so capsule/save-as/Aa/focus/panel-toggle
+     are never clipped at phone width */
+  .whoop-top .w-ai-switch-label{display:none}
+  .whoop-top .whoop-clock-badge{min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
 /* tree rows must shrink inside the rail so ellipsis, not the rail edge,
    decides where a long name ends */
