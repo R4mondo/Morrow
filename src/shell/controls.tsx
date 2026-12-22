@@ -4,8 +4,29 @@
 // composer, Settings) renders these so the switch looks and behaves
 // identically everywhere. On = Local (nothing leaves the machine),
 // off = Demo (cloud endpoint, synthetic data only).
-import { Check, HardDrive, TriangleAlert } from 'lucide-react';
+import { Check, FlaskConical, HardDrive, TriangleAlert } from 'lucide-react';
 import type { AiMode } from './ai';
+
+/**
+ * Resident synthetic label (patrol 1132): vault-derived, shown in the
+ * top bar on every screen whenever the open vault is the synthetic
+ * demo case — the submission draft promises the demo is labelled on
+ * screen. A real vault renders nothing, never a mislabel.
+ */
+export function SyntheticCapsule({ synthetic }: { synthetic: boolean }) {
+  if (!synthetic) return null;
+  return (
+    <span
+      className="whoop-synthetic-capsule"
+      role="status"
+      aria-label="Synthetic demo data"
+      title="Synthetic demo data — invented case, CC BY 4.0"
+    >
+      <FlaskConical size={12} aria-hidden />
+      Synthetic
+    </span>
+  );
+}
 
 export function AiModeSwitch({
   mode,

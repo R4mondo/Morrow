@@ -98,7 +98,7 @@ import { REVISIONS_FILE, RevisionStore } from './revisionStore';
 import type { DocRevisionState } from './revisionStore';
 import { FileContextMenu, EvidenceBadge } from './FileContextMenu';
 import { fileMenuItems, canDrop, checkRename, evidenceRef, matchesEvidenceQuery, planBatchMove, stripEvidenceRef } from './fileops';
-import { AiModeSwitch, SaveStatusIcon } from './controls';
+import { AiModeSwitch, SaveStatusIcon, SyntheticCapsule } from './controls';
 import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
 import { ChronologyView, TimetableView, useCaseWorkTime } from './ChronoTimetable';
@@ -2383,6 +2383,7 @@ export function Shell({ webDemo }: ShellProps) {
               <ArrowRight size={16} aria-hidden />
             </button>
           </span>
+          <SyntheticCapsule synthetic={syntheticVault} />
             <span className="whoop-top-spacer" />
           <SaveStatusIcon state={saveStatus.state} />
           <button

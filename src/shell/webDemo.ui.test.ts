@@ -42,6 +42,12 @@ describe('web demo shell sweep', () => {
     expect(text()).toContain('Aldermere v. Vostrel');
     expect(host.querySelector('button[role="switch"][aria-label^="AI mode Demo"]')).toBeTruthy();
     expect(text()).toContain('Synthetic demo · CC BY 4.0');
+    // patrol 1132: resident synthetic capsule in the top bar, before
+    // any AI message, and still there with the rail collapsed
+    expect(host.querySelector('.whoop-top .whoop-synthetic-capsule')?.textContent).toContain('Synthetic');
+    await click(host.querySelector('button[aria-label="Collapse sidebar"]')!);
+    expect(host.querySelector('.whoop-top .whoop-synthetic-capsule')).toBeTruthy();
+    await click(host.querySelector('button[aria-label="Expand sidebar"]')!);
     expect(text()).not.toContain('Demo date');
     expect(button('Reset demo')).toBeTruthy();
     expect(text()).not.toContain('Browser storage unavailable');

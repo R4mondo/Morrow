@@ -466,6 +466,8 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
 .whoop-add-entry:hover{background:#dfe7f0}
 .whoop-readonly-badge{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;
   border-radius:6px;background:#e8ecef;color:var(--w-muted);font-size:12px;font-weight:600;vertical-align:middle}
+.whoop-synthetic-capsule{display:inline-flex;align-items:center;gap:4px;flex:none;height:24px;padding:0 9px;
+  border-radius:999px;background:var(--w-accent-soft);color:var(--w-accent);font-size:11.5px;font-weight:600;white-space:nowrap}
 .whoop-disc-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .whoop-disc-head h1{margin-right:2px}
 .whoop-canvas-head{display:flex;align-items:center;gap:14px}

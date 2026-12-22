@@ -14,6 +14,11 @@ const TYPES: Record<string, string> = {
   webp: 'image/webp',
   svg: 'image/svg+xml',
 };
+/** MIME type for an emoji file extension; prototype keys
+ * (constructor, tostring…) are not types (patrol 1132) */
+export function customEmojiType(ext: string): string | null {
+  return Object.hasOwn(TYPES, ext) ? TYPES[ext]! : null;
+}
 export const MAX_EMOJI_BYTES = 1024 * 1024;
 export const CUSTOM_PREFIX = 'emoji:';
 
@@ -51,7 +56,7 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null> {
   // skip oversized files before reading them whole into memory
   if (size !== undefined && size > MAX_EMOJI_BYTES) return null;
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  const type = TYPES[ext];
+  const type = customEmojiType(ext);
   const name = emojiName(path.split('/').pop() ?? '');
   if (!type || !name) return null;
   const bytes = await desktop?.vault?.readBytes(path);
@@ -103,7 +108,7 @@ async function takenNames(): Promise<Set<string>> {
   try {
     for (const file of (await desktop?.vault?.list(FOLDER)) ?? []) {
       const ext = file.path.split('.').pop()?.toLowerCase() ?? '';
-      const name = TYPES[ext] ? emojiName(file.path.split('/').pop() ?? '') : '';
+      const name = customEmojiType(ext) ? emojiName(file.path.split('/').pop() ?? '') : '';
       if (name) taken.add(name);
     }
   } catch {
@@ -117,7 +122,7 @@ export async function addCustomEmoji(file: File, wanted?: string): Promise<Custo
   await loadCustomEmoji();
   const ext = (file.name.split('.').pop() ?? '').toLowerCase();
   const fromType = Object.entries(TYPES).find(([, type]) => type === file.type)?.[0];
-  const kind = TYPES[ext] ? ext : fromType;
+  const kind = customEmojiType(ext) ? ext : fromType;
   if (!kind || file.size > MAX_EMOJI_BYTES || !desktop?.vault) return null;
   const base = emojiName(wanted ?? file.name) || 'emoji';
   const data = await file.arrayBuffer();
@@ -166,7 +171,7 @@ async function storeCustomEmoji(
       byName.get(name) ?? {
         name,
         path,
-        url: URL.createObjectURL(new Blob([data], { type: TYPES[kind] })),
+        url: URL.createObjectURL(new Blob([data], { type: customEmojiType(kind) ?? undefined })),
       }
     );
   }
