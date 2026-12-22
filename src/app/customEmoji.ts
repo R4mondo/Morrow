@@ -60,8 +60,9 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null> {
   const name = emojiName(path.split('/').pop() ?? '');
   if (!type || !name) return null;
   const bytes = await desktop?.vault?.readBytes(path);
-  // the add-entry cap must hold on load too: a synced or planted
-  // oversized file is skipped, not read whole into memory
+  // the add-entry cap must hold on load too: an honest size is
+  // skipped before reading (above); a lying or racing size is read
+  // then dropped here, so the cap holds either way (patrol 1152)
   if (!bytes || bytes.length > MAX_EMOJI_BYTES) return null;
   const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type }));
   return { name, path, url };
@@ -72,7 +73,13 @@ export function loadCustomEmoji(force = false): Promise<void> {
   loaded ??= (async () => {
     try {
       const files = (await desktop?.vault?.list(FOLDER)) ?? [];
-      const items = await Promise.all(files.slice(0, 500).map((file) => read(file.path, file.size)));
+      // bounded batches (patrol 1152): 500 files at up to 1MB each
+      // must not all be in flight — and in memory — at once
+      const queue = files.slice(0, 500);
+      const items: (CustomEmoji | null)[] = [];
+      for (let i = 0; i < queue.length; i += 16) {
+        items.push(...(await Promise.all(queue.slice(i, i + 16).map((file) => read(file.path, file.size)))));
+      }
       publish(items.filter((item): item is CustomEmoji => item !== null));
     } catch {
       // no emoji of your own yet

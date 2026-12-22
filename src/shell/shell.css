@@ -333,6 +333,10 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
 @media (max-width:640px){
   .whoop.is-narrow .whoop-main{padding:8px 12px 20px}
   .whoop.is-narrow .whoop-history{display:none}
+  /* patrol 1152: the resident Synthetic capsule is flex:none and
+     never hides; at phone width the icon-only save status sheds so
+     save-as/Aa/focus are not clipped by the nowrap bar */
+  .whoop-top .w-save-status{display:none}
 }
 /* tree rows must shrink inside the rail so ellipsis, not the rail edge,
    decides where a long name ends */
