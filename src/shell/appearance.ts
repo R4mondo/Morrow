@@ -129,7 +129,8 @@ export function clampTypography(input: Partial<TypographySettings> | null | unde
   const L = TYPOGRAPHY_LIMITS;
   const d = DEFAULT_TYPOGRAPHY;
   return {
-    fontSize: Math.round(clamp(t.fontSize, L.fontSize.min, L.fontSize.max, d.fontSize)),
+    // tenth steps: pinch zoom is continuous, integer rounding made it jump
+    fontSize: Math.round(clamp(t.fontSize, L.fontSize.min, L.fontSize.max, d.fontSize) * 10) / 10,
     lineHeight: round2(clamp(t.lineHeight, L.lineHeight.min, L.lineHeight.max, d.lineHeight)),
     fontFamily: t.fontFamily === 'sans' ? 'sans' : 'serif',
     measureCh: Math.round(clamp(t.measureCh, L.measureCh.min, L.measureCh.max, d.measureCh)),
@@ -371,6 +372,21 @@ export function wheelZoomSteps(
   const total = accumulated - deltaY * scale;
   const steps = Math.trunc(total / 50);
   return { steps, remainder: total - steps * 50 };
+}
+
+/**
+ * Pinch / ctrl+wheel as continuous zoom (Raymond 2026-12-23 双指滑动):
+ * trackpad pinch arrives as ctrl+wheel trickle of small deltas, mouse
+ * notch as |deltaY|≈100. Exponential scaling keeps both proportional;
+ * per-event delta is capped so one notch cannot leap. Result keeps
+ * half steps via clampTypography.
+ */
+export function pinchZoomFontSize(current: number, deltaY: number, deltaMode: number): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0 || !Number.isFinite(current)) return current;
+  const scale = deltaMode === 1 ? 20 : deltaMode === 2 ? 400 : 1;
+  const capped = Math.max(-60, Math.min(60, deltaY * scale));
+  const next = current * Math.exp(-capped * 0.0016);
+  return clampTypography({ fontSize: next }).fontSize;
 }
 
 /** Human-readable shortcut labels for Settings / tooltips (icon-first UI). */

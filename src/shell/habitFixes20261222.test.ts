@@ -51,7 +51,8 @@ describe('document zoom wiring', () => {
     expect(shell).toMatch(/addEventListener\('wheel'/);
     expect(shell).toContain("closest('.whoop-doc-wrap')");
     expect(shell).toMatch(/e\.ctrlKey \|\| e\.metaKey/);
-    expect(shell).toContain('wheelZoomSteps');
+    // 2026-12-23: discrete steps superseded by continuous pinch zoom
+    expect(shell).toContain('pinchZoomFontSize');
     expect(shell).toContain('updateTypography');
   });
 

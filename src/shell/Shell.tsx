@@ -76,7 +76,7 @@ import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
-import { TYPOGRAPHY_LIMITS, docZoomPercent, fontSizeForDocZoom, wheelZoomSteps } from './appearance';
+import { docZoomPercent, fontSizeForDocZoom, pinchZoomFontSize } from './appearance';
 import { desktop } from '../app/platform/desktop';
 import { CanvasTabs, CanvasEmptyGuide, addCardToCanvas, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
 import {
@@ -1119,24 +1119,54 @@ export function Shell({ webDemo }: ShellProps) {
     typographyRef.current = appearance.typography;
   }, [appearance.typography]);
   useEffect(() => {
-    let accumulated = 0;
+    let anchor: { scroller: HTMLElement; el: Element; pointerY: number; offset: number } | null = null;
+    let anchorFrame = 0;
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const target = e.target as Element | null;
       if (!target || typeof target.closest !== 'function' || !target.closest('.whoop-doc-wrap')) return;
       e.preventDefault();
-      const r = wheelZoomSteps(accumulated, e.deltaY, e.deltaMode);
-      accumulated = r.remainder;
-      if (r.steps !== 0) {
-        // shadow the size in the ref so a burst of wheel events steps
-        // from the last step, not from the last render
-        const t = typographyRef.current;
-        const fontSize = Math.min(
-          TYPOGRAPHY_LIMITS.fontSize.max,
-          Math.max(TYPOGRAPHY_LIMITS.fontSize.min, t.fontSize + r.steps),
-        );
-        typographyRef.current = { ...t, fontSize };
-        updateTypography(typographyRef.current);
+      // pinch (ctrl+wheel trickle) and ctrl/meta+scroll share one
+      // continuous path; shadow the size in the ref so a burst steps
+      // from the last event, not the last render
+      const t = typographyRef.current;
+      const fontSize = pinchZoomFontSize(t.fontSize, e.deltaY, e.deltaMode);
+      if (fontSize === t.fontSize) return;
+      // anchor: keep the line under the pointer in place across the
+      // reflow — capture its fraction of the scroll height before the
+      // size change, restore after layout (版面适配, Raymond 2026-12-23)
+      const scroller = target.closest('.whoop-main') as HTMLElement | null;
+      const rect = scroller?.getBoundingClientRect();
+      const pointerY = rect ? e.clientY - rect.top : 0;
+      // capture the anchor once per burst: the paragraph under the
+      // pointer. Mid-burst scrollTop is stale (layout changed,
+      // restore pending); the element identity is invariant.
+      if (scroller && (!anchor || anchor.scroller !== scroller)) {
+        const el = target.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th') ?? target;
+        const offset = pointerY - (el.getBoundingClientRect().top - (rect?.top ?? 0));
+        anchor = { scroller, el, pointerY, offset };
+      } else if (anchor) {
+        anchor.pointerY = pointerY;
+      }
+      typographyRef.current = { ...t, fontSize };
+      updateTypography(typographyRef.current);
+      if (anchor) {
+        // write the CSS var synchronously (the appearance effect
+        // writes the same value after render) so layout is final
+        // now and the anchor restore measures the new layout, not
+        // the old one — async restore drifted a paragraph per burst
+        const root = anchor.scroller.closest('.whoop') as HTMLElement | null;
+        root?.style.setProperty('--whoop-font-size', `${fontSize}px`);
+        const sRect = anchor.scroller.getBoundingClientRect();
+        const eRect = anchor.el.getBoundingClientRect();
+        anchor.scroller.scrollTop += (eRect.top - sRect.top) - (anchor.pointerY - anchor.offset);
+        // keep the anchor for the rest of the burst; a short idle
+        // gap ends it so the next pinch re-anchors under the pointer
+        cancelAnimationFrame(anchorFrame);
+        const a = anchor;
+        anchorFrame = requestAnimationFrame(() => {
+          setTimeout(() => { if (anchor === a) anchor = null; }, 180);
+        });
       }
     };
     document.addEventListener('wheel', onWheel, { passive: false });
