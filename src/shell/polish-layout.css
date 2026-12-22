@@ -51,7 +51,12 @@
     z-index:61;box-shadow:12px 0 32px rgba(28,28,30,.16)}
   .whoop-main{padding:14px 16px}
   .whoop-top{gap:6px;flex-wrap:nowrap;overflow:hidden}
-  .whoop-reset-btn{display:none}
+  /* patrol 1252: Reset demo is a key control — never shed it at
+     narrow/zoom widths; the clock badge shrinks and ellipsizes
+     instead (flex:none from .whoop-capsule kept min-width:0 and
+     ellipsis from ever engaging, clipping mode/panel controls) */
+  .whoop-top .whoop-clock-badge{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .whoop-reset-btn{padding:5px 9px}
   .whoop-tip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .whoop-table{display:block;overflow-x:auto}
 }

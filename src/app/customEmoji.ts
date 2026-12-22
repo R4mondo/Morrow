@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { desktop } from './platform/desktop';
 import { recordedImport } from './platform/recordedSave';
+import { vaultIoSealed } from './platform/vaultGate';
 
 const FOLDER = '.morrow/emoji';
 const TYPES: Record<string, string> = {
@@ -52,7 +53,13 @@ export function emojiName(text: string): string {
     .slice(0, 32);
 }
 
-async function read(path: string, size?: number): Promise<CustomEmoji | null> {
+// patrol 1252: a read refused by the vault IO seal (switch window)
+// is not "file gone" — the load must abort unpublished and stay
+// retryable, or a failed select + unseal leaves a partial set
+// cached as the whole folder
+const SEALED = Symbol('sealed');
+
+async function read(path: string, size?: number): Promise<CustomEmoji | null | typeof SEALED> {
   // skip oversized files before reading them whole into memory
   if (size !== undefined && size > MAX_EMOJI_BYTES) return null;
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
@@ -61,7 +68,8 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null> {
   if (!type || !name) return null;
   // patrol 1212: one unreadable file is skipped, never fatal to the
   // batch — Promise.all would otherwise drop every emoji
-  const bytes = await desktop?.vault?.readBytes(path).catch(() => null);
+  const bytes = await desktop?.vault?.readBytes(path).catch(() => (vaultIoSealed() ? SEALED : null));
+  if (bytes === SEALED) return SEALED;
   // the add-entry cap must hold on load too: an honest size is
   // skipped before reading (above); a lying or racing size is read
   // then dropped here, so the cap holds either way (patrol 1152)
@@ -91,17 +99,28 @@ export function loadCustomEmoji(force = false): Promise<void> {
       };
       // bounded batches (patrol 1152): 500 files at up to 1MB each
       // must not all be in flight — and in memory — at once
-      const queue = [...files].sort(byPath).slice(0, 500);
-      const items: (CustomEmoji | null)[] = [];
+      // patrol 1252: files that can never publish (unsupported
+      // type, empty name, known-oversized) must not consume cap
+      // slots and push the dedupe winner past 500
+      const eligible = files.filter((file) => {
+        if (file.size !== undefined && file.size > MAX_EMOJI_BYTES) return false;
+        const ext = file.path.split('.').pop()?.toLowerCase() ?? '';
+        return customEmojiType(ext) !== null && emojiName(file.path.split('/').pop() ?? '') !== '';
+      });
+      const queue = [...eligible].sort(byPath).slice(0, 500);
+      const items: (CustomEmoji | null | typeof SEALED)[] = [];
       for (let i = 0; i < queue.length; i += 16) {
         // patrol 1232: a superseded load stops reading instead of
         // walking the whole folder for a result nobody publishes
         if (generation !== loadGeneration) break;
         items.push(...(await Promise.all(queue.slice(i, i + 16).map((file) => read(file.path, file.size)))));
       }
-      if (generation !== loadGeneration) {
+      if (generation !== loadGeneration || items.includes(SEALED)) {
         // patrol 1232: unpublished object URLs are revoked, not leaked
-        for (const item of items) if (item) URL.revokeObjectURL(item.url);
+        for (const item of items) if (item && item !== SEALED) URL.revokeObjectURL(item.url);
+        // patrol 1252: sealed mid-load — publish nothing, keep the
+        // previous set, and let the next plain load retry
+        if (generation === loadGeneration) loaded = null;
         return;
       }
       // patrol 1212: two files answering to one name (dup.png/dup.gif)
@@ -109,11 +128,11 @@ export function loadCustomEmoji(force = false): Promise<void> {
       // taken names for addCustomEmoji via takenNames
       const seen = new Set<string>();
       const unique = items
-        .filter((item): item is CustomEmoji => item !== null)
+        .filter((item): item is CustomEmoji => item !== null && item !== SEALED)
         .sort(byPath)
         .filter((item) => !seen.has(item.name) && seen.add(item.name));
       for (const item of items) {
-        if (item && !unique.includes(item)) URL.revokeObjectURL(item.url);
+        if (item && item !== SEALED && !unique.includes(item)) URL.revokeObjectURL(item.url);
       }
       publish(unique);
     } catch {
