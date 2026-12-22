@@ -17,9 +17,19 @@ import type { DesktopVaultApi } from './desktop';
 // seals once and unseals once on failure, success reloads into a
 // fresh context. A stray unseal floors at zero.
 let sealCount = 0;
+// patrol 1342: a seal that opens and closes entirely inside one
+// in-flight read is invisible to vaultIoSealed() by catch time;
+// the epoch lets the reader tell "refused by a seal that has since
+// lifted" from an ordinary failure
+let sealEpoch = 0;
 
 export function sealVaultIo(): void {
   sealCount++;
+  sealEpoch++;
+}
+
+export function vaultIoSealEpoch(): number {
+  return sealEpoch;
 }
 
 export function unsealVaultIo(): void {

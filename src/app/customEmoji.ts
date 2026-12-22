@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { desktop } from './platform/desktop';
 import { recordedImport } from './platform/recordedSave';
-import { vaultIoSealed } from './platform/vaultGate';
+import { vaultIoSealEpoch, vaultIoSealed } from './platform/vaultGate';
 
 const FOLDER = '.morrow/emoji';
 const TYPES: Record<string, string> = {
@@ -76,25 +76,30 @@ async function read(
   if (!type || !name) return null;
   // patrol 1212: one unreadable file is skipped, never fatal to the
   // batch — Promise.all would otherwise drop every emoji
-  const bytes = await desktop?.vault?.readBytes(path).catch(() => (vaultIoSealed() ? SEALED : null));
+  // patrol 1342: capture the seal epoch before the read — if a seal
+  // opened (and maybe already lifted) while this read was in
+  // flight, its refusal is a switch window, not "file gone", and
+  // the load must abort unpublished instead of caching a partial set
+  const epoch = vaultIoSealEpoch();
+  const bytes = await desktop?.vault
+    ?.readBytes(path)
+    .catch(() => (vaultIoSealed() || vaultIoSealEpoch() !== epoch ? SEALED : null));
   if (bytes === SEALED) return SEALED;
   // the add-entry cap must hold on load too: an honest size is
   // skipped before reading (above); a lying or racing size is read
   // then dropped here, so the cap holds either way (patrol 1152)
   if (!bytes || bytes.length === 0 || bytes.length > MAX_EMOJI_BYTES) return null;
   const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type }));
-  // length + sampled FNV (head/middle/tail): enough to tell an
-  // identical reload from changed bytes without hashing 500MB
+  // patrol 1342: length + FNV over every byte. The 1312 sampled
+  // fingerprint (head/middle/tail) called a file "identical" when
+  // only unsampled bytes changed, so a replaced picture never
+  // republished. Files are capped at 1MB and already read whole;
+  // the hash is one more linear pass over bytes in hand.
   let hash = 0x811c9dc5;
-  const sample = (from: number) => {
-    for (let i = from; i < Math.min(from + 16384, bytes.length); i++) {
-      hash ^= bytes[i]!;
-      hash = Math.imul(hash, 0x01000193);
-    }
-  };
-  sample(0);
-  sample(Math.max(0, (bytes.length >> 1) - 8192));
-  sample(Math.max(0, bytes.length - 16384));
+  for (let i = 0; i < bytes.length; i++) {
+    hash ^= bytes[i]!;
+    hash = Math.imul(hash, 0x01000193);
+  }
   return { name, path, url, fingerprint: `${bytes.length}:${hash >>> 0}` };
 }
 
@@ -304,11 +309,18 @@ export async function removeCustomEmoji(name: string, path?: string): Promise<vo
   // loser is not in the list — an explicit path inside the emoji
   // folder still deletes that file, never anything outside it
   const item = path ? emoji.find((entry) => entry.path === path) : byName.get(name);
-  const target =
-    item?.path ??
-    (path && path.startsWith(`${FOLDER}/`) && !path.slice(FOLDER.length + 1).includes('/')
-      ? path
-      : undefined);
+  // patrol 1342 (1322 P2): the segment after the folder must be one
+  // plain file name — bare '.'/'..'/empty, backslash forms, control
+  // chars and trailing dot/space (Windows strips those, so '.. '
+  // and '...' resolve upward) never reach a delete op
+  const segment = path?.startsWith(`${FOLDER}/`) ? path.slice(FOLDER.length + 1) : '';
+  const plainSegment =
+    segment !== '' &&
+    segment !== '.' &&
+    segment !== '..' &&
+    !/[/\\\u0000-\u001f\u007f]/.test(segment) &&
+    !/[. ]$/.test(segment);
+  const target = item?.path ?? (plainSegment ? path : undefined);
   if (!target) return;
   await desktop?.vault?.apply([{ op: 'delete', path: target }]);
   await loadCustomEmoji(true);
