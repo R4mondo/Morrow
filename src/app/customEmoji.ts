@@ -80,28 +80,47 @@ export function loadCustomEmoji(force = false): Promise<void> {
   loaded ??= (async () => {
     try {
       const files = (await desktop?.vault?.list(FOLDER)) ?? [];
+      // patrol 1232: sort by path in code units before the cap, so
+      // which files load — and which duplicate-name file wins — is
+      // the same across restarts, list() enumeration orders and
+      // locales (localeCompare collation varies by machine)
+      const byPath = (a: { path: string }, b: { path: string }) => {
+        const [x, y] = [a.path.toLowerCase(), b.path.toLowerCase()];
+        if (x !== y) return x < y ? -1 : 1;
+        return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+      };
       // bounded batches (patrol 1152): 500 files at up to 1MB each
       // must not all be in flight — and in memory — at once
-      const queue = files.slice(0, 500);
+      const queue = [...files].sort(byPath).slice(0, 500);
       const items: (CustomEmoji | null)[] = [];
       for (let i = 0; i < queue.length; i += 16) {
+        // patrol 1232: a superseded load stops reading instead of
+        // walking the whole folder for a result nobody publishes
+        if (generation !== loadGeneration) break;
         items.push(...(await Promise.all(queue.slice(i, i + 16).map((file) => read(file.path, file.size)))));
       }
-      if (generation !== loadGeneration) return;
+      if (generation !== loadGeneration) {
+        // patrol 1232: unpublished object URLs are revoked, not leaked
+        for (const item of items) if (item) URL.revokeObjectURL(item.url);
+        return;
+      }
       // patrol 1212: two files answering to one name (dup.png/dup.gif)
       // publish once — first by path, deterministic; the rest stay
       // taken names for addCustomEmoji via takenNames
       const seen = new Set<string>();
       const unique = items
         .filter((item): item is CustomEmoji => item !== null)
-        .sort((a, b) => a.path.localeCompare(b.path))
+        .sort(byPath)
         .filter((item) => !seen.has(item.name) && seen.add(item.name));
       for (const item of items) {
         if (item && !unique.includes(item)) URL.revokeObjectURL(item.url);
       }
       publish(unique);
     } catch {
-      // no emoji of your own yet
+      // patrol 1232: a failed load (vault locked/sealed, transient
+      // IO) must not cache the failure forever — the next plain
+      // load retries. A newer load's promise is never cleared.
+      if (generation === loadGeneration) loaded = null;
     }
   })();
   return loaded;
@@ -204,9 +223,17 @@ async function storeCustomEmoji(
 }
 
 export async function removeCustomEmoji(name: string, path?: string): Promise<void> {
-  // two files can answer to one name; the one picked is the one removed
+  // two files can answer to one name; the one picked is the one removed.
+  // patrol 1232: since dedupe publishes only the winner, the picked
+  // loser is not in the list — an explicit path inside the emoji
+  // folder still deletes that file, never anything outside it
   const item = path ? emoji.find((entry) => entry.path === path) : byName.get(name);
-  if (!item) return;
-  await desktop?.vault?.apply([{ op: 'delete', path: item.path }]);
+  const target =
+    item?.path ??
+    (path && path.startsWith(`${FOLDER}/`) && !path.slice(FOLDER.length + 1).includes('/')
+      ? path
+      : undefined);
+  if (!target) return;
+  await desktop?.vault?.apply([{ op: 'delete', path: target }]);
   await loadCustomEmoji(true);
 }
