@@ -2434,7 +2434,11 @@ export function Shell({ webDemo }: ShellProps) {
           <FocusToggle focus={focus} onChange={setFocus} />
           </div>
           {webDemo && !webDemo.persistent && (
-            <span className="whoop-capsule whoop-clock-badge" role="status">
+            <span
+              className="whoop-capsule whoop-clock-badge"
+              role="status"
+              title="Browser storage unavailable — edits last until this tab closes"
+            >
               Browser storage unavailable — edits last until this tab closes
             </span>
           )}

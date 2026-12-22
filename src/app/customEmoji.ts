@@ -31,10 +31,15 @@ export interface CustomEmoji {
 
 let emoji: CustomEmoji[] = [];
 let byName = new Map<string, CustomEmoji>();
+// patrol 1312: content fingerprints of the published set, so an
+// identical force reload does not republish (new object URLs, listener
+// + editor redraw storm) while changed bytes still do
+let fingerprints = new Map<string, string>();
 let loaded: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
-function publish(next: CustomEmoji[]): void {
+function publish(next: (CustomEmoji & { fingerprint?: string })[]): void {
+  fingerprints = new Map(next.map((item) => [item.path, item.fingerprint ?? '']));
   for (const item of emoji) if (!next.includes(item)) URL.revokeObjectURL(item.url);
   emoji = next.sort((a, b) => a.name.localeCompare(b.name));
   byName = new Map(next.map((item) => [item.name, item]));
@@ -59,7 +64,10 @@ export function emojiName(text: string): string {
 // cached as the whole folder
 const SEALED = Symbol('sealed');
 
-async function read(path: string, size?: number): Promise<CustomEmoji | null | typeof SEALED> {
+async function read(
+  path: string,
+  size?: number,
+): Promise<(CustomEmoji & { fingerprint: string }) | null | typeof SEALED> {
   // skip oversized files before reading them whole into memory
   if (size !== undefined && size > MAX_EMOJI_BYTES) return null;
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
@@ -73,14 +81,36 @@ async function read(path: string, size?: number): Promise<CustomEmoji | null | t
   // the add-entry cap must hold on load too: an honest size is
   // skipped before reading (above); a lying or racing size is read
   // then dropped here, so the cap holds either way (patrol 1152)
-  if (!bytes || bytes.length > MAX_EMOJI_BYTES) return null;
+  if (!bytes || bytes.length === 0 || bytes.length > MAX_EMOJI_BYTES) return null;
   const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type }));
-  return { name, path, url };
+  // length + sampled FNV (head/middle/tail): enough to tell an
+  // identical reload from changed bytes without hashing 500MB
+  let hash = 0x811c9dc5;
+  const sample = (from: number) => {
+    for (let i = from; i < Math.min(from + 16384, bytes.length); i++) {
+      hash ^= bytes[i]!;
+      hash = Math.imul(hash, 0x01000193);
+    }
+  };
+  sample(0);
+  sample(Math.max(0, (bytes.length >> 1) - 8192));
+  sample(Math.max(0, bytes.length - 16384));
+  return { name, path, url, fingerprint: `${bytes.length}:${hash >>> 0}` };
 }
 
 let loadGeneration = 0;
 
 export function loadCustomEmoji(force = false): Promise<void> {
+  // patrol 1312: while vault IO is sealed (switch window) a load does
+  // no IO at all — plain load is called on every render, so retrying
+  // list() per render is a refused-IO storm. Bump the generation so
+  // a pre-seal in-flight load cannot publish the old vault's set, and
+  // clear the cache so the first plain load after unseal retries.
+  if (vaultIoSealed()) {
+    loadGeneration++;
+    loaded = null;
+    return Promise.resolve();
+  }
   if (force) loaded = null;
   // patrol 1212: a slower older load must never publish over a newer
   // one (removed emoji resurrecting, live URLs revoked)
@@ -103,17 +133,20 @@ export function loadCustomEmoji(force = false): Promise<void> {
       // type, empty name, known-oversized) must not consume cap
       // slots and push the dedupe winner past 500
       const eligible = files.filter((file) => {
-        if (file.size !== undefined && file.size > MAX_EMOJI_BYTES) return false;
+        if (file.size !== undefined && (file.size === 0 || file.size > MAX_EMOJI_BYTES)) return false;
         const ext = file.path.split('.').pop()?.toLowerCase() ?? '';
         return customEmojiType(ext) !== null && emojiName(file.path.split('/').pop() ?? '') !== '';
       });
       const queue = [...eligible].sort(byPath).slice(0, 500);
-      const items: (CustomEmoji | null | typeof SEALED)[] = [];
+      const items: ((CustomEmoji & { fingerprint: string }) | null | typeof SEALED)[] = [];
       for (let i = 0; i < queue.length; i += 16) {
         // patrol 1232: a superseded load stops reading instead of
         // walking the whole folder for a result nobody publishes
         if (generation !== loadGeneration) break;
         items.push(...(await Promise.all(queue.slice(i, i + 16).map((file) => read(file.path, file.size)))));
+        // patrol 1312: sealed mid-load — stop walking the folder;
+        // the abort below already discards this load
+        if (items.includes(SEALED)) break;
       }
       if (generation !== loadGeneration || items.includes(SEALED)) {
         // patrol 1232: unpublished object URLs are revoked, not leaked
@@ -128,11 +161,22 @@ export function loadCustomEmoji(force = false): Promise<void> {
       // taken names for addCustomEmoji via takenNames
       const seen = new Set<string>();
       const unique = items
-        .filter((item): item is CustomEmoji => item !== null && item !== SEALED)
+        .filter((item): item is CustomEmoji & { fingerprint: string } => item !== null && item !== SEALED)
         .sort(byPath)
         .filter((item) => !seen.has(item.name) && seen.add(item.name));
       for (const item of items) {
         if (item && item !== SEALED && !unique.includes(item)) URL.revokeObjectURL(item.url);
+      }
+      // patrol 1312: identical set (same names, paths, bytes) — keep
+      // the published URLs, skip listener/event republication
+      const identical =
+        unique.length === emoji.length &&
+        unique.every(
+          (item) => byName.get(item.name)?.path === item.path && fingerprints.get(item.path) === item.fingerprint,
+        );
+      if (identical) {
+        for (const item of unique) URL.revokeObjectURL(item.url);
+        return;
       }
       publish(unique);
     } catch {
@@ -185,9 +229,22 @@ async function takenNames(): Promise<Set<string>> {
 export async function addCustomEmoji(file: File, wanted?: string): Promise<CustomEmoji | null> {
   await loadCustomEmoji();
   const ext = (file.name.split('.').pop() ?? '').toLowerCase();
-  const fromType = Object.entries(TYPES).find(([, type]) => type === file.type)?.[0];
-  const kind = customEmojiType(ext) ? ext : fromType;
-  if (!kind || file.size > MAX_EMOJI_BYTES || !desktop?.vault) return null;
+  // patrol 1312: a declared type wins over the extension — HTML
+  // renamed .svg must not enter the vault, an SVG renamed .png is
+  // stored as svg. Extension is only the fallback when the browser
+  // declares nothing (or a generic type).
+  const declared = file.type.toLowerCase().split(';')[0]!.trim();
+  const aliases: Record<string, string> = {
+    'image/x-png': 'png',
+    'image/pjpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/svg': 'svg',
+  };
+  const fromType =
+    Object.entries(TYPES).find(([, type]) => type === declared)?.[0] ?? aliases[declared];
+  const kind =
+    fromType ?? (!declared || declared === 'application/octet-stream' ? (customEmojiType(ext) ? ext : undefined) : undefined);
+  if (!kind || file.size === 0 || file.size > MAX_EMOJI_BYTES || !desktop?.vault) return null;
   const base = emojiName(wanted ?? file.name) || 'emoji';
   const data = await file.arrayBuffer();
   // patrol 1652: the picture enters the vault (.morrow/emoji, syncs

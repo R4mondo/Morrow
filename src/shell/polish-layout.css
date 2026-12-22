@@ -60,6 +60,15 @@
   .whoop-tip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .whoop-table{display:block;overflow-x:auto}
 }
+@media (max-width:640px){
+  /* patrol 1312: fixed-width controls (capsule, badge, Reset demo,
+     mode pill, panel toggle) exceed extreme narrow/zoom widths;
+     nowrap+overflow:hidden clipped the right end while clipped
+     buttons stayed tabbable with an invisible focus ring. Wrap to
+     a second row instead — every control stays visible/reachable. */
+  .whoop-top{flex-wrap:wrap;overflow:visible}
+  .whoop-top-capsule{flex:1 1 100%}
+}
 /* fixed overlays/backdrop are grid children; pin the real columns so
    auto-placement never squeezes the page into an implicit track */
 .whoop-rail{grid-column:1}
