@@ -59,15 +59,16 @@ describe('web demo shell sweep', () => {
     expect(host.querySelectorAll('.ct-event')).toHaveLength(19);
     expect(host.querySelectorAll('.ct-phase')).toHaveLength(4);
     expect(text()).toContain('The contested payment');
-    expect(text()).toContain('Worked on this case');
-    expect(text()).toContain('local count');
-    const status = [...host.querySelectorAll<HTMLSelectElement>('select')].find(
+    // read-only: no work-time chip, no select that looks clickable —
+    // party/status render as plain labels
+    expect(text()).not.toContain('Worked on this case');
+    expect(host.querySelector('.whoop-main select')).toBeNull();
+    const status = [...host.querySelectorAll('.whoop-select-label')].find(
       (s) =>
         s.getAttribute('aria-label')?.includes('Impersonation') &&
         s.getAttribute('aria-label')?.endsWith('status'),
     )!;
-    expect(status.value).toBe('disputed');
-    expect(status.disabled).toBe(true);
+    expect(status.textContent).toBe('Disputed');
 
     // Canvas: the seeded Issue-Evidence Map, 14 engine nodes
     await click(button('Canvas'));
@@ -81,6 +82,9 @@ describe('web demo shell sweep', () => {
     await click(button('Timetable'));
     expect(text()).toContain('Joint chronology exchange');
     expect(text()).toContain('Hearing');
+    // read-only: demo clock is static text, no date picker
+    expect(host.querySelector('input[aria-label="Demo clock today"]')).toBeNull();
+    expect(host.querySelector('.whoop-main select')).toBeNull();
 
     // Disclosure: genesis seed line only (no edit was possible), chain verified
     await act(async () => sleep(50));

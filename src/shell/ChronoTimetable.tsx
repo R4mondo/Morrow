@@ -42,7 +42,7 @@ import './polish-chrono-timetable.css';
  * localStorage on this device only — labelled as a local count
  * wherever it is shown, never sent anywhere, never in the vault.
  */
-export function useCaseWorkTime(): WorkTime {
+export function useCaseWorkTime(enabled = true): WorkTime {
   // S10: work time is per case vault, not one global count
   const [worktimeKey] = useState(() => `${WORKTIME_KEY}:${vaultScope(getSession().location)}`);
   const [work, setWork] = useState<WorkTime>(() => {
@@ -58,6 +58,7 @@ export function useCaseWorkTime(): WorkTime {
   // the ref is the running total; state is its throttled display copy
   const ref = useRef(work);
   useEffect(() => {
+    if (!enabled) return; // read-only demo: no local count, nothing persisted
     const started: WorkTime = { ...ref.current, sessions: ref.current.sessions + 1 };
     ref.current = started;
     setWork(started);
@@ -105,8 +106,8 @@ export function useCaseWorkTime(): WorkTime {
       persist();
     };
     // mount once: a session is one mount of the shell
-  }, [worktimeKey]);
-  return work;
+  }, [worktimeKey, enabled]);
+  return enabled ? work : { totalSeconds: 0, sessions: 0 };
 }
 
 export function WorkTimeChip({ work }: { work: WorkTime }) {
@@ -154,11 +155,13 @@ export function ChronologyView({
   detailText,
   renderSelect,
   renderDate,
+  readOnly = false,
 }: {
   rows: PageMeta[];
   parent: PageMeta | undefined;
   suggestion: ReactNode;
   work: WorkTime;
+  readOnly?: boolean;
   onAdd?: (item: {
     title: string;
     date: string;
@@ -270,7 +273,7 @@ export function ChronologyView({
           <Plus size={14} aria-hidden /> Add event
         </button>
         )}
-        <WorkTimeChip work={work} />
+        {!readOnly && <WorkTimeChip work={work} />}
       </div>
       {suggestion}
       {onAdd && formOpen && (
@@ -480,10 +483,15 @@ export function ChronologyView({
       })}
       {rows.length === 0 && (
         <p className="whoop-muted ct-empty">
-          No events yet.{' '}
-          <button className="whoop-link" onClick={() => setFormOpen(true)}>
-            Add the first event
-          </button>
+          No events yet.
+          {onAdd && (
+            <>
+              {' '}
+              <button className="whoop-link" onClick={() => setFormOpen(true)}>
+                Add the first event
+              </button>
+            </>
+          )}
         </p>
       )}
       {detail && (
@@ -601,9 +609,11 @@ export function TimetableView({
   onAdd,
   renderSelect,
   renderDate,
+  readOnly = false,
 }: {
   rows: PageMeta[];
   parent: PageMeta | undefined;
+  readOnly?: boolean;
   today: Date;
   demoClock: string;
   onClock: (value: string) => void;
@@ -626,6 +636,7 @@ export function TimetableView({
   });
   const chooseView = (v: 'gantt' | 'list') => {
     setView(v);
+    if (readOnly) return; // demo: session-only, nothing stored
     try {
       localStorage.setItem(VIEW_KEY, v);
     } catch {
@@ -661,7 +672,7 @@ export function TimetableView({
           <Plus size={14} aria-hidden /> Add deadline
         </button>
         )}
-        <WorkTimeChip work={work} />
+        {!readOnly && <WorkTimeChip work={work} />}
       </div>
       {suggestion}
       {onAdd && formOpen && (
@@ -758,6 +769,11 @@ export function TimetableView({
               List
             </button>
           </div>
+          {readOnly ? (
+            <p className="whoop-clock ct-clock">
+              <span className="whoop-muted">Today · {fmtDate(todayKey(today))}</span>
+            </p>
+          ) : (
           <p className="whoop-clock ct-clock">
             <label>
               Today{' '}
@@ -780,6 +796,7 @@ export function TimetableView({
               <span className="whoop-muted">real today</span>
             )}
           </p>
+          )}
         </div>
       </div>
 
@@ -854,10 +871,15 @@ export function TimetableView({
           })}
           {gantt.bars.length === 0 && (
             <p className="whoop-muted">
-            No deadlines yet.{' '}
-            <button className="whoop-link" onClick={() => setFormOpen(true)}>
-              Add the first deadline
-            </button>
+            No deadlines yet.
+            {onAdd && (
+              <>
+                {' '}
+                <button className="whoop-link" onClick={() => setFormOpen(true)}>
+                  Add the first deadline
+                </button>
+              </>
+            )}
           </p>
           )}
           <p className="ct-gantt-note">

@@ -95,6 +95,8 @@
 .whoop-amount{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}
 .whoop-nowrap{white-space:nowrap}
 .whoop-date-label{font-size:13px;color:#444}
+.whoop-select-label{font-size:13px;color:inherit;padding:3px 5px}
+.whoop-badge .whoop-select-label{font-size:12px;padding:0 2px}
 .whoop-date-label:hover{text-decoration:underline}
 .whoop-board-name{font-size:15px;font-weight:500;margin-left:8px}
 .whoop-export-btn{display:inline-flex;align-items:center;gap:6px;margin-left:10px;font:inherit;font-size:13px;border:1px solid #ccc;background:#fff;color:#333;border-radius:8px;padding:4px 12px;cursor:pointer}

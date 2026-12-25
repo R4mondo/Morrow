@@ -1056,7 +1056,7 @@ export interface ShellProps {
 export function Shell({ webDemo }: ShellProps) {
   const readOnly = Boolean(webDemo);
   const state = useWorkspace();
-  const workTime = useCaseWorkTime();
+  const workTime = useCaseWorkTime(!readOnly);
   const saveStatus = useSaveStatus();
   const [screen, setScreen] = useState<Screen>('chronology');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -2766,12 +2766,19 @@ export function Shell({ webDemo }: ShellProps) {
     screenName: string;
   }) {
     const value = String(row.properties[propKey] ?? '');
+    // read-only demo: plain label, not a disabled select that still
+    // looks clickable (Raymond acceptance residual 2026-12-25)
+    if (readOnly)
+      return (
+        <span className="whoop-select-label" aria-label={`${displayTitle(row)} ${propKey}`}>
+          {propLabel(row, parent, propKey) || value}
+        </span>
+      );
     return (
       <select
         className="whoop-select"
         aria-label={`${displayTitle(row)} ${propKey}`}
         value={value}
-        disabled={readOnly}
         onChange={(e) => editProp(screenName, row, parent, propKey, e.target.value)}
       >
         {optionsOf(parent, propKey).map((o) => (
@@ -2788,6 +2795,7 @@ export function Shell({ webDemo }: ShellProps) {
     const rows = rowsOfTitle(state, 'Chronology');
     return (
       <ChronologyView
+        readOnly={readOnly}
         rows={rows}
         parent={parent}
         suggestion={suggestionFor('chronology')}
@@ -2832,6 +2840,7 @@ export function Shell({ webDemo }: ShellProps) {
     const rows = rowsOfTitle(state, 'Timetable');
     return (
       <TimetableView
+        readOnly={readOnly}
         rows={rows}
         parent={parent}
         today={today}
