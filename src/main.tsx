@@ -39,7 +39,7 @@ type BootState =
   | { kind: 'desktopOnly' }
   | { kind: 'error'; message: string }
   | { kind: 'choose'; legacy: number }
-  | { kind: 'ready'; webDemo?: { persistent: boolean } };
+  | { kind: 'ready'; webDemo?: { readOnly: true } };
 
 // the theme is applied before react renders so there is no flash
 document.documentElement.dataset.theme = resolvedTheme(getPreferences().theme);
@@ -53,20 +53,16 @@ window.addEventListener('scroll', () => {
   if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 });
 
-// set only on the web demo path, for the Reset button
-let resetDemo: (() => Promise<void>) | null = null;
-
 async function openWebDemoWorkspace(): Promise<BootState> {
-  // no login, no folder to choose: seed (or reopen) the synthetic Aldermere
-  // case in IndexedDB and land in the five screens. See shell/webDemo.ts.
-  const [{ openWebDemo, resetWebDemo }, { setSession }] = await Promise.all([
+  // no login, no folder to choose: seed the synthetic Aldermere case in
+  // memory (read-only, nothing stored) and land in the five screens.
+  const [{ openWebDemo }, { setSession }] = await Promise.all([
     import('./shell/webDemo'),
     import('./app/workspace'),
   ]);
   const demo = await openWebDemo();
   setSession(demo.session);
-  resetDemo = () => resetWebDemo(demo.session);
-  return { kind: 'ready', webDemo: { persistent: demo.persistent } };
+  return { kind: 'ready', webDemo: { readOnly: true } };
 }
 
 async function openWorkspace(): Promise<BootState> {
@@ -173,20 +169,7 @@ function Boot() {
           <App />
         </Suspense>
       );
-    const webDemo = state.webDemo
-      ? {
-          persistent: state.webDemo.persistent,
-          onReset: () => {
-            void resetDemo?.()
-              .then(() => window.location.reload())
-              .catch((error: unknown) =>
-                window.alert(
-                  `The demo could not be reset (${error instanceof Error ? error.message : String(error)}). Close other tabs with this demo open and try again.`,
-                ),
-              );
-          },
-        }
-      : undefined;
+    const webDemo = state.webDemo;
     return (
       <Suspense fallback={<div className="boot">{WHOOP_SHELL && <p className="boot-text">Opening the demo case…</p>}</div>}>
         <Shell webDemo={webDemo} />

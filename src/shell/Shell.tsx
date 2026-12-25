@@ -195,6 +195,7 @@ function CanvasScreen({
   onCreate,
   onRename,
   onAddCard,
+  readOnly = false,
 }: {
   suggestion?: React.ReactNode;
   state: WorkspaceState;
@@ -206,6 +207,7 @@ function CanvasScreen({
   onCreate: (title: string) => string | null;
   onRename: (id: string, title: string) => void;
   onAddCard: (boardId: string) => void;
+  readOnly?: boolean;
 }) {
   const boards = canvasPages(state);
   const activeId = boardId;
@@ -221,7 +223,7 @@ function CanvasScreen({
     <section className="whoop-canvas-screen">
       <div className="whoop-canvas-head">
         <h1>Canvas{active ? <span className="whoop-muted whoop-board-name"> {displayTitle(active)}</span> : null}</h1>
-        {active && !activeLocked && (
+        {active && !activeLocked && !readOnly && (
           <button
             className="whoop-add-entry"
             aria-label="Add card to canvas"
@@ -243,11 +245,11 @@ function CanvasScreen({
       {active ? (
         <div className="whoop-canvas-frame" key={active.id} style={{ position: 'relative' }}>
           <Suspense fallback={<div className="whoop-muted">Loading canvas…</div>}>
-            <CanvasView pageId={active.id} doc={state.docs[active.id]} editable
+            <CanvasView pageId={active.id} doc={state.docs[active.id]} editable={!readOnly}
               minInitialZoom={0.65}
               onSave={() => onSave(displayTitle(active))} onOpenPage={onOpenPage} />
           </Suspense>
-          {!activeLocked && cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
+          {!readOnly && !activeLocked && cardCount(active.id) === 0 && <CanvasEmptyGuide overlay onAddNote={() => onAddCard(active.id)} />}
         </div>
       ) : <p className="whoop-muted">No canvases yet — create one to spread the case out.</p>}
     </section>
@@ -260,12 +262,14 @@ function DocScreen({
   backlinks,
   onOpen,
   onCommit,
+  readOnly = false,
 }: {
   page: PageMeta;
   doc: DocNode | undefined;
   backlinks: { id: string; title: string; contexts: string[] }[];
   onOpen: (id: string) => void;
   onCommit: (prev: DocNode, next: DocNode) => void;
+  readOnly?: boolean;
 }) {
   const firstHeading = doc?.content?.find((n) => n.type === 'heading');
   const props = Object.entries(page.properties ?? {}).filter(
@@ -291,7 +295,7 @@ function DocScreen({
           <PageEditor
             pageId={page.id}
             doc={doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }}
-            editable
+            editable={!readOnly}
             find={null}
             onExitTop={() => {}}
             onDirty={() => {}}
@@ -322,12 +326,15 @@ function DateCell({
   value,
   label,
   onChange,
+  readOnly = false,
 }: {
   value: string;
   label: string;
   onChange: (value: string) => void;
+  readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  if (readOnly) return <span className="whoop-date-label">{fmtDate(value)}</span>;
   if (editing)
     return (
       <input
@@ -1035,18 +1042,19 @@ function SuggestionBar({
 // AI capsule backends; no fake connect buttons.
 export interface ShellProps {
   /**
-   * Web try-it demo only: Reset reseeds the synthetic case. Absent on
-   * desktop, where the vault is real and there is nothing to reset.
-   * `persistent: false` means browser storage was unavailable and edits
-   * last only until the tab closes — said on screen, not hidden.
+   * Web judge demo only: read-only synthetic case, nothing stored in
+   * the browser, no Reset, AI locked to the cloud-endpoint (demo)
+   * path — Local/Ollama is a desktop capability and is not offered
+   * here. Absent on desktop, where the vault is real and editable.
    */
-  webDemo?: { persistent: boolean; onReset: () => void };
+  webDemo?: { readOnly: true };
 }
 
 // Whoop Whoop shell (1-week demo build): five screens over the Morrow engine.
 // Edits go through engine commands (page.setProperties / page.create), so
 // they land in the vault files; every edit also appends a disclosure line.
 export function Shell({ webDemo }: ShellProps) {
+  const readOnly = Boolean(webDemo);
   const state = useWorkspace();
   const workTime = useCaseWorkTime();
   const saveStatus = useSaveStatus();
@@ -1094,9 +1102,13 @@ export function Shell({ webDemo }: ShellProps) {
   const scope = vaultScope(getSession().location);
   const legacyScope = legacyVaultScope(getSession().location);
   const folderVaultName = useVaultName(getSession().location);
-  const vaultLabel = folderVaultName || (syntheticVault ? 'Aldermere v. Vostrel' : 'Case vault');
+  const vaultLabel = readOnly && syntheticVault ? 'Aldermere v. Vostrel' : folderVaultName || (syntheticVault ? 'Aldermere v. Vostrel' : 'Case vault');
   const [aiMode, setAiMode] = useState<AiMode>(() =>
-    readAiModeFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault, legacyScope),
+    // web demo: cloud endpoint or labelled excerpt fallback only;
+    // never Local/Ollama (MiniCPM is deleted; local is desktop-only)
+    readOnly
+      ? 'demo'
+      : readAiModeFor(typeof localStorage !== 'undefined' ? localStorage : null, scope, syntheticVault, legacyScope),
   );
   const [chat, setChat] = useState<ChatMessage[]>(readChat);
   // chat lives in memory only (see readChat): no localStorage copy of
@@ -1557,6 +1569,7 @@ export function Shell({ webDemo }: ShellProps) {
     }
   };
   const guardedEdit = (fn: () => void) => {
+    if (readOnly) return; // judge demo: no case edits, full stop
     void logWritable().then((ok) => {
       if (ok) fn();
     });
@@ -1588,6 +1601,8 @@ export function Shell({ webDemo }: ShellProps) {
     preserveStructure: boolean,
     targetFolderId: string | null,
   ): Promise<{ imported: number; failures: ExhibitFailure[] }> => {
+    if (readOnly)
+      return { imported: 0, failures: [{ path: label, reason: 'read-only web demo — importing is a desktop capability' }] };
     if (!(await logWritable()))
       return { imported: 0, failures: [{ path: label, reason: 'disclosure log does not verify — nothing imported' }] };
     const failures: ExhibitFailure[] = [];
@@ -1667,6 +1682,7 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   const moveExhibits = async (ids: string[], targetFolderId: string | null) => {
+    if (readOnly) return { moved: 0, failures: [] };
     if (!(await logWritable()))
       return { moved: 0, failures: ids.map((id) => ({ title: displayTitle(state.pages[id]), reason: 'disclosure log does not verify — nothing moved' })) };
     const plan = planBatchMove(pages, ids, targetFolderId);
@@ -1784,6 +1800,7 @@ export function Shell({ webDemo }: ShellProps) {
   };
 
   const toggleAiMode = () => {
+    if (readOnly) return; // demo stays on the cloud-endpoint path
     const next: AiMode = aiMode === 'demo' ? 'local' : 'demo';
     setAiMode(next);
     try {
@@ -1893,7 +1910,7 @@ export function Shell({ webDemo }: ShellProps) {
         <div
           className={`whoop-tree-row${node.folder ? ' is-folder' : ''}${openId === page.id || (screen === 'files' && node.folder && centerTarget?.folderId === page.id && !centerTarget.groupId) ? ' on' : ''}${node.folder && selectedFolder === page.id ? ' selected' : ''}`}
           style={{ paddingLeft: depth * 10 }}
-          draggable
+          draggable={!readOnly}
           onDragStart={(e) => e.dataTransfer.setData('text/plain', page.id)}
           onDragOver={(e) => { if (node.folder) e.preventDefault(); }}
           onDrop={(e) => {
@@ -2284,6 +2301,7 @@ export function Shell({ webDemo }: ShellProps) {
               >
                 <ArrowUpRight size={14} aria-hidden />
               </button>
+              {!readOnly && (<>
               <button
                 aria-label={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file at vault root'}
                 title={selectedFolder ? `New file in ${displayTitle(state.pages[selectedFolder]!)}` : 'New file'}
@@ -2298,6 +2316,7 @@ export function Shell({ webDemo }: ShellProps) {
               >
                 <FolderPlus size={14} aria-hidden />
               </button>
+              </>)}
             </span>
           </div>
         )}
@@ -2313,9 +2332,11 @@ export function Shell({ webDemo }: ShellProps) {
           <div className="whoop-files-head">
             {sectionHead('canvases', 'Canvases', boards.length)}
             <span className="whoop-files-actions">
-              <button aria-label="New canvas" title="New canvas" onClick={() => createCanvas()}>
-                <Plus size={14} aria-hidden />
-              </button>
+              {!readOnly && (
+                <button aria-label="New canvas" title="New canvas" onClick={() => createCanvas()}>
+                  <Plus size={14} aria-hidden />
+                </button>
+              )}
             </span>
           </div>
         )}
@@ -2416,6 +2437,7 @@ export function Shell({ webDemo }: ShellProps) {
           <SyntheticCapsule synthetic={syntheticVault} />
             <span className="whoop-top-spacer" />
           <SaveStatusIcon state={saveStatus.state} />
+          {!readOnly && (
           <button
             className="whoop-icon-btn"
             aria-label="Save as"
@@ -2460,40 +2482,24 @@ export function Shell({ webDemo }: ShellProps) {
           >
             <SaveAll size={16} aria-hidden />
           </button>
+          )}
           <AaPopover typography={appearance.typography} onChange={updateTypography} />
           <FocusToggle focus={focus} onChange={setFocus} />
           </div>
-          {webDemo && !webDemo.persistent && (
-            <span
-              className="whoop-capsule whoop-clock-badge"
-              role="status"
-              title="Browser storage unavailable — edits last until this tab closes"
-            >
-              Browser storage unavailable — edits last until this tab closes
-            </span>
-          )}
           {webDemo && (
-            <button
-              className="whoop-capsule whoop-reset-btn"
-              title="Delete this browser's demo data and disclosure log, then reseed the synthetic case"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Reset the web demo? Your edits and the demo disclosure log in this browser will be deleted and the synthetic Aldermere case reseeded.',
-                  )
-                )
-                  webDemo.onReset();
-              }}
-            >
-              Reset demo
-            </button>
+            <span className="whoop-capsule whoop-clock-badge" role="status"
+              title="Read-only judge demo: synthetic case, nothing stored in this browser">
+              Read-only demo
+            </span>
           )}
           {/* the one operable AI-mode switch in the app (Settings keeps
               its own); the right rail shows a read-only mode note */}
-          <span className={`whoop-mode-pill${aiMode === 'local' ? ' is-local' : ''}`}>
-            <AiModeSwitch mode={aiMode} onToggle={toggleAiMode}
-              localityLabel={providerLocalityLabel(aiMode, readAiConfig())} />
-          </span>
+          {!readOnly && (
+            <span className={`whoop-mode-pill${aiMode === 'local' ? ' is-local' : ''}`}>
+              <AiModeSwitch mode={aiMode} onToggle={toggleAiMode}
+                localityLabel={providerLocalityLabel(aiMode, readAiConfig())} />
+            </span>
+          )}
           <button
             className="whoop-icon-btn whoop-panel-toggle"
             aria-label="Toggle side panel"
@@ -2523,6 +2529,7 @@ export function Shell({ webDemo }: ShellProps) {
             unreadable={getSession().unreadable}
             boardId={canvasBoardId}
             onBoardChange={setCanvasBoardId}
+            readOnly={readOnly}
             onCreate={(title) => createCanvas(title)}
             onRename={(id, title) => guardedEdit(() => { const r = run({ type: 'page.rename', id, title, now: Date.now() }); if (r.ok) record('edit', logSummary(state.pages[id], `Canvas renamed to "${title}"`, (level) => `Canvas renamed (name withheld at level ${level})`)); })}
             onSave={(title) => record('edit', logSummary(canvasBoardId ? state.pages[canvasBoardId] : null, `Canvas: "${title}" layout updated`, (level) => `Canvas layout updated (name withheld at level ${level})`))}
@@ -2554,8 +2561,8 @@ export function Shell({ webDemo }: ShellProps) {
             openId={openId}
             onNavigate={openCenter}
             onOpenDoc={openDoc}
-            onImportJob={importExhibitJob}
-            onMoveExhibits={moveExhibits}
+            onImportJob={readOnly ? undefined : importExhibitJob}
+            onMoveExhibits={readOnly ? undefined : moveExhibits}
           />
         )}
         {screen === 'timetable' && Timetable()}
@@ -2574,6 +2581,7 @@ export function Shell({ webDemo }: ShellProps) {
           <div className="whoop-doc-wrap">
           <DocScreen
             key={open.id}
+            readOnly={readOnly}
             page={open}
             doc={state.docs[open.id]}
             backlinks={(() => {
@@ -2619,6 +2627,8 @@ export function Shell({ webDemo }: ShellProps) {
             })}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
             onResolveText={async (targetPlain, kind, ids, conflict) => {
+              if (readOnly)
+                return { status: 'rejected', reason: 'Read-only web demo — revisions are decided in the desktop app. Nothing was written.' };
               // wave9: flush the editor's 250ms-debounced commit first —
               // deciding against the pre-keystroke vault doc and writing
               // it back made the editor's external-doc sync wipe the
@@ -2761,6 +2771,7 @@ export function Shell({ webDemo }: ShellProps) {
         className="whoop-select"
         aria-label={`${displayTitle(row)} ${propKey}`}
         value={value}
+        disabled={readOnly}
         onChange={(e) => editProp(screenName, row, parent, propKey, e.target.value)}
       >
         {optionsOf(parent, propKey).map((o) => (
@@ -2781,7 +2792,7 @@ export function Shell({ webDemo }: ShellProps) {
         parent={parent}
         suggestion={suggestionFor('chronology')}
         work={workTime}
-        onAdd={({ title, date, party, status, source, amount }) => {
+        onAdd={readOnly ? undefined : ({ title, date, party, status, source, amount }) => {
           if (!parent) return;
           guardedEdit(() => {
             const properties: Record<string, PropValue> = { date, party, status };
@@ -2809,7 +2820,7 @@ export function Shell({ webDemo }: ShellProps) {
           <DateCell
             value={value}
             label={label}
-            onChange={(v) => editProp('Chronology', r, parent, 'date', v)}
+            readOnly={readOnly} onChange={(v) => editProp('Chronology', r, parent, 'date', v)}
           />
         )}
       />
@@ -2828,7 +2839,7 @@ export function Shell({ webDemo }: ShellProps) {
         onClock={setClock}
         suggestion={suggestionFor('timetable')}
         work={workTime}
-        onAdd={({ title, due, stage, owner }) => {
+        onAdd={readOnly ? undefined : ({ title, due, stage, owner }) => {
           if (!parent) return;
           guardedEdit(() => {
           const result = run({
@@ -2850,7 +2861,7 @@ export function Shell({ webDemo }: ShellProps) {
           <DateCell
             value={value}
             label={label}
-            onChange={(v) => editProp('Timetable', r, parent, 'due', v)}
+            readOnly={readOnly} onChange={(v) => editProp('Timetable', r, parent, 'due', v)}
           />
         )}
       />

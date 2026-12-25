@@ -159,7 +159,7 @@ export function ChronologyView({
   parent: PageMeta | undefined;
   suggestion: ReactNode;
   work: WorkTime;
-  onAdd: (item: {
+  onAdd?: (item: {
     title: string;
     date: string;
     party: string;
@@ -188,7 +188,7 @@ export function ChronologyView({
   const [newAmount, setNewAmount] = useState('');
   const submitAdd = () => {
     const amount = Number(newAmount);
-    onAdd({
+    onAdd?.({
       title: newTitle.trim(),
       date: newDate,
       party: newParty,
@@ -259,6 +259,7 @@ export function ChronologyView({
     <section className="ct-screen">
       <div className="ct-head">
         <h1>Chronology</h1>
+        {onAdd && (
         <button
           className="whoop-add-entry"
           aria-label="New chronology event"
@@ -268,10 +269,11 @@ export function ChronologyView({
         >
           <Plus size={14} aria-hidden /> Add event
         </button>
+        )}
         <WorkTimeChip work={work} />
       </div>
       {suggestion}
-      {formOpen && (
+      {onAdd && formOpen && (
         <div className="whoop-card ct-add-form">
           <input
             className="whoop-input"
@@ -607,7 +609,7 @@ export function TimetableView({
   onClock: (value: string) => void;
   suggestion: ReactNode;
   work: WorkTime;
-  onAdd: (item: { title: string; due: string; stage: string; owner: string }) => void;
+  onAdd?: (item: { title: string; due: string; stage: string; owner: string }) => void;
   renderSelect: (row: PageMeta, propKey: string) => ReactNode;
   renderDate: (row: PageMeta, value: string, label: string) => ReactNode;
 }) {
@@ -648,6 +650,7 @@ export function TimetableView({
     <section className="ct-screen">
       <div className="ct-head">
         <h1>Timetable</h1>
+        {onAdd && (
         <button
           className="whoop-add-entry"
           aria-label="New timetable item"
@@ -657,10 +660,11 @@ export function TimetableView({
         >
           <Plus size={14} aria-hidden /> Add deadline
         </button>
+        )}
         <WorkTimeChip work={work} />
       </div>
       {suggestion}
-      {formOpen && (
+      {onAdd && formOpen && (
       <div className="whoop-card whoop-add ct-add-form">
         <input
           className="whoop-input"
@@ -706,7 +710,7 @@ export function TimetableView({
           aria-label="Add timetable item"
           disabled={!title.trim() || !due}
           onClick={() => {
-            onAdd({ title: title.trim(), due, stage, owner });
+            onAdd?.({ title: title.trim(), due, stage, owner });
             setTitle('');
             setDue('');
             setFormOpen(false);
