@@ -5,6 +5,7 @@ import {
   APPEARANCE_CSS_VARS,
   DEFAULT_APPEARANCE,
   DEFAULT_TYPOGRAPHY,
+  SKIN_PRESETS,
   TYPOGRAPHY_PRESETS,
   applyAppearance,
   applyPreset,
@@ -18,6 +19,7 @@ import {
   matchPreset,
   saveAppearance,
   saveTypography,
+  selectSkinPreset,
 } from './appearance';
 import type { StorageLike, StyleTarget } from './appearance';
 
@@ -158,9 +160,16 @@ describe('applyTypography / applyAppearance', () => {
     expect(el.vars.get('--whoop-side-font-size')).toBe('13px');
   });
 
-  it('applyAppearance adds theme/density/motion state', () => {
+  it('applyAppearance adds skin/theme/density/motion state', () => {
     const el = fakeEl();
-    applyAppearance(el, { ...DEFAULT_APPEARANCE, theme: 'dark', density: 'spacious', reduceMotion: true });
+    applyAppearance(el, {
+      ...DEFAULT_APPEARANCE,
+      skin: 'classic-word',
+      theme: 'dark',
+      density: 'spacious',
+      reduceMotion: true,
+    });
+    expect(el.dataset.whoopSkin).toBe('classic-word');
     expect(el.dataset.whoopTheme).toBe('dark');
     expect(el.dataset.whoopDensity).toBe('spacious');
     expect(el.dataset.whoopReduceMotion).toBe('1');
@@ -168,12 +177,40 @@ describe('applyTypography / applyAppearance', () => {
   });
 });
 
+describe('skin presets & compatibility', () => {
+  it('exposes the four V3 presets with chambers default and clamps legacy/unknown storage', () => {
+    expect(SKIN_PRESETS.map((s) => s.id)).toEqual(['chambers', 'classic-word', 'minimal-slate', 'night-desk']);
+    expect(DEFAULT_APPEARANCE.skin).toBe('chambers');
+    // legacy storage record without a skin field falls back to chambers
+    const legacy = loadAppearance(memoryStorage({ 'whoop-appearance': JSON.stringify({ theme: 'dark' }) }));
+    expect(legacy.skin).toBe('chambers');
+    expect(legacy.theme).toBe('dark');
+    expect(clampAppearance({ skin: 'cyberpunk' as never }).skin).toBe('chambers');
+  });
+
+  it('selecting night-desk in light mode switches to dark, while still allowing manual switch back to light', () => {
+    const switched = selectSkinPreset({ ...DEFAULT_APPEARANCE, theme: 'light' }, 'night-desk');
+    expect(switched.skin).toBe('night-desk');
+    expect(switched.theme).toBe('dark');
+    const backToLight = clampAppearance({ ...switched, theme: 'light' });
+    expect(backToLight.skin).toBe('night-desk');
+    expect(backToLight.theme).toBe('light');
+    // other skins preserve theme
+    expect(selectSkinPreset({ ...DEFAULT_APPEARANCE, theme: 'dark' }, 'minimal-slate')).toMatchObject({
+      skin: 'minimal-slate',
+      theme: 'dark',
+    });
+  });
+});
+
 describe('appearanceRootClass + focus shortcuts', () => {
-  it('root class carries theme, density, motion and focus', () => {
-    expect(appearanceRootClass(DEFAULT_APPEARANCE)).toBe('ap-root ap-theme-light ap-density-comfortable ws-habit');
+  it('root class carries skin, theme, density, motion and focus', () => {
+    expect(appearanceRootClass(DEFAULT_APPEARANCE)).toBe(
+      'ap-root ap-skin-chambers ap-theme-light ap-density-comfortable ws-habit',
+    );
     expect(
-      appearanceRootClass({ ...DEFAULT_APPEARANCE, theme: 'system', reduceMotion: true }, true),
-    ).toBe('ap-root ap-theme-system ap-density-comfortable ws-habit ap-reduce-motion ap-focus');
+      appearanceRootClass({ ...DEFAULT_APPEARANCE, skin: 'night-desk', theme: 'system', reduceMotion: true }, true),
+    ).toBe('ap-root ap-skin-night-desk ap-theme-system ap-density-comfortable ws-habit ap-reduce-motion ap-focus');
   });
 
   it('Cmd/Ctrl+Shift+F toggles focus; plain Cmd+F is left to find', () => {

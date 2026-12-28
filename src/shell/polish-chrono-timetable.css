@@ -40,10 +40,10 @@
   border-radius: 999px; padding: 4px 11px; cursor: pointer; color: var(--w-muted);
 }
 .ct-filter:hover { border-color: var(--w-line-strong); }
-.ct-filter.on { background: #25466a; border-color: #25466a; color: #fff; font-weight: 600; }
-.ct-filter-disputed.on { background: #8c1d12; border-color: #8c1d12; }
-.ct-filter-to-check.on { background: #7a5b00; border-color: #7a5b00; }
-.ct-filter-agreed.on { background: #14532d; border-color: #14532d; }
+.ct-filter.on { background: var(--w-accent); border-color: var(--w-accent); color: var(--w-accent-ink, #fff); font-weight: 600; }
+.ct-filter-disputed.on { background: var(--w-red); border-color: var(--w-red); }
+.ct-filter-to-check.on { background: var(--w-amber); border-color: var(--w-amber); }
+.ct-filter-agreed.on { background: var(--w-green); border-color: var(--w-green); }
 
 .ct-phase { margin: 26px 0 8px; }
 .ct-phase-head {
@@ -116,7 +116,7 @@
 .ct-board-main { flex: 1; min-width: 240px; }
 .ct-next { font-size: 17px; margin: 2px 0 4px; }
 .ct-board-counts { margin: 0; }
-.ct-overdue-text { color: #8c1d12; font-weight: 700; }
+.ct-overdue-text { color: var(--w-red); font-weight: 700; }
 .ct-board-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .ct-clock { margin: 0; }
 .ct-view-toggle {
@@ -127,12 +127,12 @@
   font: inherit; font-size: 13px; border: 0; background: none;
   padding: 6px 16px; cursor: pointer; color: var(--w-muted);
 }
-.ct-view-toggle button.on { background: #25466a; color: #fff; font-weight: 600; }
+.ct-view-toggle button.on { background: var(--w-accent); color: var(--w-accent-ink, #fff); font-weight: 600; }
 
 .ct-stage h2 { margin: 24px 0 8px; font-size: 16px; }
 .ct-stage:first-of-type h2 { margin-top: 16px; }
 .ct-due-label { font-size: 11px; color: var(--w-faint); font-variant-numeric: tabular-nums; }
-.ct-due-label.overdue { color: #8c1d12; font-weight: 700; }
+.ct-due-label.overdue { color: var(--w-red); font-weight: 700; }
 
 .ct-gantt {
   background: var(--w-surface); border: 1px solid var(--w-line); border-radius: 12px;
@@ -217,16 +217,14 @@
 .ct-phase-head h2 { font-size: 21px; }
 .ct-stage h2 { font-size: 19px; }
 
-/* §17 AI suggestion: grey with a restrained warm candle glow */
+/* §17 AI suggestion: calm neutral card driven by active skin tokens */
 .whoop-main .whoop-tip {
-  background:
-    radial-gradient(120% 220% at 8% 50%, rgba(255,190,110,.20), rgba(255,190,110,0) 55%),
-    linear-gradient(180deg, #f4f4f2, #ececea);
-  border: 1px solid #e2e2de; border-left: 1px solid #e2e2de;
-  color: #3c3f45;
-  box-shadow: 0 0 22px rgba(255,180,90,.14), inset 0 1px 0 rgba(255,255,255,.7);
+  background: var(--w-doc-chrome);
+  border: 1px solid var(--w-line); border-left: 1px solid var(--w-line);
+  color: var(--w-ink);
+  box-shadow: none;
 }
-.whoop-main .whoop-tip svg { color: #b07d2b; }
+.whoop-main .whoop-tip svg { color: var(--w-amber); }
 .whoop-main .whoop-tip-ask { color: var(--w-accent); }
 
 /* §17/§20 paler, no left colour bar or side markers; status carried
@@ -235,20 +233,20 @@
 .ct-phase-diversion .ct-phase-head { border-bottom-color: var(--w-line); }
 .ct-phase-diversion .ct-phase-head h2 { color: inherit; }
 .ct-phase-diversion .ct-timeline::before { background: var(--w-line); }
-.ct-count-disputed { color: var(--w-muted); }
+.ct-count-disputed { color: var(--w-red); }
 .ct-filter.on, .ct-filter-disputed.on, .ct-filter-to-check.on, .ct-filter-agreed.on {
-  background: var(--w-accent); border-color: var(--w-accent); color: #fff;
+  background: var(--w-accent); border-color: var(--w-accent); color: var(--w-accent-ink, #fff);
 }
-.ct-dot { border-color: #b9bcbf; background: var(--w-surface); z-index: 3; }
-.ct-event-agreed .ct-dot { border-color: #b9bcbf; }
-.ct-event-to-check .ct-dot { border-color: #8a8f96; background: #d8dade; }
+.ct-dot { border-color: var(--w-line-strong); background: var(--w-surface); z-index: 3; }
+.ct-event-agreed .ct-dot { border-color: var(--w-line-strong); }
+.ct-event-to-check .ct-dot { border-color: var(--w-faint); background: var(--w-hover); }
 .ct-event-disputed .ct-dot {
-  border-color: var(--w-ink); background: var(--w-ink);
-  box-shadow: 0 0 0 4px rgba(32,33,36,.10);
+  border-color: var(--w-red); background: var(--w-red);
+  box-shadow: 0 0 0 3px var(--w-red-bg);
 }
-.ct-amount-bar, .ct-event-disputed .ct-amount-bar { background: #cfd2d6; }
-.ct-event { border-bottom-color: #eeeeec; }
-.ct-event:hover { background: #f7f7f5; }
+.ct-amount-bar, .ct-event-disputed .ct-amount-bar { background: var(--w-line-strong); }
+.ct-event { border-bottom-color: var(--w-line); }
+.ct-event:hover { background: var(--w-center-hover); }
 /* §18 timeline line stays visible under a hovered row */
 .ct-timeline::before { z-index: 2; pointer-events: none; }
 

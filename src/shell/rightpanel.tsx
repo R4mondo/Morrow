@@ -2034,7 +2034,7 @@ function AiTabView({
             disabled={busy}
             onClick={() => setSkillMenuOpen((o) => !o)}
           >
-            <Blocks size={13} aria-hidden /> Skills
+            <Blocks size={13} strokeWidth={1.5} aria-hidden /> Skills
           </button>
           {/* read-only processing note: the operable switch lives in the
               top bar (and Settings), never duplicated here. Locality is
@@ -2044,11 +2044,11 @@ function AiTabView({
             className="rp-mode-note"
             title={`${providerLocalityLabel(aiMode, aiConfig)} · every use is logged to Disclosure · change it in the top bar`}
           >
-            {modeNote.remote ? <Cloud size={13} aria-hidden /> : <Monitor size={13} aria-hidden />}
+            {modeNote.remote ? <Cloud size={12.5} strokeWidth={1.5} aria-hidden /> : <Monitor size={12.5} strokeWidth={1.5} aria-hidden />}
             {modeNote.text}
           </span>
           <button className="rp-send" aria-label="Ask" title="Ask (Enter)" disabled={(!draft.trim() && !quote) || busy} onClick={submit}>
-            <ArrowUp size={16} aria-hidden />
+            <ArrowUp size={15} strokeWidth={1.7} aria-hidden />
           </button>
           </div>
         </div>

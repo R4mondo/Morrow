@@ -11,7 +11,6 @@ import {
   Check,
   ChevronRight,
   ChevronsUpDown,
-  Layers,
   Minus,
   FilePlus2,
   Folder,
@@ -80,7 +79,7 @@ import type { AiMode, AskResult } from './ai';
 import { RightPanelTabs } from './rightpanel';
 import type { RpQuote } from './rightpanel';
 import { AaPopover, FocusHint, FocusToggle, SettingsPanel, useAppearance, useFocusMode } from './SettingsPanel';
-import { docZoomPercent, fontSizeForDocZoom, pinchZoomFontSize } from './appearance';
+import { docZoomPercent, fontSizeForDocZoom, pinchZoomFontSize, selectSkinPreset } from './appearance';
 import { desktop } from '../app/platform/desktop';
 import { CanvasTabs, CanvasEmptyGuide, addCardToCanvas, emptyCanvasDoc, nextCanvasTitle } from './canvasTabs';
 import {
@@ -107,6 +106,7 @@ import { readSession, writeSession, decideRestore } from './session';
 import { deriveThreeQuestions } from './threeQuestions';
 import { ChronologyView, TimetableView, useCaseWorkTime } from './ChronoTimetable';
 import { WhoopMark } from './logo';
+import './skins.css';
 import './shell.css';
 import './polish-tokens.css';
 import './polish-layout.css';
@@ -2399,9 +2399,19 @@ export function Shell({ webDemo }: ShellProps) {
         onDismiss={() => setDismissedTips((d) => new Set(d).add(s))}
       />
     ) : null;
+  const vaultInitials = useMemo(() => {
+    const words = vaultLabel
+      .replace(/\bv\.?\b/gi, ' ')
+      .split(/[^A-Za-z0-9]+/)
+      .filter(Boolean);
+    if (words.length >= 2) return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
+    return (words[0] ?? vaultLabel.trim() ?? 'W').slice(0, 2).toUpperCase();
+  }, [vaultLabel]);
+
   // vault/name selector at the rail foot above Settings (Obsidian vault
   // switcher habit, 2026-12-22): the traffic-light row keeps only the
-  // logo + collapse button. Collapsed rail: icon only, same slot.
+  // logo + collapse button. Collapsed rail: compact initials capsule in
+  // the same foot slot with full title on hover.
   const vaultSwitcher = (
     <div className={`whoop-vault-wrap whoop-vault-foot${effCollapsed ? ' whoop-vault-foot--icon' : ''}`}>
       <button
@@ -2415,16 +2425,17 @@ export function Shell({ webDemo }: ShellProps) {
         onKeyDown={(e) => { if (e.key === 'Escape') setVaultMenuOpen(false); }}
       >
         {effCollapsed ? (
-          <Layers size={16} aria-hidden />
+          <span className="whoop-vault-badge" aria-hidden>{vaultInitials}</span>
         ) : (
           <>
+            <span className="whoop-vault-badge" aria-hidden>{vaultInitials}</span>
             <span className="whoop-vault-text">
               <span className="whoop-vault">{vaultLabel}</span>
               <span className="whoop-vault-sub">
                 {syntheticVault ? 'Synthetic demo · CC BY 4.0' : 'Case vault · local first'}
               </span>
             </span>
-            <ChevronsUpDown size={14} aria-hidden />
+            <ChevronsUpDown size={14} strokeWidth={1.5} aria-hidden />
           </>
         )}
       </button>
@@ -2493,7 +2504,7 @@ export function Shell({ webDemo }: ShellProps) {
           </button>
         </div>
         <button className="whoop-search-btn" aria-label="Search (Cmd+K)" title="Search (Cmd+K)" onClick={() => setSearchOpen(true)}>
-          <Search size={15} aria-hidden />
+          <Search size={15} strokeWidth={1.5} aria-hidden />
           {!effCollapsed && <span>Search</span>}
           {!effCollapsed && <kbd>⌘K</kbd>}
         </button>
@@ -2504,7 +2515,7 @@ export function Shell({ webDemo }: ShellProps) {
             const Icon = NAV_ICONS[s.id] ?? Sparkles;
             return (
               <button key={s.id} className={screen === s.id ? 'on' : ''} aria-label={s.label} title={s.label} onClick={() => goScreen(s.id)}>
-                <Icon size={16} aria-hidden />
+                <Icon size={16} strokeWidth={1.5} aria-hidden />
                 {!effCollapsed && <span>{s.label}</span>}
               </button>
             );
@@ -2513,13 +2524,14 @@ export function Shell({ webDemo }: ShellProps) {
         </Collapse>
         {effCollapsed && (
           <>
+            <span className="whoop-rail-divider" aria-hidden />
             <button className="whoop-icon-btn" aria-label="Files" title="Files"
               onClick={() => { toggleRailFrame(); if (!sections.files) toggleSection('files'); }}>
-              <FolderTree size={16} aria-hidden />
+              <FolderTree size={16} strokeWidth={1.5} aria-hidden />
             </button>
             <button className={`whoop-icon-btn${screen === 'canvas' ? ' on' : ''}`} aria-label="Canvases" title="Canvases"
               onClick={() => goScreen('canvas')}>
-              <LayoutDashboard size={16} aria-hidden />
+              <LayoutDashboard size={16} strokeWidth={1.5} aria-hidden />
             </button>
           </>
         )}
@@ -2747,7 +2759,14 @@ export function Shell({ webDemo }: ShellProps) {
             <SaveAll size={16} aria-hidden />
           </button>
           )}
-          <AaPopover typography={appearance.typography} onChange={updateTypography} />
+          <AaPopover
+            typography={appearance.typography}
+            onChange={updateTypography}
+            skin={appearance.skin}
+            onSkinChange={(skin) => setAppearance(selectSkinPreset(appearance, skin))}
+            theme={appearance.theme}
+            onThemeChange={(theme) => setAppearance({ ...appearance, theme })}
+          />
           <FocusToggle focus={focus} onChange={setFocus} />
           </div>
           {webDemo && (

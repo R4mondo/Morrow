@@ -55,16 +55,16 @@
 .whoop .whoop-canvas-row{padding:8px 12px;border-radius:10px;font-size:13.5px;gap:10px}
 .whoop .whoop-canvas-row svg{color:var(--w-faint);flex:none}
 
-/* Files inset: paler wash, larger radius, more air inside */
+/* Files list: clean borderless rail surface, separated by hairline only */
 .whoop.ap-root .whoop-rail .whoop-files{
-  background:color-mix(in srgb,var(--w-rail-inset) 58%,transparent);
-  border-radius:16px;padding:8px 6px 10px;font-size:13px;
+  background:transparent;
+  border-radius:10px;padding:6px 2px 10px;font-size:13px;
 }
-.whoop .whoop-tree-row{border-radius:9px;padding-right:4px}
+.whoop .whoop-tree-row{border-radius:8px;padding-right:4px}
 .whoop .whoop-tree-name{padding:6px 6px 6px 2px;gap:7px}
 .whoop .whoop-tree-row.is-folder .whoop-tree-name{font-weight:600}
-.whoop .whoop-tree-row.is-folder .whoop-tree-name svg{color:#6d8cae;flex:none}
-.whoop.ap-theme-dark .whoop-tree-row.is-folder .whoop-tree-name svg{color:#8fb0d4}
+.whoop .whoop-tree-row.is-folder .whoop-tree-name svg{color:var(--w-muted);flex:none}
+.whoop.ap-theme-dark .whoop-tree-row.is-folder .whoop-tree-name svg{color:var(--w-muted)}
 .whoop .whoop-tree-chevron{width:18px;justify-content:center;padding:4px 0}
 .whoop .whoop-tree-children{
   margin-left:9px;padding-left:2px;

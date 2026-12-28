@@ -71,6 +71,7 @@ import {
   DEFAULT_APPEARANCE,
   DEFAULT_TYPOGRAPHY,
   SHORTCUTS,
+  SKIN_PRESETS,
   TYPOGRAPHY_LIMITS,
   TYPOGRAPHY_PRESETS,
   applyAppearance,
@@ -82,11 +83,13 @@ import {
   loadAppearance,
   matchPreset,
   saveAppearance,
+  selectSkinPreset,
 } from './appearance';
 import type {
   AppearanceSettings,
   DensityChoice,
   FontFamilyChoice,
+  SkinPreset,
   ThemeChoice,
   TypographySettings,
 } from './appearance';
@@ -97,14 +100,12 @@ import type { AiConfig, AiMode, DataLevel } from './ai';
 // --- scoped styles (ap- prefix, injected once) ------------------------------
 
 const AP_CSS = `
-.ap-root{--ap-bg:#fafaf9;--ap-surface:#fff;--ap-rail:#ececea;--ap-inset:#e3e3e0;--ap-right:#f0f0ee;--ap-card:#f5f5f4;--ap-ink:#202124;--ap-muted:#54585f;--ap-line:#dededb;--ap-hover:#d9d9d4;--ap-accent:#25466a;--ap-accent-soft:#e2e2de}
-.ap-root.ap-theme-dark{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#3c3f45;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}
-@media (prefers-color-scheme:dark){.ap-root.ap-theme-system{--ap-bg:#292b2f;--ap-surface:#303236;--ap-rail:#17191d;--ap-inset:#121418;--ap-right:#1d1f23;--ap-card:#232529;--ap-ink:#f2f3f5;--ap-muted:#bdc3cc;--ap-line:#3d4046;--ap-hover:#3c3f45;--ap-accent:#a9cfff;--ap-accent-soft:#35465a}}
+.ap-root{--ap-bg:var(--w-bg,#fcfaf5);--ap-surface:var(--w-surface,#fff);--ap-rail:var(--w-rail,#f6f4ef);--ap-inset:var(--w-rail-inset,#fcfbf8);--ap-right:var(--w-right,#f7f5f0);--ap-card:var(--w-insight-card,#fff);--ap-ink:var(--w-ink,#1e1d1a);--ap-muted:var(--w-muted,#4d4a44);--ap-line:var(--w-line,#e9e5dc);--ap-hover:var(--w-selected,#ebe6dc);--ap-accent:var(--w-accent,#2a496b);--ap-accent-soft:var(--w-accent-soft,#eaf0f6)}
 .whoop.ap-root{background:var(--ap-bg);color:var(--ap-ink);font-size:var(--whoop-ui-font-size,13px)}
 .whoop.ap-root .whoop-card,.whoop.ap-root .whoop-table,.whoop.ap-root .whoop-editor,.whoop.ap-root .whoop-msg-ai,.whoop.ap-root .whoop-ask{background:var(--ap-surface);border-color:var(--ap-line);color:var(--ap-ink)}
 .whoop.ap-root .whoop-rail{background:var(--ap-rail);color:var(--ap-ink)}
 .whoop.ap-root .whoop-right{background:var(--ap-right);color:var(--ap-ink)}
-.whoop.ap-root .whoop-files{background:var(--ap-inset)}
+.whoop.ap-root .whoop-files{background:transparent}
 .whoop.ap-root .whoop-rail{border-right-color:var(--ap-line)}
 .whoop.ap-root .whoop-right{border-left-color:transparent}
 .whoop.ap-root .whoop-nav button.on,.whoop.ap-root .whoop-files button.on,.whoop.ap-root .whoop-tree-row.on,.whoop.ap-root .whoop-nav-settings.on,.whoop.ap-root .whoop-right-tabs>button.on{background:var(--ap-hover)}
@@ -122,9 +123,19 @@ const AP_CSS = `
 .ap-capsule{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--ap-line,#e5e5e2);border-radius:999px;padding:5px 13px;font:inherit;font-size:12.5px;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);cursor:pointer;white-space:nowrap}
 .ap-capsule:hover{border-color:var(--ap-muted,#999)}
 .ap-capsule .ap-aa-glyph{font-family:Georgia,'Times New Roman',serif;font-weight:650}
-.ap-pop{position:fixed;z-index:90;width:330px;max-width:92vw;max-height:calc(100vh - 16px);overflow:auto;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;box-shadow:0 12px 36px rgba(32,33,36,.16),0 2px 8px rgba(32,33,36,.08);padding:16px;display:flex;flex-direction:column;gap:13px}
+.ap-pop{position:fixed;z-index:90;width:330px;max-width:92vw;max-height:calc(100vh - 16px);overflow:auto;background:var(--ap-surface,#fff);color:var(--ap-ink,#202124);border:1px solid var(--ap-line,#e5e5e2);border-radius:14px;box-shadow:0 12px 36px rgba(32,33,36,.16),0 2px 8px rgba(32,33,36,.08);padding:16px;display:flex;flex-direction:column;gap:12px}
 .ap-pop-head{display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px}
 .ap-pop-head .ap-spacer{flex:1}
+.ap-pop-label{font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--ap-muted,#666);margin-bottom:5px}
+.ap-skin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ap-skin-grid--wide{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:680px){.ap-skin-grid--wide{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ap-skin-card{display:flex;flex-direction:column;align-items:flex-start;gap:5px;border:1px solid var(--ap-line,#e2e2de);background:var(--ap-bg,#fcfaf5);color:var(--ap-ink,#1e1d1a);border-radius:9px;padding:7px 9px;cursor:pointer;font:inherit;text-align:left;transition:border-color 120ms ease,background 120ms ease}
+.ap-skin-card:hover{border-color:var(--w-line-strong,#c5c5c2)}
+.ap-skin-card.on{border-color:var(--ap-accent,#2a496b);background:var(--ap-accent-soft,#eaf0f6)}
+.ap-skin-card strong{font-size:12px;font-weight:600;line-height:1.25}
+.ap-skin-swatches{display:inline-flex;gap:3px}
+.ap-skin-swatches i{display:block;width:13px;height:5px;border-radius:3px;border:1px solid rgba(128,128,128,.26)}
 .ap-icon-btn{display:flex;border:0;background:none;padding:5px;border-radius:7px;cursor:pointer;color:var(--ap-muted,#666)}
 .ap-icon-btn:hover{background:var(--ap-hover,#eceae4);color:var(--ap-ink,#111)}
 .ap-icon-btn.on{background:var(--ap-accent-soft,#eaf0f6);color:var(--ap-accent,#25466a)}
@@ -167,9 +178,9 @@ const AP_CSS = `
 .ap-switch.on::after{left:19px}
 .ap-switch:disabled{opacity:.45;cursor:default}
 .ap-badge{border-radius:999px;padding:2px 9px;font-size:11.5px;background:var(--ap-hover,#eee);color:var(--ap-muted,#555);white-space:nowrap}
-.ap-badge.ap-l3{background:#fbe3e0;color:#8c1d12}.ap-badge.ap-l2{background:#fdf3d7;color:#7a5b00}
-.ap-badge.ap-l1{background:#e2f2e4;color:#14532d}.ap-badge.ap-l0{background:#eee;color:#555}
-.ap-badge.ap-ok{background:#e2f2e4;color:#14532d}
+.ap-badge.ap-l3{background:var(--w-l3-bg,#fae8e6);color:var(--w-l3-fg,#89231d);font-weight:650}.ap-badge.ap-l2{background:var(--w-l2-bg,#faf2da);color:var(--w-l2-fg,#6c4b08)}
+.ap-badge.ap-l1{background:var(--w-l1-bg,#eef2ef);color:var(--w-l1-fg,#4a5950)}.ap-badge.ap-l0{background:var(--w-l0-bg,#f1efe9);color:var(--w-l0-fg,#57544c)}
+.ap-badge.ap-ok{background:var(--w-green-bg,#e7f3ec);color:var(--w-green,#1b5c3a)}
 .ap-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;border:1px solid var(--ap-line,#ccc);background:var(--ap-surface,#fff);color:var(--ap-ink,#1c1c1e);border-radius:8px;padding:6px 13px;cursor:pointer}
 .ap-btn:hover{border-color:var(--ap-muted,#999)}
 .ap-btn:disabled{opacity:.5;cursor:default}
@@ -478,22 +489,55 @@ function TypographyControls({
   );
 }
 
+function SkinPicker({
+  value,
+  onChange,
+  wide,
+}: {
+  value: SkinPreset;
+  onChange: (skin: SkinPreset) => void;
+  wide?: boolean;
+}) {
+  return (
+    <div className={`ap-skin-grid${wide ? ' ap-skin-grid--wide' : ''}`} role="group" aria-label="Skin preset">
+      {SKIN_PRESETS.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          className={`ap-skin-card${value === s.id ? ' on' : ''}`}
+          aria-pressed={value === s.id}
+          data-skin-option={s.id}
+          onClick={() => onChange(s.id)}
+        >
+          <strong>{s.label}</strong>
+          <span className="ap-skin-swatches" aria-hidden>
+            {s.swatches.map((hex, i) => (
+              <i key={i} style={{ background: hex }} />
+            ))}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // --- Aa capsule + popover ---------------------------------------------------
 
 export interface AaPopoverProps {
   typography: TypographySettings;
   onChange: (next: TypographySettings) => void;
+  skin?: SkinPreset;
+  onSkinChange?: (next: SkinPreset) => void;
+  theme?: ThemeChoice;
+  onThemeChange?: (next: ThemeChoice) => void;
 }
 
 /**
  * Top-bar Aa capsule (Obsidian/Word-style). Sliders apply live through
  * onChange; the shell writes CSS variables, so the document behind the
- * popover reflows as you drag. ⌘+ / ⌘− are NOT claimed here: they stay
- * the desktop window zoom (2026-12-22 habit fix — the popover used to
- * swallow them as ±1px, which read as zoom being broken). Reading size
- * zooms via ⌘/Ctrl+scroll over the document and the status bar −/%/+.
+ * popover reflows as you drag.
  */
-export function AaPopover({ typography, onChange }: AaPopoverProps) {
+export function AaPopover({ typography, onChange, skin, onSkinChange, theme, onThemeChange }: AaPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -508,7 +552,7 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
       const anchor = wrapRef.current?.getBoundingClientRect();
       if (!anchor) return;
       const width = Math.min(330, window.innerWidth * 0.92);
-      const height = popRef.current?.offsetHeight ?? 440;
+      const height = popRef.current?.offsetHeight ?? 480;
       const left = Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8));
       const below = anchor.bottom + 8;
       const top = below + height <= window.innerHeight - 8 || anchor.top - height - 8 < 8
@@ -519,7 +563,7 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [open, t]);
+  }, [open, t, skin, theme]);
 
   useEffect(() => {
     ensureAppearanceStyles();
@@ -547,9 +591,9 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
     <span className="ap-aa-wrap" ref={wrapRef}>
       <button
         className="ap-capsule"
-        aria-label={`Typography: ${t.fontSize}px, ${t.fontFamily}, line height ${t.lineHeight}. Adjust reading size and font`}
+        aria-label={`Typography: ${t.fontSize}px, ${t.fontFamily}, line height ${t.lineHeight}. Adjust skin, reading size and font`}
         aria-expanded={open}
-        title="Typography — size, font, line height, width"
+        title="Appearance — skin, theme, reading size, font"
         onClick={() => setOpen(!open)}
       >
         <span className="ap-aa-glyph">Aa</span>
@@ -559,13 +603,34 @@ export function AaPopover({ typography, onChange }: AaPopoverProps) {
         <div className="ap-pop" role="dialog" aria-label="Typography" ref={popRef}
           style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}>
           <div className="ap-pop-head">
-            <Type size={15} aria-hidden /> Typography
+            <Type size={15} aria-hidden /> Appearance
             <span className="ap-spacer" />
             <span className="ap-kbd">{t.fontSize}px</span>
             <button className="ap-icon-btn" aria-label="Close typography" title="Close" onClick={() => setOpen(false)}>
               <X size={15} aria-hidden />
             </button>
           </div>
+          {skin && onSkinChange && (
+            <div>
+              <div className="ap-pop-label">Skin</div>
+              <SkinPicker value={skin} onChange={onSkinChange} />
+            </div>
+          )}
+          {theme && onThemeChange && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span className="ap-pop-label" style={{ marginBottom: 0 }}>Mode</span>
+              <Segmented<ThemeChoice>
+                ariaLabel="Theme mode"
+                value={theme}
+                onChange={onThemeChange}
+                options={[
+                  { id: 'light', label: 'Light' },
+                  { id: 'dark', label: 'Dark' },
+                  { id: 'system', label: 'System' },
+                ]}
+              />
+            </div>
+          )}
           <TypographyControls typography={t} onChange={onChange} compact />
           <p
             className="ap-preview"
@@ -664,7 +729,7 @@ export interface SettingsPanelProps {
 type SectionId = 'appearance' | 'workspace' | 'ai' | 'connections' | 'privacy' | 'about';
 
 const SECTIONS: { id: SectionId; label: string; Icon: typeof Palette; keywords: string }[] = [
-  { id: 'appearance', label: 'Appearance', Icon: Palette, keywords: 'theme dark light density font size typography serif sans motion' },
+  { id: 'appearance', label: 'Appearance', Icon: Palette, keywords: 'skin chambers classic word minimal slate night desk theme dark light density font size typography serif sans motion' },
   { id: 'workspace', label: 'Workspace', Icon: LayoutPanelLeft, keywords: 'focus rails sidebar panel date clock shortcuts keyboard' },
   { id: 'ai', label: 'AI', Icon: Sparkles, keywords: 'model demo local ollama cloud endpoint aux' },
   { id: 'connections', label: 'Connections', Icon: PlugZap, keywords: 'gmail drive calendar research connect' },
@@ -741,6 +806,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {active === 'appearance' && (
           <section aria-label="Appearance settings">
             <h2><Palette size={17} aria-hidden /> Appearance</h2>
+            <div style={{ padding: '10px 0 12px', borderBottom: '1px solid var(--ap-line, #e9e5dc)' }}>
+              <div className="ap-row-label" style={{ marginBottom: 8 }}>Skin</div>
+              <SkinPicker
+                wide
+                value={a.skin}
+                onChange={(skin) => props.onAppearanceChange(selectSkinPreset(a, skin))}
+              />
+            </div>
             <Row label={<><Sun size={15} aria-hidden /> Theme</>} hint="System = your OS setting">
               <Segmented<ThemeChoice>
                 ariaLabel="Theme"

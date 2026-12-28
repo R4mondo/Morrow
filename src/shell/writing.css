@@ -7,19 +7,17 @@
    ===================================================================== */
 
 /* Seamless continuous paper surface across the entire main column:
-   zero outer desk background, zero floating paper rectangle, zero
-   multi-layer borders. */
+   consumes skin tokens from skins.css while keeping Chambers warm paper
+   as fallback. */
 .whoop.ap-root.ws-habit:has(.whoop-doc-wrap) .whoop-main{
-  --w-doc-paper:#faf8f3;
-  --w-doc-chrome:#f4f3ef;
-  --w-doc-chrome-line:#e2e0d9;
-  background:var(--w-doc-paper);
+  background:var(--w-doc-frame-bg,var(--w-doc-paper,#faf8f3));
   padding:0;
 }
 .whoop.ap-root.ws-habit:has(.whoop-doc-wrap) .whoop-top{
   position:sticky;top:0;z-index:42;
   margin:0;padding:4px 14px 2px;min-height:40px;gap:8px;
-  background:var(--w-doc-chrome);
+  background:var(--w-titlebar-bg,var(--w-doc-chrome,#f4f3ef));
+  color:var(--w-titlebar-ink,var(--w-ink));
 }
 .whoop.ap-root.ws-habit:has(.whoop-doc-wrap) .whoop-top::before{
   display:none;
@@ -30,12 +28,28 @@
 }
 .whoop.ap-root:has(.whoop-doc-wrap) .whoop-reset-btn,
 .whoop.ap-root:has(.whoop-doc-wrap) .whoop-mode-pill{display:none}
-.whoop.ap-root:has(.whoop-doc-wrap) .ap-capsule{background:transparent;border-color:transparent;padding:4px 8px}
+.whoop.ap-root:has(.whoop-doc-wrap) .ap-capsule{background:transparent;border-color:transparent;padding:4px 8px;color:inherit}
 .whoop.ap-root:has(.whoop-doc-wrap) .ap-capsule span:last-child{display:none}
 .whoop.ap-root:has(.whoop-doc-wrap) .whoop-top-doc-title{
-  font-size:12.5px;font-weight:500;color:var(--w-muted);
+  font-size:12.5px;font-weight:500;color:var(--w-titlebar-muted,var(--w-muted));
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:44ch;
   padding-left:4px;
+}
+.whoop.ap-root[data-whoop-skin='classic-word']:has(.whoop-doc-wrap) .whoop-top .whoop-icon-btn,
+.whoop.ap-root.ap-skin-classic-word:has(.whoop-doc-wrap) .whoop-top .whoop-icon-btn,
+.whoop.ap-root[data-whoop-skin='classic-word']:has(.whoop-doc-wrap) .whoop-top .ap-icon-btn,
+.whoop.ap-root.ap-skin-classic-word:has(.whoop-doc-wrap) .whoop-top .ap-icon-btn{
+  color:var(--w-titlebar-muted);
+}
+.whoop.ap-root[data-whoop-skin='classic-word']:has(.whoop-doc-wrap) .whoop-top .whoop-icon-btn:hover,
+.whoop.ap-root.ap-skin-classic-word:has(.whoop-doc-wrap) .whoop-top .whoop-icon-btn:hover,
+.whoop.ap-root[data-whoop-skin='classic-word']:has(.whoop-doc-wrap) .whoop-top .ap-icon-btn:hover,
+.whoop.ap-root.ap-skin-classic-word:has(.whoop-doc-wrap) .whoop-top .ap-icon-btn:hover{
+  background:var(--w-titlebar-hover);color:var(--w-titlebar-ink);
+}
+.whoop.ap-root[data-whoop-skin='classic-word']:has(.whoop-doc-wrap) .whoop-top-doc-title,
+.whoop.ap-root.ap-skin-classic-word:has(.whoop-doc-wrap) .whoop-top-doc-title{
+  color:var(--w-titlebar-ink);font-weight:600;
 }
 .whoop.ap-root:has(.whoop-doc-wrap) .whoop-clock-badge{
   height:26px;padding:0 10px;font-size:11.5px;display:inline-flex;align-items:center;
@@ -57,7 +71,11 @@
 .whoop.ap-root .wr-ribbon::-webkit-scrollbar{display:none}
 .whoop.ap-root .wr-tabs{
   display:inline-flex;align-items:center;gap:2px;flex:none;
-  padding:2px;border-radius:7px;background:rgba(32,33,36,.05);
+  padding:2px;border-radius:7px;background:var(--w-hover);
+}
+.whoop.ap-root[data-whoop-skin='classic-word'] .wr-tabs,
+.whoop.ap-root.ap-skin-classic-word .wr-tabs{
+  background:transparent;padding:0;gap:4px;
 }
 .whoop.ap-root .wr-tab{
   border:0;background:transparent;border-radius:5px;
@@ -69,12 +87,17 @@
   background:var(--w-surface);color:var(--w-ink);font-weight:600;
   box-shadow:0 1px 2px rgba(32,33,36,.08);
 }
+.whoop.ap-root[data-whoop-skin='classic-word'] .wr-tab.is-active,
+.whoop.ap-root.ap-skin-classic-word .wr-tab.is-active{
+  background:transparent;box-shadow:inset 0 -2px 0 var(--w-accent);
+  border-radius:3px 3px 0 0;color:var(--w-accent);
+}
 .whoop.ap-root .wr-group{
   display:inline-flex;align-items:center;gap:2px;flex:none;
 }
 .whoop.ap-root .wr-sep{
   width:1px;height:18px;flex:none;margin:0 5px;
-  background:rgba(32,33,36,.12);
+  background:var(--w-line);
 }
 .whoop.ap-root .wr-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:5px;
@@ -86,12 +109,12 @@
 }
 .whoop.ap-root .wr-btn.has-label{padding:0 9px}
 .whoop.ap-root .wr-btn:hover:not(:disabled){
-  background:rgba(32,33,36,.065);
+  background:var(--w-hover);
 }
 .whoop.ap-root .wr-btn.is-active{
-  background:rgba(37,70,106,.11);
-  border-color:rgba(37,70,106,.22);
-  color:#1f3d5c;
+  background:var(--w-accent-soft);
+  border-color:var(--w-accent-border,var(--w-line-strong));
+  color:var(--w-accent);
 }
 .whoop.ap-root .wr-btn:disabled{opacity:.38;cursor:default}
 .whoop.ap-root .wr-btn:focus-visible,
@@ -99,11 +122,11 @@
 .whoop.ap-root .wr-zoom-pct:focus-visible,
 .whoop.ap-root .wr-style-select:focus-visible,
 .whoop.ap-root .wr-mode-btn:focus-visible{
-  outline:1.5px solid #1f1f1f;outline-offset:1px;
-  box-shadow:0 0 0 2px rgba(0,0,0,.06);
+  outline:1.5px solid var(--w-focus-ring,#1f1f1f);outline-offset:1px;
+  box-shadow:0 0 0 2px var(--w-focus-halo,rgba(0,0,0,.06));
 }
 .whoop.ap-root .wr-style-select{
-  height:30px;padding:0 8px;border:1px solid rgba(32,33,36,.14);border-radius:6px;
+  height:30px;padding:0 8px;border:1px solid var(--w-line);border-radius:6px;
   background:var(--w-surface);color:var(--w-ink);
   font:inherit;font-size:12.5px;cursor:pointer;
 }
@@ -118,7 +141,7 @@
   font:inherit;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;
   cursor:pointer;
 }
-.whoop.ap-root .wr-zoom-pct:hover{background:rgba(32,33,36,.065)}
+.whoop.ap-root .wr-zoom-pct:hover{background:var(--w-hover)}
 .whoop.ap-root .wr-spacer{flex:1 1 auto;min-width:8px}
 .whoop.ap-root .wr-mode,
 .whoop.ap-root .wr-mode-btn{
@@ -128,14 +151,14 @@
 }
 .whoop.ap-root .wr-mode.is-viewing,
 .whoop.ap-root .wr-mode-btn.is-viewing{
-  background:rgba(32,33,36,.065);color:var(--w-muted);
-  border:1px solid rgba(32,33,36,.10);
+  background:var(--w-hover);color:var(--w-muted);
+  border:1px solid var(--w-line);
 }
 .whoop.ap-root .wr-mode-btn{cursor:pointer}
-.whoop.ap-root .wr-mode-btn:hover{border-color:rgba(32,33,36,.22);color:var(--w-ink)}
+.whoop.ap-root .wr-mode-btn:hover{border-color:var(--w-line-strong);color:var(--w-ink)}
 .whoop.ap-root .wr-mode-btn.is-editing{
-  background:rgba(37,70,106,.11);color:#1f3d5c;
-  border:1px solid rgba(37,70,106,.24);
+  background:var(--w-accent-soft);color:var(--w-accent);
+  border:1px solid var(--w-accent-border,var(--w-line-strong));
 }
 
 /* --- Continuous reading canvas + optional Navigation/Margin column + Status bar --- */
@@ -160,16 +183,21 @@
   display:none;
 }
 .whoop.ap-root.ws-habit .whoop-doc{width:100%;max-width:calc(var(--whoop-font-size,18px)*38 + 96px);
-  margin:0 auto;background:transparent;
-  border:0;border-radius:0;color:#262a30;box-shadow:none;padding:36px 48px 56px}
+  margin:0 auto;background:var(--w-doc-paper,#faf8f3);
+  border:1px solid var(--w-doc-page-border,transparent);border-radius:0;
+  color:var(--w-doc-ink,var(--w-ink));box-shadow:var(--w-doc-page-shadow,none);padding:36px 48px 56px}
+.whoop.ap-root[data-whoop-skin='classic-word'].ws-habit .whoop-doc,
+.whoop.ap-root.ap-skin-classic-word.ws-habit .whoop-doc{
+  margin:18px auto 32px;border-radius:3px;
+}
 .whoop.ap-root.ws-habit .whoop-doc-wrap[data-doc-width="wide"] .whoop-doc{
   max-width:1080px;
 }
 .whoop.ap-root.ws-habit .whoop-editor{background:transparent;border:0;box-shadow:none;
   padding:0;margin:0;min-height:48vh}
-.whoop.ap-root .whoop-editor .ProseMirror{caret-color:#25466a;color:#262a30}
+.whoop.ap-root .whoop-editor .ProseMirror{caret-color:#25466a;caret-color:var(--w-accent,#25466a);color:var(--w-doc-ink,var(--w-ink))}
 .whoop.ap-root .whoop-editor .ProseMirror:focus{outline:none}
-.whoop.ap-root .whoop-editor .ProseMirror::selection{background:rgba(37,70,106,.16)}
+.whoop.ap-root .whoop-editor .ProseMirror::selection{background:var(--w-accent-soft,rgba(37,70,106,.16))}
 .whoop.ap-root.ws-habit .whoop-editor .ProseMirror{
   font-size:var(--whoop-font-size,18px);line-height:calc(var(--whoop-line-height,1.65) + .05)}
 .whoop.ap-root.ws-habit .whoop-editor .ProseMirror p{margin-bottom:.8em}
@@ -184,7 +212,7 @@
 .whoop.ap-root.ws-habit .whoop-editor .ProseMirror h3{font-size:1.12em}
 .whoop.ap-root .whoop-doc-crumb{margin:0 0 18px;font-size:12px;letter-spacing:.04em}
 .whoop.ap-root .whoop-doc>h1{font-family:var(--whoop-font-family,serif);font-size:1.78em;
-  font-weight:650;line-height:1.28;margin:0 0 20px;color:#262a30}
+  font-weight:650;line-height:1.28;margin:0 0 20px;color:var(--w-doc-ink,var(--w-ink))}
 
 /* FindBar inside Whoop Shell continuous document surface: out of grid flow,
    pinned cleanly in the top-right corner below the Word Ribbon */
@@ -214,15 +242,17 @@
    itself (revisionDecorations.ts) on the edited occurrence only */
 .whoop.ap-root .whoop-editor .ProseMirror .whoop-rev{cursor:pointer;border-radius:2px}
 .whoop.ap-root .whoop-editor .ProseMirror .whoop-rev-ins{text-decoration:underline;
-  text-decoration-color:#25466a;text-decoration-thickness:1.5px;text-underline-offset:3px;
-  background:rgba(37,70,106,.13)}
+  color:var(--w-rev-ins-fg);
+  text-decoration-color:var(--w-rev-ins-line);text-decoration-thickness:1.5px;text-underline-offset:3px;
+  background:var(--w-rev-ins-bg)}
 .whoop.ap-root .whoop-editor .ProseMirror .whoop-rev-del{text-decoration:line-through;
-  text-decoration-color:#8a4b3f;text-decoration-thickness:1.5px;background:rgba(138,75,63,.13)}
+  color:var(--w-rev-del-fg);
+  text-decoration-color:var(--w-rev-del-line);text-decoration-thickness:1.5px;background:var(--w-rev-del-bg)}
 
 /* margin column: Word Navigation outline + anchored revision notes,
    integrated on the same continuous surface separated by a single hairline */
 .whoop.ap-root .whoop-margin{position:relative;min-width:0;margin-top:0;
-  padding:32px 20px 48px 20px;border-left:1px solid rgba(32,33,36,.08)}
+  padding:32px 20px 48px 20px;border-left:1px solid var(--w-line)}
 .whoop.ap-root .whoop-outline{display:flex;flex-direction:column;align-items:flex-start;
   gap:4px;margin:0 0 24px;position:sticky;top:96px}
 .whoop.ap-root .whoop-outline-head{
@@ -243,19 +273,19 @@
   font:inherit;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--w-faint)}
 .whoop.ap-root .whoop-margin-meta:hover{color:var(--w-ink)}
 .whoop.ap-root .whoop-margin-body{margin-top:3px;color:var(--w-ink);word-break:break-word}
-.whoop.ap-root .whoop-margin-body del{color:#8a4b3f;text-decoration-thickness:1.5px}
-.whoop.ap-root .whoop-margin-body ins{color:#25466a;text-decoration-thickness:1.5px;
+.whoop.ap-root .whoop-margin-body del{color:var(--w-rev-del-fg);text-decoration-thickness:1.5px}
+.whoop.ap-root .whoop-margin-body ins{color:var(--w-rev-ins-fg);text-decoration-thickness:1.5px;
   text-underline-offset:2px}
 .whoop.ap-root .whoop-margin-note-text{margin-top:3px;font-style:italic}
 .whoop.ap-root .whoop-margin-actions{display:flex;gap:14px;margin-top:5px}
 .whoop.ap-root .whoop-decide{background:none;border:0;padding:2px 0;cursor:pointer;
   font:inherit;font-size:12.5px;color:var(--w-muted)}
-.whoop.ap-root .whoop-decide-accept{color:#25466a;font-weight:650}
-.whoop.ap-root .whoop-decide-reject{color:#8a4b3f}
+.whoop.ap-root .whoop-decide-accept{color:var(--w-rev-ins-fg);font-weight:650}
+.whoop.ap-root .whoop-decide-reject{color:var(--w-rev-del-fg)}
 .whoop.ap-root .whoop-decide:hover:not(:disabled){text-decoration:underline;text-underline-offset:3px}
 .whoop.ap-root .whoop-decide:disabled{opacity:.45;cursor:default}
 /* the one framed element: the in-place decision for the open revision */
-.whoop.ap-root .whoop-rev-pop{margin-top:10px;background:#fff;border:1px solid #dededb;
+.whoop.ap-root .whoop-rev-pop{margin-top:10px;background:var(--w-surface);border:1px solid var(--w-line-strong);
   border-radius:8px;padding:12px 14px;box-shadow:0 6px 24px rgba(32,33,36,.10)}
 
 /* status bar (Word bottom bar): opaque flush footer, spans full column width */
@@ -270,12 +300,12 @@
   text-decoration:underline;text-underline-offset:3px}
 .whoop.ap-root .whoop-status-btn:disabled{opacity:.45;cursor:default}
 
-/* Related / wikilinks in the text: plain navy link text, no orange chip */
+/* Related / wikilinks in the text: plain link text from skin tokens */
 .whoop.ap-root .whoop-editor .ProseMirror a.page-link{background:transparent;
-  color:#25466a;text-decoration:underline;text-decoration-color:rgba(37,70,106,.4);
+  color:var(--w-link);text-decoration:underline;text-decoration-color:var(--w-link-underline);
   text-underline-offset:3px;border-radius:0;padding:0}
 .whoop.ap-root .whoop-editor .ProseMirror a.page-link:hover{background:transparent;
-  text-decoration-color:#25466a}
+  text-decoration-color:var(--w-link)}
 
 /* folded edges: properties under the title, backlinks at the bottom,
    plain text rows — no card, no orange block */
@@ -316,39 +346,33 @@
   .whoop.ap-root .wr-ribbon{top:auto}
 }
 
-/* dark theme: same continuous geometry, deep warm charcoal paper */
-.whoop.ap-root.ap-theme-dark.ws-habit:has(.whoop-doc-wrap) .whoop-main{
-  --w-doc-paper:#24262a;
-  --w-doc-chrome:#1d1f23;
-  --w-doc-chrome-line:#33363c;
-  background:var(--w-doc-paper);
-}
-.whoop.ap-root.ap-theme-dark .whoop-doc{background:transparent;color:#ece9e2}
+/* dark theme surface & ink tokens are owned by skins.css */
+.whoop.ap-root.ap-theme-dark .whoop-doc{background:var(--w-doc-paper);color:var(--w-doc-ink)}
 .whoop.ap-root.ap-theme-dark .whoop-editor .ProseMirror,
-.whoop.ap-root.ap-theme-dark .whoop-doc>h1{color:#ece9e2}
-.whoop.ap-root.ap-theme-dark .whoop-margin{border-color:rgba(255,255,255,.08)}
+.whoop.ap-root.ap-theme-dark .whoop-doc>h1{color:var(--w-doc-ink)}
+.whoop.ap-root.ap-theme-dark .whoop-margin{border-color:var(--w-line)}
 .whoop.ap-root.ap-theme-dark .whoop-statusbar{
-  background:var(--w-doc-chrome,#1d1f23);
-  border-top-color:var(--w-doc-chrome-line,#33363c);
+  background:var(--w-doc-chrome);
+  border-top-color:var(--w-doc-chrome-line);
 }
-.whoop.ap-root.ap-theme-dark .whoop-rev-pop{background:#2a2c30;border-color:#3a3d42}
-.whoop.ap-root.ap-theme-dark .wr-sep{background:rgba(255,255,255,.12)}
+.whoop.ap-root.ap-theme-dark .whoop-rev-pop{background:var(--w-surface);border-color:var(--w-line-strong)}
+.whoop.ap-root.ap-theme-dark .wr-sep{background:var(--w-line)}
 .whoop.ap-root.ap-theme-dark .wr-btn:hover:not(:disabled),
-.whoop.ap-root.ap-theme-dark .wr-zoom-pct:hover{background:rgba(255,255,255,.08)}
+.whoop.ap-root.ap-theme-dark .wr-zoom-pct:hover{background:var(--w-hover)}
 .whoop.ap-root.ap-theme-dark .wr-btn.is-active,
 .whoop.ap-root.ap-theme-dark .wr-mode-btn.is-editing{
-  background:rgba(169,207,255,.15);border-color:rgba(169,207,255,.28);color:#c6dfff;
+  background:var(--w-accent-soft);border-color:var(--w-accent-border);color:var(--w-accent);
 }
 .whoop.ap-root.ap-theme-dark .wr-mode.is-viewing,
 .whoop.ap-root.ap-theme-dark .wr-mode-btn.is-viewing{
-  background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.12);color:#bdc3cc;
+  background:var(--w-hover);border-color:var(--w-line);color:var(--w-muted);
 }
 .whoop.ap-root.ap-theme-dark .wr-btn:focus-visible,
 .whoop.ap-root.ap-theme-dark .wr-tab:focus-visible,
 .whoop.ap-root.ap-theme-dark .wr-zoom-pct:focus-visible,
 .whoop.ap-root.ap-theme-dark .wr-style-select:focus-visible,
 .whoop.ap-root.ap-theme-dark .wr-mode-btn:focus-visible{
-  outline-color:#e8e8e8;box-shadow:0 0 0 2px rgba(255,255,255,.08);
+  outline-color:var(--w-focus-ring);box-shadow:0 0 0 2px var(--w-focus-halo);
 }
 
 /* =====================================================================
@@ -361,12 +385,11 @@
   color:var(--w-muted);font-variant-numeric:tabular-nums}
 .whoop.ap-root .whoop-zoom-pct{min-width:46px}
 .whoop.ap-root .whoop-zoom-btn:hover,.whoop.ap-root .whoop-zoom-pct:hover{
-  background:rgba(32,33,36,.06);color:var(--w-ink)}
+  background:var(--w-hover);color:var(--w-ink)}
 .whoop.ap-root .whoop-zoom-pill{position:fixed;right:22px;bottom:22px;z-index:95;
-  background:#fff;color:#202124;border:1px solid #dededb;border-radius:999px;
+  background:var(--w-surface);color:var(--w-ink);border:1px solid var(--w-line-strong);border-radius:999px;
   padding:7px 14px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;
   box-shadow:0 6px 24px rgba(32,33,36,.14)}
-.whoop.ap-root.ap-theme-dark .whoop-zoom-pill{background:#2a2c30;color:#ece9e2;border-color:#3a3d42}
 
 .whoop.ap-root.ws-habit .whoop-doc-wrap .tableWrapper{overflow-x:auto;max-width:100%}
 .whoop.ap-root.ws-habit .whoop-doc-wrap .tableWrapper:has(>table tr:nth-child(16)){
@@ -376,6 +399,5 @@
 .whoop.ap-root.ws-habit .whoop-doc-wrap .ProseMirror th,
 .whoop.ap-root.ws-habit .whoop-doc-wrap .ProseMirror td{min-width:64px;max-width:36ch}
 .whoop.ap-root.ws-habit .whoop-doc-wrap .ProseMirror tr:first-child>th{
-  position:sticky;top:0;z-index:2;background:#f0ece1;font-weight:650}
+  position:sticky;top:0;z-index:2;background:var(--w-table-head-bg,#f5f2eb);font-weight:650}
 .whoop.ap-root.ws-habit .whoop-doc-wrap .ProseMirror tr:first-child>th:first-child{z-index:3}
-.whoop.ap-root.ap-theme-dark.ws-habit .whoop-doc-wrap .ProseMirror tr:first-child>th{background:#2e3036}

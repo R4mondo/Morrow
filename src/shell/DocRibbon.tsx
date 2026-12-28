@@ -36,16 +36,59 @@ import {
   Pencil,
   Plus,
   Quote,
-  Redo2,
   RemoveFormatting,
   Search,
   Strikethrough,
   Underline,
-  Undo2,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import type { ComponentType } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { docZoomPercent, fontSizeForDocZoom } from './appearance';
+
+type RibbonIconComponent = ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: boolean }>;
+
+/** V3 symmetric 1.5px Fluent-style curved Undo / Redo arrows. */
+function FluentUndoIcon({ size = 15, strokeWidth = 1.5 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
+      <path
+        d="M5.75 3.5L2.75 6.25L5.75 9"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M3.25 6.25H9.5C11.71 6.25 13.5 7.93 13.5 10C13.5 12.07 11.71 13.5 9.5 13.5H7.25"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function FluentRedoIcon({ size = 15, strokeWidth = 1.5 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
+      <path
+        d="M10.25 3.5L13.25 6.25L10.25 9"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.75 6.25H6.5C4.29 6.25 2.5 7.93 2.5 10C2.5 12.07 4.29 13.5 6.5 13.5H8.75"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export type DocRibbonMode = 'viewing' | 'editing';
 type RibbonTab = 'home' | 'view';
@@ -85,7 +128,7 @@ function RibbonButton({
   onClick,
   className = '',
 }: {
-  icon: LucideIcon;
+  icon: RibbonIconComponent;
   label: string;
   shortLabel?: string;
   title?: string;
@@ -106,7 +149,7 @@ function RibbonButton({
       onMouseDown={preserveSelection ? (e) => e.preventDefault() : undefined}
       onClick={onClick}
     >
-      <Icon size={14} strokeWidth={1.9} aria-hidden />
+      <Icon size={14} strokeWidth={1.5} aria-hidden />
       {shortLabel && <span className="wr-btn-label">{shortLabel}</span>}
     </button>
   );
@@ -172,7 +215,7 @@ function HomeEditGroups({ editor, onFind }: { editor: Editor; onFind: () => void
     <>
       <div className="wr-group" role="group" aria-label="History">
         <RibbonButton
-          icon={Undo2}
+          icon={FluentUndoIcon}
           label="Undo"
           title="Undo (⌘Z)"
           disabled={!state.canUndo}
@@ -180,7 +223,7 @@ function HomeEditGroups({ editor, onFind }: { editor: Editor; onFind: () => void
           onClick={() => editor.chain().focus().undo().run()}
         />
         <RibbonButton
-          icon={Redo2}
+          icon={FluentRedoIcon}
           label="Redo"
           title="Redo (⇧⌘Z)"
           disabled={!state.canRedo}

@@ -11,8 +11,22 @@
 export type FontFamilyChoice = 'serif' | 'sans';
 export type ThemeChoice = 'light' | 'dark' | 'system';
 export type DensityChoice = 'compact' | 'comfortable' | 'spacious';
+export type SkinPreset = 'chambers' | 'classic-word' | 'minimal-slate' | 'night-desk';
 /** Writing surface (2026-12-20): A paper / B minimal / C margin notes. */
 export type WritingSurface = 'paper' | 'minimal' | 'margin';
+
+export interface SkinPresetMeta {
+  id: SkinPreset;
+  label: string;
+  swatches: [string, string, string];
+}
+
+export const SKIN_PRESETS: SkinPresetMeta[] = [
+  { id: 'chambers', label: 'Chambers', swatches: ['#f6f4ef', '#fcfaf5', '#2a496b'] },
+  { id: 'classic-word', label: 'Classic Word', swatches: ['#f7f7f7', '#ffffff', '#185abd'] },
+  { id: 'minimal-slate', label: 'Minimal Slate', swatches: ['#f7f8f9', '#ffffff', '#2e4259'] },
+  { id: 'night-desk', label: 'Night Desk', swatches: ['#161618', '#212125', '#98a9bc'] },
+];
 
 export const WRITING_SURFACES: { id: WritingSurface; label: string; hint: string }[] = [
   { id: 'paper', label: 'Paper', hint: 'Centred warm page — read and revise in one pass' },
@@ -37,6 +51,7 @@ export interface TypographySettings {
 
 export interface AppearanceSettings {
   typography: TypographySettings;
+  skin: SkinPreset;
   theme: ThemeChoice;
   density: DensityChoice;
   reduceMotion: boolean;
@@ -63,6 +78,7 @@ export const DEFAULT_TYPOGRAPHY: TypographySettings = {
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   typography: DEFAULT_TYPOGRAPHY,
+  skin: 'chambers',
   theme: 'light',
   density: 'comfortable',
   reduceMotion: false,
@@ -148,10 +164,16 @@ export type AppearanceInput =
   | null
   | undefined;
 
+function clampSkin(value: unknown): SkinPreset {
+  if (value === 'classic-word' || value === 'minimal-slate' || value === 'night-desk') return value;
+  return 'chambers';
+}
+
 export function clampAppearance(input: AppearanceInput): AppearanceSettings {
   const a = input ?? {};
   return {
     typography: clampTypography(a.typography),
+    skin: clampSkin(a.skin),
     theme: a.theme === 'dark' || a.theme === 'system' ? a.theme : 'light',
     density: a.density === 'compact' || a.density === 'spacious' ? a.density : 'comfortable',
     reduceMotion: a.reduceMotion === true,
@@ -159,6 +181,18 @@ export function clampAppearance(input: AppearanceInput): AppearanceSettings {
     writingSurface:
       a.writingSurface === 'minimal' || a.writingSurface === 'margin' ? a.writingSurface : 'paper',
   };
+}
+
+/**
+ * Select a skin preset. Choosing Night Desk while in Light mode switches
+ * theme to Dark automatically; users remain free to switch back to Light
+ * afterwards.
+ */
+export function selectSkinPreset(current: AppearanceSettings, skin: SkinPreset): AppearanceSettings {
+  const a = clampAppearance(current);
+  const nextSkin = clampSkin(skin);
+  const nextTheme: ThemeChoice = nextSkin === 'night-desk' && a.theme === 'light' ? 'dark' : a.theme;
+  return clampAppearance({ ...a, skin: nextSkin, theme: nextTheme });
 }
 
 /** Preset id whose reading values match exactly (uiScale ignored), else null. */
@@ -288,11 +322,12 @@ export function applyTypography(el: StyleTarget, settings: TypographySettings): 
   return t;
 }
 
-/** applyTypography plus theme/density/motion data attributes + row padding. */
+/** applyTypography plus skin/theme/density/motion data attributes + row padding. */
 export function applyAppearance(el: StyleTarget, settings: AppearanceSettings): AppearanceSettings {
   const a = clampAppearance(settings);
   applyTypography(el, a.typography);
   el.style.setProperty('--whoop-row-pad-y', DENSITY_ROW_PAD[a.density]);
+  el.dataset.whoopSkin = a.skin;
   el.dataset.whoopTheme = a.theme;
   el.dataset.whoopDensity = a.density;
   el.dataset.whoopReduceMotion = a.reduceMotion ? '1' : '0';
@@ -308,7 +343,7 @@ export function appearanceRootClass(settings: AppearanceSettings, focus = false)
   const a = clampAppearance(settings);
   // one habit writing surface (2026-12-20 23:59): the archived
   // writingSurface field no longer drives the interface
-  const parts = ['ap-root', `ap-theme-${a.theme}`, `ap-density-${a.density}`, 'ws-habit'];
+  const parts = ['ap-root', `ap-skin-${a.skin}`, `ap-theme-${a.theme}`, `ap-density-${a.density}`, 'ws-habit'];
   if (a.reduceMotion) parts.push('ap-reduce-motion');
   if (focus) parts.push('ap-focus');
   return parts.join(' ');
