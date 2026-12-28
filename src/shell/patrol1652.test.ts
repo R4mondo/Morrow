@@ -180,7 +180,7 @@ describe('8d hardcoded candidate wording stays in the synthetic demo', () => {
   it('wiring: candidates and the AI button are synthetic-only', () => {
     const shell = read('src/shell/Shell.tsx');
     expect(shell).toMatch(/candidates: synthetic \? REVISION_CANDIDATES : \[\]/);
-    expect(shell).toMatch(/\{synthetic && \(\s*<button[^>]*onClick=\{suggest\}/s);
+    expect(shell).toMatch(/\{synthetic && !readOnly && \(\s*<button[^>]*onClick=\{suggest\}/s);
   });
 });
 

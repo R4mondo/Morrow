@@ -187,7 +187,7 @@ describe('patrol1312 shed reachability', () => {
     const badge = shellTsx.match(/whoop-clock-badge[\s\S]{0,300}/)?.[0] ?? '';
     expect(badge).toContain('role="status"');
     expect(badge).toContain('title=');
-    expect(badge).toContain('Browser storage unavailable');
+    expect(badge).toContain('Read-only judge demo');
   });
 
   it('extreme narrow bar wraps instead of clipping mode/reset/panel controls', () => {

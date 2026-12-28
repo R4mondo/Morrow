@@ -860,11 +860,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
               label="Answer mode"
               hint={providerLocalityLabel(props.aiMode, aiConfig)}
             >
-              <AiModeSwitch
-                mode={props.aiMode}
-                localityLabel={providerLocalityLabel(props.aiMode, aiConfig)}
-                onToggle={() => setAiMode(props.aiMode === 'demo' ? 'local' : 'demo')}
-              />
+              {props.onAiModeChange ? (
+                <AiModeSwitch
+                  mode={props.aiMode}
+                  localityLabel={providerLocalityLabel(props.aiMode, aiConfig)}
+                  onToggle={() => setAiMode(props.aiMode === 'demo' ? 'local' : 'demo')}
+                />
+              ) : (
+                <span className="ap-badge">Demo (read-only)</span>
+              )}
             </Row>
             <h3>Endpoints</h3>
             <table className="ap-table">

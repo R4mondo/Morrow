@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseAnchor, parseDisclosure, verifyDisclosure } from '../shell/disclosure';
-import { isMcpConfigEnabled } from './config';
+import { appDataDir, isMcpConfigEnabled } from './config';
 import { registerMcpPrompts } from './prompts';
 import { registerMcpResources } from './resources';
 import { registerMcpTools } from './tools';
@@ -88,8 +88,9 @@ describe('S1 MCP gate', () => {
     await put('.morrow/mcp.json', JSON.stringify({ enabled: true }));
     expect(await isMcpConfigEnabled(dir)).toBe(false);
     // app-level switch on, vault veto off -> still off
-    await mkdir(path.join(home, '.config', 'Morrow'), { recursive: true });
-    await writeFile(path.join(home, '.config', 'Morrow', 'mcp.json'), JSON.stringify({ enabled: true }));
+    const appData = appDataDir();
+    await mkdir(appData, { recursive: true });
+    await writeFile(path.join(appData, 'mcp.json'), JSON.stringify({ enabled: true }));
     await put('.morrow/mcp.json', JSON.stringify({ enabled: false }));
     expect(await isMcpConfigEnabled(dir)).toBe(false);
     await rm(path.join(dir, '.morrow', 'mcp.json'));

@@ -2162,9 +2162,10 @@ function NotesTabView({
       <textarea
         className="rp-notes"
         aria-label={`${tab.title} note text`}
-        placeholder="Notes for the tribunal…"
+        placeholder={canSave ? 'Notes for the tribunal…' : 'Read-only demo — tribunal notes are edited in the desktop app.'}
+        readOnly={!canSave}
         value={text}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => { if (canSave) onChange(e.target.value); }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
@@ -2173,12 +2174,16 @@ function NotesTabView({
         }}
       />
       <div className="rp-footbar">
-        {dirty && <span className="rp-dirty" title="Unsaved changes" />}
-        <span className="rp-muted">{dirty ? 'Unsaved' : 'Saved in vault'} · {words} words</span>
+        {canSave && dirty && <span className="rp-dirty" title="Unsaved changes" />}
+        <span className="rp-muted">
+          {!canSave ? 'Read-only demo' : dirty ? 'Unsaved' : 'Saved in vault'} · {words} words
+        </span>
         <span style={{ flex: 1 }} />
-        <button className="rp-save" disabled={!dirty || !canSave} title={canSave ? 'Save to vault (⌘S)' : 'No save handler wired'} onClick={onSave}>
-          <HardDrive size={13} aria-hidden /> Save
-        </button>
+        {canSave && (
+          <button className="rp-save" disabled={!dirty} title="Save to vault (⌘S)" onClick={onSave}>
+            <HardDrive size={13} aria-hidden /> Save
+          </button>
+        )}
       </div>
     </>
   );

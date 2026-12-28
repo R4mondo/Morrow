@@ -318,7 +318,10 @@ export async function removeCustomEmoji(name: string, path?: string): Promise<vo
     segment !== '' &&
     segment !== '.' &&
     segment !== '..' &&
-    !/[/\\\u0000-\u001f\u007f]/.test(segment) &&
+    ![...segment].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return ch === '/' || ch === '\\' || code <= 0x1f || code === 0x7f;
+    }) &&
     !/[. ]$/.test(segment);
   const target = item?.path ?? (plainSegment ? path : undefined);
   if (!target) return;

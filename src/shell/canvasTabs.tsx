@@ -402,11 +402,12 @@ export interface CanvasTabsProps {
   /** title is set when the user picks a starter name in the empty guide */
   onCreate: (title?: string) => void;
   onRename: (id: string, title: string) => void;
+  readOnly?: boolean;
 }
 
 const STARTER_CANVASES = ['Payment diversion', 'Witness credibility', 'Questions for hearing'];
 
-export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }: CanvasTabsProps) {
+export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename, readOnly = false }: CanvasTabsProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const committed = useRef(false);
@@ -419,6 +420,7 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
   }, [activeId, canvases.length]);
 
   const startRename = (canvas: CanvasTabInfo) => {
+    if (readOnly) return;
     committed.current = false;
     setDraft(canvas.title);
     setRenamingId(canvas.id);
@@ -514,7 +516,7 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
             <div
               key={canvas.id}
               className={`cv-tab${active ? ' cv-on' : ''}`}
-              onDoubleClick={() => startRename(canvas)}
+              onDoubleClick={readOnly ? undefined : () => startRename(canvas)}
             >
               <button
                 ref={(el) => {
@@ -526,7 +528,7 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
                 aria-selected={active}
                 tabIndex={active ? 0 : -1}
                 className="cv-tab-main"
-                title={`${canvas.title} — double-click to rename`}
+                title={readOnly ? canvas.title : `${canvas.title} — double-click to rename`}
                 onClick={() => onSelect(canvas.id)}
                 onKeyDown={(e) => onTabKeyDown(e, index)}
               >
@@ -534,7 +536,7 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
                 <span className="cv-tab-title">{canvas.title}</span>
                 {canvas.cardCount !== undefined && <span className="cv-count">{canvas.cardCount}</span>}
               </button>
-              {active && (
+              {active && !readOnly && (
                 <button
                   type="button"
                   className="cv-rename-btn"
@@ -549,9 +551,11 @@ export function CanvasTabs({ canvases, activeId, onSelect, onCreate, onRename }:
           );
         })}
       </div>
-      <button type="button" className="cv-new" onClick={() => onCreate()} title="New canvas">
-        <Plus size={14} aria-hidden /> New canvas
-      </button>
+      {!readOnly && (
+        <button type="button" className="cv-new" onClick={() => onCreate()} title="New canvas">
+          <Plus size={14} aria-hidden /> New canvas
+        </button>
+      )}
     </div>
   );
 }

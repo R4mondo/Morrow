@@ -238,6 +238,7 @@ function CanvasScreen({
       <CanvasTabs
         canvases={boards.map((b) => ({ id: b.id, title: displayTitle(b), cardCount: cardCount(b.id) }))}
         activeId={active?.id ?? null}
+        readOnly={readOnly}
         onSelect={setActiveId}
         onCreate={(title) => { const id = onCreate(nextCanvasTitle(boards.map((b) => displayTitle(b)), title)); if (id) setActiveId(id); }}
         onRename={onRename}
@@ -366,7 +367,7 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, headings, synthetic, fontSize, onFontSize, onEvent, onResolveText, registerTyping, onDowngrade }: {
+function DocRevisions({ page, text, headings, synthetic, readOnly = false, fontSize, onFontSize, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
   /** reading size (Aa font size): status-bar −/%/+ zoom, 18px = 100% */
   fontSize: number;
@@ -376,6 +377,7 @@ function DocRevisions({ page, text, headings, synthetic, fontSize, onFontSize, o
   /** synthetic vault: status bar says so on the doc screen too
    *  (the sidebar label is folded away here; storyboard seg 1/5) */
   synthetic?: boolean;
+  readOnly?: boolean;
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
   onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
@@ -871,11 +873,15 @@ function DocRevisions({ page, text, headings, synthetic, fontSize, onFontSize, o
       </div>
       <div className="whoop-statusbar">
         <span>{selCount > 0 ? <>{selCount} of {wordCount(text)} words</> : <>{wordCount(text)} words</>}</span>
-        <span aria-label={`${revisions.length} pending revisions`}>{revisions.length} pending</span>
-        <button className="whoop-status-btn" role="switch" aria-checked={state?.tracking ?? true}
-          aria-label="Track changes" disabled={!state || resolvingUi} onClick={toggleTracking}>
-          Track changes {state?.tracking === false ? 'off' : 'on'}
-        </button>
+        {!readOnly && (
+          <>
+            <span aria-label={`${revisions.length} pending revisions`}>{revisions.length} pending</span>
+            <button className="whoop-status-btn" role="switch" aria-checked={state?.tracking ?? true}
+              aria-label="Track changes" disabled={!state || resolvingUi} onClick={toggleTracking}>
+              Track changes {state?.tracking === false ? 'off' : 'on'}
+            </button>
+          </>
+        )}
         <span className="whoop-top-spacer" />
         <span className="whoop-zoom-ctl" role="group" aria-label="Reading size">
           <button className="whoop-zoom-btn" aria-label="Reading size smaller"
@@ -895,7 +901,7 @@ function DocRevisions({ page, text, headings, synthetic, fontSize, onFontSize, o
           </button>
         </span>
         {synthetic && <span>Synthetic demo</span>}
-        {synthetic && (
+        {synthetic && !readOnly && (
           <button className="whoop-status-btn" onClick={suggest} disabled={!state}
             title="AI checks attribution wording and proposes a tracked revision">
             AI · Check attribution
@@ -1952,7 +1958,7 @@ export function Shell({ webDemo }: ShellProps) {
             <EvidenceBadge title={title} />
             <span>{stripEvidenceRef(title)}</span>
           </button>
-          {node.folder && (
+          {!readOnly && node.folder && (
             <span className="whoop-tree-actions">
               <button aria-label={`New file in ${title}`} title={`New file in ${title}`} onClick={() => startCreate(page.id, false)}>
                 <FilePlus2 size={13} aria-hidden />
@@ -2569,8 +2575,8 @@ export function Shell({ webDemo }: ShellProps) {
         {screen === 'disclosure' && Disclosure()}
         {screen === 'settings' && (
           <SettingsPanel appearance={appearance} onAppearanceChange={setAppearance}
-            aiMode={aiMode} onAiModeChange={(m) => { if (m !== aiMode) toggleAiMode(); }}
-            demoClock={demoClock} onDemoClockChange={setClock}
+            aiMode={aiMode} onAiModeChange={readOnly ? undefined : (m) => { if (m !== aiMode) toggleAiMode(); }}
+            demoClock={demoClock} onDemoClockChange={readOnly ? undefined : setClock}
             focus={focus} onFocusChange={setFocus}
             railCollapsed={railCollapsed} onRailCollapsedChange={(c) => { if (c !== railCollapsed) toggleRail(); }}
             rightPanelOpen={rightOpen} onRightPanelOpenChange={setRightOpen}
@@ -2613,7 +2619,7 @@ export function Shell({ webDemo }: ShellProps) {
               typingRef.current?.(docText(prev), docText(next));
             }}
           />
-          <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} text={docText(state.docs[open.id])}
+          <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} readOnly={readOnly} text={docText(state.docs[open.id])}
             fontSize={appearance.typography.fontSize}
             onFontSize={(fontSize) => updateTypography({ ...appearance.typography, fontSize })}
             headings={outlineHeadings(state.docs[open.id])}
@@ -2694,7 +2700,7 @@ export function Shell({ webDemo }: ShellProps) {
           }
           onOpenDisclosure={() => goScreen('disclosure')}
           notesText={docText(state.docs[pageByTitle(state, 'Tribunal Notes')?.id ?? ''])}
-          onSaveNote={(text) => guardedEdit(() => {
+          onSaveNote={readOnly ? undefined : (text) => guardedEdit(() => {
             const existing = pageByTitle(state, 'Tribunal Notes');
             const id = existing?.id ?? newId();
             if (!existing) run({ type: 'page.create', id, parentId: null, now: Date.now(), title: 'Tribunal Notes' });
@@ -2725,7 +2731,7 @@ export function Shell({ webDemo }: ShellProps) {
       </div>
       {fileMenu && (
         <FileContextMenu x={fileMenu.x} y={fileMenu.y} title={displayTitle(fileMenu.page)}
-          items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder, moveTargets: folderMoveTargets() })}
+          items={fileMenuItems(fileMenu.page, { folder: fileMenu.folder, moveTargets: folderMoveTargets(), readOnly })}
           onClose={() => setFileMenu(null)}
           onAction={(action) => {
             const page = fileMenu.page;

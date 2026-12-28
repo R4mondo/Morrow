@@ -464,9 +464,10 @@ export function planBatchMove(pages: PageMeta[], ids: string[], targetParentId: 
 
 export function fileMenuItems(
   page: PageMeta | null,
-  opts: { folder?: boolean; moveTargets?: Array<{ id: string; label: string }> } = {},
+  opts: { folder?: boolean; moveTargets?: Array<{ id: string; label: string }>; readOnly?: boolean } = {},
 ): FileMenuItem[] {
   if (!page) {
+    if (opts.readOnly) return [];
     return [
       { action: 'new-file', label: 'New file' },
       { action: 'new-folder', label: 'New folder' },
@@ -475,6 +476,10 @@ export function fileMenuItems(
   const title = displayTitle(page);
   const ref = evidenceRef(title);
   const items: FileMenuItem[] = [{ action: 'open', label: opts.folder ? 'Open note' : 'Open' }];
+  if (opts.readOnly) {
+    if (ref) items.push({ action: 'copy-citation', label: `Copy citation ${ref.canonical}` });
+    return items;
+  }
   if (opts.folder) {
     items.push(
       { action: 'new-file', label: 'New file', separatorBefore: true },
