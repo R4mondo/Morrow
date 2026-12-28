@@ -49,6 +49,10 @@
 .rp-card.drop-before{box-shadow:0 -2px 0 var(--rp-navy)}
 .rp-card-label{flex:1;text-align:left;font-size:13.5px;line-height:1.45;padding-top:1px}
 .rp-card-label:hover{color:var(--rp-navy)}
+.rp-card-sources{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.rp-card-source{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border-radius:999px;border:1px solid var(--rp-line);background:var(--rp-surface);color:var(--rp-navy);font-size:11px;line-height:1.3;cursor:pointer;text-align:left}
+.rp-card-source span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-card-source:hover{border-color:var(--rp-navy);background:var(--rp-hover)}
 .rp-grip{display:flex;align-items:center;justify-content:center;width:18px;height:26px;border-radius:6px;
   color:#b9bcbf;cursor:grab;flex:none;touch-action:none}
 .rp-grip:hover{color:var(--rp-muted);background:var(--rp-bg)}

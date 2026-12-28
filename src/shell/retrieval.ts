@@ -585,9 +585,15 @@ function chunkDoc(doc: RetrievalDoc): Chunk[] {
       group.push(next);
       length += nextLength + 1;
     }
-    add(group.map((b) => b.text).join('\n'), {
-      kind: 'paragraph', paragraph: group[0]!.paragraph, anchor: group[0]!.anchor,
-    });
+    const mergedText = group.map((b) => b.text).join('\n');
+    const navFooter =
+      (group[0]!.anchor && /^related$/i.test(group[0]!.anchor.trim())) ||
+      /^\s*back to\b/i.test(mergedText);
+    add(
+      mergedText,
+      { kind: 'paragraph', paragraph: group[0]!.paragraph, anchor: group[0]!.anchor },
+      navFooter ? 0.15 : 1,
+    );
     i += group.length;
   }
   return chunks;
@@ -595,8 +601,17 @@ function chunkDoc(doc: RetrievalDoc): Chunk[] {
 
 function snippetAround(text: string, at: number, span = 150): string {
   if (text.length <= span * 2 + 40) return text;
-  const start = Math.max(0, Math.min(at - span, text.length - span * 2));
-  const end = Math.min(text.length, start + span * 2);
+  let start = Math.max(0, Math.min(at - span, text.length - span * 2));
+  let end = Math.min(text.length, start + span * 2);
+  // snap to word boundaries so excerpts never begin or end mid-word ("l pay each invo")
+  if (start > 0 && /[A-Za-z0-9]/.test(text[start] ?? '') && /[A-Za-z0-9]/.test(text[start - 1] ?? '')) {
+    const nextSpace = text.indexOf(' ', start);
+    if (nextSpace !== -1 && nextSpace < end - 20) start = nextSpace + 1;
+  }
+  if (end < text.length && /[A-Za-z0-9]/.test(text[end - 1] ?? '') && /[A-Za-z0-9]/.test(text[end] ?? '')) {
+    const prevSpace = text.lastIndexOf(' ', end);
+    if (prevSpace > start + 20) end = prevSpace;
+  }
   return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
 }
 
@@ -759,7 +774,9 @@ export class HybridRetriever implements Retriever {
         phrase: ent.phrase,
         fieldWeight: chunk.fieldWeight,
       };
-      const score = body * chunk.fieldWeight + ent.score + title.score;
+      // demoted navigation footers and pointer fields (fieldWeight < 1) must not
+      // outrank substantive clauses via unscaled entity hits
+      const score = body * chunk.fieldWeight + ent.score * Math.min(chunk.fieldWeight, 1) + title.score;
       if (score <= minScore) continue;
       const lower = chunk.text.toLowerCase();
       let at = ent.at;
@@ -911,14 +928,67 @@ export function answerGrounding(
 
 // -------------------------------------------------------- vault adapter
 
-function docSections(doc: DocNode | undefined): RetrievalSection[] {
+const RETRIEVAL_LEVEL_RANK: Record<DataLevel, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+
+/**
+ * Clean prose text for retrieval sections, preserving inline [[pageLink]]
+ * labels when the linked target is live, readable, and no higher-classified
+ * than the host page (so sentences never lose linked exhibit/party names
+ * while concealment boundaries remain strict).
+ */
+function sectionNodeText(
+  node: DocNode | undefined,
+  state: WorkspaceState,
+  hostLevel: DataLevel,
+  unreadable: ReadonlySet<string>,
+): string {
+  if (!node) return '';
+  const parts: string[] = [];
+  const walk = (n: DocNode) => {
+    if (n.text) parts.push(n.text);
+    if (n.type === 'pageLink') {
+      const id = typeof n.attrs?.id === 'string' ? n.attrs.id : null;
+      const alias = typeof n.attrs?.alias === 'string' ? n.attrs.alias.trim() : '';
+      if (id) {
+        const target = state.pages[id];
+        if (
+          target &&
+          !target.encrypted &&
+          target.trashedAt === null &&
+          target.archivedAt === null &&
+          !unreadable.has(id) &&
+          RETRIEVAL_LEVEL_RANK[effectiveLevel(target, state)] <= RETRIEVAL_LEVEL_RANK[hostLevel]
+        ) {
+          const shown = alias || displayTitle(target);
+          if (shown) parts.push(shown);
+        }
+      } else {
+        const label = alias || String(n.attrs?.label ?? n.attrs?.target ?? '').trim();
+        if (label) parts.push(label);
+      }
+      return;
+    }
+    if (n.type === 'paragraph' || n.type === 'heading' || n.type === 'listItem') parts.push('\n');
+    n.content?.forEach(walk);
+  };
+  walk(node);
+  return plainText(parts.join('')).replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function docSections(
+  doc: DocNode | undefined,
+  state: WorkspaceState,
+  hostLevel: DataLevel,
+  unreadable: ReadonlySet<string>,
+): RetrievalSection[] {
   const sections: RetrievalSection[] = [];
   let heading = '';
+  const textOf = (n: DocNode) => sectionNodeText(n, state, hostLevel, unreadable);
   // paragraphs a cell spans, as the old per-cell walk counted them
   const cellParagraphs = (node: DocNode): number => {
     let count = 0;
     const visit = (n: DocNode) => {
-      if ((n.type === 'paragraph' || n.type === 'listItem') && docText(n).trim()) count += 1;
+      if ((n.type === 'paragraph' || n.type === 'listItem') && (textOf(n).trim() || docText(n).trim())) count += 1;
       else n.content?.forEach(visit);
     };
     visit(node);
@@ -926,7 +996,7 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
   };
   const walk = (node: DocNode) => {
     if (node.type === 'heading') {
-      heading = docText(node).trim();
+      heading = textOf(node).trim();
       return;
     }
     // 2026-12-22 (kimi26): a table row is one passage with its header
@@ -940,7 +1010,7 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
       let header: string[] | null = null;
       for (const rowNode of rows) {
         const cells = rowNode.content ?? [];
-        const texts = cells.map((c) => docText(c).replace(/\s+/g, ' ').trim());
+        const texts = cells.map((c) => textOf(c).replace(/\s+/g, ' ').trim());
         const span = cells.reduce((sum, c) => sum + cellParagraphs(c), 0);
         const isHeader = cells.length > 0 && cells.every((c) => c.type === 'tableHeader');
         if (isHeader) {
@@ -955,7 +1025,7 @@ function docSections(doc: DocNode | undefined): RetrievalSection[] {
       return;
     }
     if (node.type === 'paragraph' || node.type === 'listItem') {
-      const text = docText(node).replace(/\s+/g, ' ').trim();
+      const text = textOf(node).replace(/\s+/g, ' ').trim();
       if (text) sections.push({ anchor: heading || undefined, text });
       return;
     }
@@ -1019,11 +1089,12 @@ export function docsFromWorkspace(
             : String(value);
       fields[key] = typeof raw === 'string' ? plainText(raw) : raw;
     }
+    const ownLevel = effectiveLevel(page, state);
     out.push({
       id: page.id,
       title: displayTitle(page),
       kind,
-      sections: docSections(state.docs[page.id]),
+      sections: docSections(state.docs[page.id], state, ownLevel, unreadable),
       fields,
       metadata: (() => {
         const extra = classify?.(page) ?? {};

@@ -1007,17 +1007,101 @@ export function extractQuote(p: Passage): string {
   return `${stop > 120 ? cut.slice(0, stop + 1) : cut.trim()}…`;
 }
 
-/** extractive answer: short quotes from the top passages, claims nothing more */
-function fallbackAnswer(sources: Passage[]): string {
-  const quoted = sources
-    .slice(0, 3)
-    .map((p, i) => `[${i + 1}] “${extractQuote(p)}”`)
-    .join('\n\n');
-  // wave11: quoting 3 of 5 retrieved sources silently read as the whole
-  // answer; the unquoted remainder is named, sources stay listed below
-  return sources.length > 3
-    ? `${quoted}\n\n… and ${sources.length - 3} more source(s) listed below, not quoted here.`
-    : quoted;
+const COUNTER_SIGNAL =
+  /\b(?:disputed|denies|denied|contradict|conflict|fail(?:ed)?|spf=fail|dkim=none|withheld|duplicate|impersonat(?:or|ion))\b|\bvs\b/i;
+const GAP_SIGNAL =
+  /\b(?:not in bundle|not recorded|no call note|no attachment|no signature|blank|missing|unverified|to check)\b/i;
+
+/**
+ * Deterministic M2-structured local extract (no model involved):
+ * Basis -> Counter / Caveats -> Unknown / Gaps -> Next step, with every
+ * item bound to clickable [n] citations from the retrieved sources.
+ */
+function fallbackAnswer(sources: Passage[], omitted = 0): string {
+  const topCount = Math.min(sources.length, 3);
+  const basisLines = sources
+    .slice(0, topCount)
+    .map((p, i) => `- [${i + 1}] “${extractQuote(p)}”`);
+
+  // Counter / Caveats: surface draft/status flags, signed counterparts, and
+  // conflicting/disputed passages actually present in the retrieved set
+  const counterLines: string[] = [];
+  const draftIdx = sources
+    .map((p, i) => ({ p, n: i + 1 }))
+    .filter(({ p }) => p.docStatus === 'draft-unsigned' || p.docStatus === 'status-conflict');
+  const signedPairIdx = sources
+    .map((p, i) => ({ p, n: i + 1 }))
+    .filter(({ p }) => p.pairedSigned || p.docStatus === 'signed');
+  if (draftIdx.length) {
+    const draftRefs = draftIdx.map(({ n }) => `[${n}]`).join(', ');
+    const signedNote = signedPairIdx.length
+      ? `; compare with signed record ${signedPairIdx.map(({ n }) => `[${n}]`).join(', ')}`
+      : '';
+    counterLines.push(`- Draft or execution-status caveat on ${draftRefs}${signedNote}.`);
+  }
+  const conflictHits = sources
+    .map((p, i) => ({ p, n: i + 1, quote: extractQuote(p) }))
+    .filter(({ p, quote }) => COUNTER_SIGNAL.test(`${p.title} ${p.text} ${quote}`))
+    .slice(0, 2);
+  for (const hit of conflictHits) {
+    if (hit.n <= topCount) {
+      counterLines.push(`- Disputed / conflicting signal in [${hit.n}] (${hit.p.title}) — check primary source wording.`);
+    } else {
+      counterLines.push(`- Disputed / conflicting signal in [${hit.n}]: “${hit.quote}”`);
+    }
+  }
+  if (!counterLines.length) {
+    counterLines.push('- No direct contradiction flagged in these retrieved passages.');
+  }
+
+  // Unknown / Gaps: scan ALL retrieved sources (including #4-#5) for explicit
+  // missing-in-bundle or unrecorded-fact notes, plus truncation/omission limits
+  const gapLines: string[] = [];
+  const gapHits = sources
+    .map((p, i) => ({ p, n: i + 1, quote: extractQuote(p) }))
+    .filter(({ p, quote }) => GAP_SIGNAL.test(`${p.text} ${quote}`))
+    .slice(0, 2);
+  for (const hit of gapHits) {
+    gapLines.push(`- Record gap noted in [${hit.n}]: “${hit.quote}”`);
+  }
+  if (sources.some((p) => p.truncated)) {
+    gapLines.push('- One or more excerpts are truncated (`…`); open the cited document to inspect the full text.');
+  }
+  if (sources.length > topCount) {
+    gapLines.push(`- … and ${sources.length - topCount} more source(s) listed below, not quoted in Basis.`);
+  }
+  if (omitted > 0) {
+    gapLines.push(`- ${omitted} more matching passage(s) omitted by the retrieval limit.`);
+  }
+  gapLines.push('- Local retrieval extract only — no live model generated this synthesis (unverified).');
+
+  // Next step: concrete verification action bound to real citations
+  const nextSteps: string[] = [];
+  if (draftIdx.length && signedPairIdx.length) {
+    nextSteps.push(
+      `- Compare draft terms in ${draftIdx.map(({ n }) => `[${n}]`).join(', ')} against signed terms in ${signedPairIdx.map(({ n }) => `[${n}]`).join(', ')}.`,
+    );
+  } else if (gapHits.length) {
+    nextSteps.push(`- Verify the missing or unrecorded item flagged in [${gapHits[0]!.n}] before relying on secondary references.`);
+  } else if (conflictHits.length) {
+    nextSteps.push(`- Open the conflicting passages (${conflictHits.map(({ n }) => `[${n}]`).join(', ')}) to verify each party's primary record.`);
+  } else {
+    nextSteps.push(`- Open [${1}]${topCount > 1 ? `–[${topCount}]` : ''} to verify the verbatim wording in context.`);
+  }
+
+  return [
+    '**Basis**',
+    ...basisLines,
+    '',
+    '**Counter / Caveats**',
+    ...counterLines,
+    '',
+    '**Unknown / Gaps**',
+    ...gapLines,
+    '',
+    '**Next step**',
+    ...nextSteps,
+  ].join('\n');
 }
 
 const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
@@ -1219,6 +1303,7 @@ export async function askAi(opts: {
   // no cloud endpoint configured: the extract is computed locally, so
   // nothing leaves the machine whatever the level — labelled as such
   if (mode === 'demo' && !config.cloudEndpoint) {
+    const extract = fallbackAnswer(sources, omitted);
     return finish(
       {
         status: 'fallback',
@@ -1230,11 +1315,11 @@ export async function askAi(opts: {
           (allSynthetic ? '' : syntheticNote) +
           truncationNote +
           omissionNote,
-        answer: fallbackAnswer(sources),
+        answer: extract,
         sources,
         // the extract quotes verbatim; if it quotes a draft without
         // declaring status, the same deterministic bar applies
-        warning: draftWarningForAnswer(fallbackAnswer(sources), sources) ?? undefined,
+        warning: draftWarningForAnswer(extract, sources) ?? undefined,
       },
       `${modeLabel}: no endpoint configured, local retrieval extract returned · sources [${sourceList}]${syntheticNote}`,
     );
@@ -1358,6 +1443,8 @@ export async function askAi(opts: {
 export interface Reminder {
   label: string;
   screen: 'chronology' | 'timetable' | 'disclosure';
+  /** direct evidence links derived from threeQuestions, when available */
+  sources?: { docId: string | null; title: string }[];
 }
 
 /** Today card reminders, computed from the vault each render — no canned data */

@@ -151,26 +151,55 @@ export function findPassageElement(
   return null;
 }
 
+let activeJumpCleanup: (() => void) | null = null;
+
 export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'>): void {
   if (typeof document === 'undefined') return;
+  activeJumpCleanup?.();
+  activeJumpCleanup = null;
+  document.querySelectorAll('[data-citation-jump="true"]').forEach((n) => n.remove());
+
+  let cancelled = false;
+  let retryTimer: number | null = null;
+  let pollTimer: number | null = null;
+  let fadeTimer: number | null = null;
+  let overlay: HTMLDivElement | null = null;
+
+  const cleanup = () => {
+    cancelled = true;
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    if (pollTimer !== null) window.clearInterval(pollTimer);
+    if (fadeTimer !== null) window.clearTimeout(fadeTimer);
+    overlay?.remove();
+    overlay = null;
+  };
+  activeJumpCleanup = cleanup;
+
   const attempt = (tries: number) => {
+    if (cancelled) return;
     const el = findPassageElement(document, passage);
     if (!el) {
-      if (tries > 0) window.setTimeout(() => attempt(tries - 1), 250);
+      if (tries > 0) retryTimer = window.setTimeout(() => attempt(tries - 1), 250);
       return;
     }
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     // overlay, not inline style: ProseMirror re-renders wipe style/dataset
-    // off its nodes before a frame paints (sweep-caught, three times)
-    const overlay = document.createElement('div');
+    // off its nodes before a frame paints (sweep-caught, three times).
+    // z-index 50 stays below mobile/iPad overlay drawers (z-index 58-60) so
+    // re-opening the side panel never lets a highlight bleed across it.
+    overlay = document.createElement('div');
     overlay.dataset.citationJump = 'true';
     overlay.style.cssText =
-      'position:fixed;z-index:9999;pointer-events:none;border:2px solid rgba(255,193,7,0.95);' +
+      'position:fixed;z-index:50;pointer-events:none;border:2px solid rgba(255,193,7,0.95);' +
       'background:rgba(255,213,79,0.35);border-radius:4px;transition:opacity 0.4s ease;';
     document.body.appendChild(overlay);
     const place = () => {
+      if (!overlay) return;
       const node = findPassageElement(document, passage);
-      if (!node) return;
+      if (!node) {
+        cleanup();
+        return;
+      }
       const r = node.getBoundingClientRect();
       overlay.style.left = `${r.left - 4}px`;
       overlay.style.top = `${r.top - 2}px`;
@@ -179,18 +208,19 @@ export function jumpToPassage(passage: Pick<Passage, 'text' | 'anchor' | 'title'
     };
     place();
     let ticks = 0;
-    const timer = window.setInterval(() => {
+    pollTimer = window.setInterval(() => {
       ticks += 1;
       if (ticks >= 14) {
-        window.clearInterval(timer);
-        overlay.style.opacity = '0';
-        window.setTimeout(() => overlay.remove(), 450);
+        if (pollTimer !== null) window.clearInterval(pollTimer);
+        pollTimer = null;
+        if (overlay) overlay.style.opacity = '0';
+        fadeTimer = window.setTimeout(cleanup, 450);
         return;
       }
       place();
     }, 300);
   };
-  window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
+  retryTimer = window.setTimeout(() => attempt(16), 60); // doc mount can take seconds (IndexedDB)
 }
 
 // ---------------------------------------------------------------- types
@@ -1684,6 +1714,25 @@ function AiTabView({
                   >
                     {r.label}
                   </button>
+                  {r.sources && r.sources.some((s) => s.docId) && onOpenDoc && (
+                    <div className="rp-card-sources" aria-label="Direct sources">
+                      {r.sources
+                        .filter((s): s is { docId: string; title: string } => Boolean(s.docId))
+                        .slice(0, 2)
+                        .map((s) => (
+                          <button
+                            key={s.docId}
+                            type="button"
+                            className="rp-card-source"
+                            title={`Open ${s.title}`}
+                            onClick={() => onOpenDoc(s.docId)}
+                          >
+                            <FileText size={11} aria-hidden />
+                            <span>{s.title}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
                   <div className={`rp-card-detail${expandedCard === r.label ? ' open' : ''}`}>
                     <div className="rp-card-detail-inner">
                       <button className="rp-card-action" onClick={() => onReminder?.(r.screen)}>

@@ -100,7 +100,14 @@ export function draftWarningForAnswer(answer: string, sources: readonly GuardSou
   );
   if (!drafts.length) return null;
   const folded = norm(answer);
-  if (DECLARES_NON_EFFECT.test(folded) && !ASSERTS_EFFECT.test(folded)) return null;
+  // Merely echoing a draft document's filename/title (e.g. "R-7 Draft Amendment
+  // No 1 Unsigned") must not count as declaring non-effect; the prose itself must.
+  let withoutDraftTitles = folded;
+  for (const d of drafts) {
+    const title = norm(d.title).trim();
+    if (title.length >= 6) withoutDraftTitles = withoutDraftTitles.replaceAll(title, ' ');
+  }
+  if (DECLARES_NON_EFFECT.test(withoutDraftTitles) && !ASSERTS_EFFECT.test(folded)) return null;
   const cited = citedSourceNumbers(answer, sources.length);
   const citedDrafts = drafts.filter((d) => cited.has(sources.indexOf(d) + 1));
   if (citedDrafts.length) {

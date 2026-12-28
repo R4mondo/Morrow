@@ -3013,7 +3013,11 @@ export function Shell({ webDemo }: ShellProps) {
         >
           <RightPanelTabs
           chat={chat} busy={asking} aiMode={aiMode}
-          reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
+          reminders={deriveThreeQuestions(state, today).map((q) => ({
+            label: `${q.question} — ${q.detail}`,
+            screen: q.screen,
+            sources: q.sources.filter((s) => s.docId).map((s) => ({ docId: s.docId, title: s.title })),
+          }))}
           remindersSource="rules"
           onReminder={(scr) => goScreen(scr)}
           disclosureEntries={entries} chainOk={chainOk}
