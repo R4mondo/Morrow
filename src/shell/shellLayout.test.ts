@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_MAX_WIDTH,
+  RAIL_MIN_WIDTH,
+  RIGHT_DEFAULT_WIDTH,
+  RIGHT_MAX_WIDTH,
+  RIGHT_MIN_WIDTH,
+  clampSidebarWidth,
   effectiveRailCollapsed,
   gridColumns,
   layoutMode,
   leftRailOverlay,
   rightRailOverlay,
+  sidebarResizeBounds,
 } from './shellLayout';
 
 const frame = { focus: false, railCollapsed: false, railWidth: 280, rightOpen: true };
@@ -50,5 +58,23 @@ describe('shell layout breakpoints', () => {
     const before = gridColumns(layoutMode(1440), frame);
     gridColumns(layoutMode(800), frame);
     expect(gridColumns(layoutMode(1440), frame)).toBe(before);
+  });
+
+  it('bounds sidebar resize widths to preserve a readable centre pane', () => {
+    expect(sidebarResizeBounds('left', 1440, 340)).toEqual({ min: RAIL_MIN_WIDTH, max: RAIL_MAX_WIDTH });
+    expect(sidebarResizeBounds('right', 1440, 376)).toEqual({ min: RIGHT_MIN_WIDTH, max: RIGHT_MAX_WIDTH });
+    // At 1200px with right at 480px, left caps so main keeps >= 360px
+    expect(sidebarResizeBounds('left', 1200, 480)).toEqual({ min: RAIL_MIN_WIDTH, max: 336 });
+    // At 1200px with left at 440px, right caps so main keeps >= 360px
+    expect(sidebarResizeBounds('right', 1200, 440)).toEqual({ min: RIGHT_MIN_WIDTH, max: 376 });
+    expect(clampSidebarWidth(999, { min: RAIL_MIN_WIDTH, max: RAIL_MAX_WIDTH })).toBe(RAIL_MAX_WIDTH);
+    expect(clampSidebarWidth(10, { min: RAIL_MIN_WIDTH, max: RAIL_MAX_WIDTH })).toBe(RAIL_MIN_WIDTH);
+    expect(clampSidebarWidth(312.6, { min: RAIL_MIN_WIDTH, max: RAIL_MAX_WIDTH })).toBe(313);
+    expect(clampSidebarWidth(Number.NaN, { min: RAIL_MIN_WIDTH, max: RAIL_MAX_WIDTH }, RAIL_DEFAULT_WIDTH)).toBe(
+      RAIL_DEFAULT_WIDTH,
+    );
+    expect(clampSidebarWidth(Number.NaN, { min: RIGHT_MIN_WIDTH, max: RIGHT_MAX_WIDTH }, RIGHT_DEFAULT_WIDTH)).toBe(
+      RIGHT_DEFAULT_WIDTH,
+    );
   });
 });

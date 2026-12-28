@@ -92,7 +92,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
   };
   const close = () => {
     onClose();
-    editor.commands.focus();
+    if (editor.isEditable) editor.commands.focus();
   };
 
   const keys = (event: React.KeyboardEvent) => {
@@ -169,15 +169,17 @@ export function FindBar({ editor, seed, onClose }: Props) {
         >
           <ChevronDown size={15} />
         </button>
-        <button
-          type="button"
-          className={`icon-button small${replacing ? ' is-active' : ''}`}
-          aria-label={t('editor.replace')}
-          aria-pressed={replacing}
-          onClick={() => setReplacing((value) => !value)}
-        >
-          <Replace size={15} />
-        </button>
+        {editor.isEditable && (
+          <button
+            type="button"
+            className={`icon-button small${replacing ? ' is-active' : ''}`}
+            aria-label={t('editor.replace')}
+            aria-pressed={replacing}
+            onClick={() => setReplacing((value) => !value)}
+          >
+            <Replace size={15} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-button small"
@@ -187,7 +189,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
           <X size={15} />
         </button>
       </div>
-      {replacing && (
+      {replacing && editor.isEditable && (
         <div className="find-row">
           <input
             className="find-input"
@@ -238,7 +240,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
           </button>
         </div>
       )}
-      {replacing && find.count > 1 && (
+      {replacing && editor.isEditable && find.count > 1 && (
         <div className="find-row find-range">
           <span className="find-range-label">{t('editor.replaceMatches')}</span>
           <input

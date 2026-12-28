@@ -19,6 +19,38 @@ export const LEFT_COLLAPSE_BELOW = 900;
 export const COLLAPSED_RAIL_WIDTH = 56;
 export const DOT_GUTTER_WIDTH = 24;
 export const RIGHT_RAIL_WIDTH = 340;
+export const RAIL_MIN_WIDTH = 240;
+export const RAIL_MAX_WIDTH = 440;
+export const RAIL_DEFAULT_WIDTH = 376;
+export const RIGHT_MIN_WIDTH = 280;
+export const RIGHT_MAX_WIDTH = 480;
+export const RIGHT_DEFAULT_WIDTH = 340;
+export const MIN_MAIN_WIDTH = 360;
+
+export interface ResizeBounds {
+  min: number;
+  max: number;
+}
+
+/**
+ * Viewport-safe bounds for a docked sidebar divider so dragging never crushes
+ * the centre reading column below `MIN_MAIN_WIDTH` or causes horizontal overflow.
+ */
+export function sidebarResizeBounds(
+  side: 'left' | 'right',
+  viewportWidth: number,
+  otherDockedWidth: number,
+): ResizeBounds {
+  const min = side === 'left' ? RAIL_MIN_WIDTH : RIGHT_MIN_WIDTH;
+  const hardMax = side === 'left' ? RAIL_MAX_WIDTH : RIGHT_MAX_WIDTH;
+  const available = Math.floor(viewportWidth - DOT_GUTTER_WIDTH - otherDockedWidth - MIN_MAIN_WIDTH);
+  return { min, max: Math.max(min, Math.min(hardMax, available)) };
+}
+
+export function clampSidebarWidth(width: number, bounds: ResizeBounds, fallback?: number): number {
+  if (!Number.isFinite(width)) return fallback ?? bounds.min;
+  return Math.round(Math.min(bounds.max, Math.max(bounds.min, width)));
+}
 
 export function layoutMode(width: number): LayoutMode {
   if (width < LEFT_COLLAPSE_BELOW) return 'narrow';

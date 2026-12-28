@@ -347,6 +347,38 @@ export function dueToday(rows: PageMeta[], today = new Date()): PageMeta[] {
   return rows.filter((r) => !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) === 0);
 }
 
-export function overdue(rows: PageMeta[], today = new Date()): PageMeta[] {
-  return rows.filter((r) => !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) < 0);
+export const overdue = (rows: PageMeta[], today = new Date()): PageMeta[] =>
+  rows.filter((r) => !isDone(r) && daysUntil(String(r.properties.due ?? ''), today) < 0);
+
+/**
+ * Narrow, trusted read-only classification for original evidentiary records
+ * and append-only audit pages. Uses ONLY existing trusted vault metadata —
+ * never fabricates classifications or guesses from title words like "draft":
+ *
+ * 1. `extra.exhibit === true` (stamped by `planExhibitImport`, which strips
+ *    untrusted frontmatter from imported files).
+ * 2. Non-empty `extra['source-file']` (stamped on all seeded evidence originals
+ *    and all imported exhibits).
+ * 3. `tags` includes `'evidence'` or `'disclosure'` (case-insensitive; stamped
+ *    on seeded evidentiary bundle files and the append-only disclosure log).
+ *
+ * Legitimate working drafts (`Home`, `Tribunal Notes`, folder notes, newly
+ * created files, chronology/timetable event notes) carry none of these markers
+ * and remain editable on native desktop.
+ */
+export function isOriginalEvidenceDoc(page: PageMeta | null | undefined): boolean {
+  if (!page) return false;
+  if (page.extra?.exhibit === true) return true;
+  const sourceFile = page.extra?.['source-file'];
+  if (typeof sourceFile === 'string' && sourceFile.trim().length > 0) return true;
+  if (
+    Array.isArray(page.tags) &&
+    page.tags.some((t) => {
+      const norm = String(t).trim().toLowerCase();
+      return norm === 'evidence' || norm === 'disclosure';
+    })
+  ) {
+    return true;
+  }
+  return false;
 }

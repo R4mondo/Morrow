@@ -189,8 +189,15 @@ export const PageLink = Node.create<PageLinkOptions>({
         dom.classList.toggle('is-unresolved', unresolved);
         dom.classList.toggle('is-missing', id === null && !unresolved);
         dom.classList.toggle('is-embed', current.attrs.embed === true);
+        if (id === null && !editor.isEditable) {
+          dom.setAttribute('aria-disabled', 'true');
+        } else {
+          dom.removeAttribute('aria-disabled');
+        }
         dom.title = unresolved
-          ? t('editor.linkCreate', { target: target() })
+          ? editor.isEditable
+            ? t('editor.linkCreate', { target: target() })
+            : `${target()} — not in this case vault (read-only)`
           : title === null
             ? t('editor.linkTrashed')
             : t('database.openTitle', { title });
@@ -242,7 +249,7 @@ export const PageLink = Node.create<PageLinkOptions>({
           this.options.open(id, typeof current.attrs.anchor === 'string' ? current.attrs.anchor : null);
           return;
         }
-        if (!target()) return;
+        if (!target() || !editor.isEditable) return;
         const created = this.options.createFromTarget(target());
         if (!created) return;
         const pos = typeof getPos === 'function' ? getPos() : undefined;

@@ -152,6 +152,7 @@ export function ChronologyView({
   onAdd,
   onOpenRow,
   onOpenSource,
+  hasSource,
   detailText,
   renderSelect,
   renderDate,
@@ -172,6 +173,8 @@ export function ChronologyView({
   }) => void;
   onOpenRow: (row: PageMeta) => void;
   onOpenSource: (title: string) => void;
+  /** true when the referenced source exists and is readable in this vault */
+  hasSource?: (title: string) => boolean;
   /** body text of a row's own page, for the large detail panel */
   detailText?: (row: PageMeta) => string;
   renderSelect: (row: PageMeta, propKey: string) => ReactNode;
@@ -252,6 +255,31 @@ export function ChronologyView({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [detail, detailIndex, flatVisible]);
+  const renderSourceChip = (title: string, extraClass = '') => {
+    const resolved = !hasSource || hasSource(title);
+    if (!resolved) {
+      return (
+        <span
+          key={title}
+          className={`whoop-source is-missing${extraClass}`}
+          role="status"
+          aria-label={`Missing source: ${title}`}
+          title="Source document is not in this case vault"
+        >
+          {title} · missing
+        </span>
+      );
+    }
+    return (
+      <button
+        key={title}
+        className={`whoop-source${extraClass}`}
+        onClick={() => onOpenSource(title)}
+      >
+        {title}
+      </button>
+    );
+  };
   const chips: { id: StatusFilter; label: string; count: number }[] = [
     { id: 'all', label: 'All events', count: summary.total },
     { id: 'Disputed', label: 'Disputed', count: summary.disputed },
@@ -441,15 +469,17 @@ export function ChronologyView({
                         <span className="ct-both-agreed">[ Both agreed ]</span>
                       )}
                       <div className="whoop-sources">
-                        {sourceLinks(r).map((title) => (
-                          <button
-                            key={title}
-                            className="whoop-source"
-                            onClick={() => onOpenSource(title)}
+                        {sourceLinks(r).length > 0 ? (
+                          sourceLinks(r).map((title) => renderSourceChip(title))
+                        ) : (
+                          <span
+                            className="whoop-source is-missing"
+                            role="status"
+                            title="No source document is linked to this event"
                           >
-                            {title}
-                          </button>
-                        ))}
+                            No source linked
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="ct-event-party">{renderSelect(r, 'party')}</div>
@@ -565,20 +595,20 @@ export function ChronologyView({
                 </div>
               )}
             </dl>
-            {sourceLinks(detail).length > 0 && (
-              <div className="ct-detail-sources">
-                <span>Source</span>
-                {sourceLinks(detail).map((title) => (
-                  <button
-                    key={title}
-                    className="whoop-source ct-detail-source"
-                    onClick={() => onOpenSource(title)}
-                  >
-                    {title}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="ct-detail-sources">
+              <span>Source</span>
+              {sourceLinks(detail).length > 0 ? (
+                sourceLinks(detail).map((title) => renderSourceChip(title, ' ct-detail-source'))
+              ) : (
+                <span
+                  className="whoop-source is-missing ct-detail-source"
+                  role="status"
+                  title="No source document is linked to this event"
+                >
+                  No source linked
+                </span>
+              )}
+            </div>
             {detailText && detailBodyText(detailText(detail)) && (
               <p className="ct-detail-body">{detailBodyText(detailText(detail))}</p>
             )}

@@ -77,6 +77,9 @@ interface Props {
   onExitTop: (text?: string) => void;
   onDirty: (dirty: boolean) => void;
   onReady?: (editor: Editor) => void;
+  // optional host navigation hook (Whoop shell routes inline [[links]]
+  // inside its own screens instead of Morrow's hash router)
+  onOpenPage?: (id: PageId, anchor?: string | null) => void;
   // called after an edit has been committed to the page (Whoop shell
   // disclosure log + typing revisions): prev is the doc before this
   // commit, next the doc just written
@@ -515,7 +518,7 @@ function holdInView(locate: () => HTMLElement | null, onShown?: (dom: HTMLElemen
   step();
 }
 
-export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady, onCommit }: Props) {
+export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady, onOpenPage, onCommit }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [blockMenu, setBlockMenu] = useState<BlockMenuRequest | null>(null);
   // the blocks a menu was opened for can be deleted from the keyboard while it is open, then it closes
@@ -565,9 +568,11 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   const pendingCommit = useRef<{ dirty: () => boolean; schedule: () => void } | null>(null);
   // the editor that already holds its page
   const filled = useRef<Editor | null>(null);
-  const callbacks = useRef({ onExitTop, onDirty, onReady, onCommit });
+  const callbacks = useRef({ onExitTop, onDirty, onReady, onOpenPage, onCommit });
+  const editableRef = useRef(editable);
   useEffect(() => {
-    callbacks.current = { onExitTop, onDirty, onReady, onCommit };
+    callbacks.current = { onExitTop, onDirty, onReady, onOpenPage, onCommit };
+    editableRef.current = editable;
   });
 
   useEffect(() => {
@@ -663,7 +668,8 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
           getTitle: titleOf,
           getIcon: (id) => getState().pages[id]?.icon ?? null,
           subscribe: (listener) => getSession().subscribe(listener),
-          open: (id, target) => openPage(id, null, target),
+          open: (id, target) =>
+            callbacks.current.onOpenPage ? callbacks.current.onOpenPage(id, target) : openPage(id, null, target),
           findPages: (query) =>
             findPagesByTitle(getState(), query, 8, getSession().unreadable)
               .filter((page) => page.id !== pageId)
@@ -685,8 +691,10 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
             }),
           createsSubpage: () => !getState().pages[pageId]?.dailyDate,
           resolveTarget: (target) => resolveLinkTarget(getState(), target),
-          // obsidian makes a missing linked page at the top of the vault, so does morrow
-          createFromTarget: (target) => createPage({ title: target.split('/').pop() || target, open: false }),
+          // obsidian makes a missing linked page at the top of the vault, so does morrow;
+          // read-only views never mutate the vault when a missing link is clicked
+          createFromTarget: (target) =>
+            editableRef.current ? createPage({ title: target.split('/').pop() || target, open: false }) : null,
           openTag: (tag) => navigate({ name: 'tag', tag }),
           renderEmbed: (id, target) => embedHtml(id, pageId, target),
           mountEmbed: (id, element, canEdit, anchor, setAnchor) =>
@@ -979,7 +987,9 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   if (!editor) return <div className="editor-loading" aria-hidden="true" />;
 
   // the find bar sits in the view's top corner, under the top bar and clear of the page's text
-  const findHost = finding ? (editor.view.dom.closest('.view') as HTMLElement | null) : null;
+  const findHost = finding
+    ? (editor.view.dom.closest('.view, .whoop-doc-wrap') as HTMLElement | null)
+    : null;
   return (
     <div className="editor-host">
       {finding &&

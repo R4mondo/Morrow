@@ -69,9 +69,9 @@
   .whoop-top{flex-wrap:wrap;overflow:visible}
   .whoop-top-capsule{flex:1 1 100%}
 }
-/* fixed overlays/backdrop are grid children; pin the real columns so
-   auto-placement never squeezes the page into an implicit track */
-.whoop-rail{grid-column:1}
-.dn-rail{grid-column:2}
-.whoop-main{grid-column:3}
-.whoop-right{grid-column:4}
+/* fixed overlays/backdrop are grid children; pin the real columns and row
+   so auto-placement never squeezes the page or creates an implicit row */
+.whoop-rail{grid-column:1;grid-row:1}
+.dn-rail{grid-column:2;grid-row:1}
+.whoop-main{grid-column:3;grid-row:1}
+.whoop-right{grid-column:4;grid-row:1}

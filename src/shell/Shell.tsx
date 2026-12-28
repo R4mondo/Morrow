@@ -31,7 +31,10 @@ import {
   X,
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/core';
 import { createPortal } from 'react-dom';
+import { DocRibbon } from './DocRibbon';
+import type { DocRibbonMode } from './DocRibbon';
 import { buildCrossRefIndex, referencedBy } from './crossRef';
 import { displayTitle } from '../core/model';
 import type { DocNode, PageMeta, PropValue, WorkspaceState } from '../core/model';
@@ -52,6 +55,7 @@ import {
   demoToday,
   docText,
   fmtDate,
+  isOriginalEvidenceDoc,
   naturalTitle,
   stripDatePrefix,
   livePages,
@@ -115,12 +119,22 @@ import { remapFileIds } from '../core/doc';
 import { MAX_IMPORT_TOTAL_BYTES, takeWithinBudget } from '../core/importer';
 import type { CenterTarget } from './filecenter';
 import {
+  COLLAPSED_RAIL_WIDTH,
+  RAIL_DEFAULT_WIDTH,
+  RAIL_MAX_WIDTH,
+  RAIL_MIN_WIDTH,
+  RIGHT_DEFAULT_WIDTH,
+  RIGHT_MAX_WIDTH,
+  RIGHT_MIN_WIDTH,
+  clampSidebarWidth,
   effectiveRailCollapsed,
   gridColumns,
   layoutMode,
   leftRailOverlay,
   rightRailOverlay,
+  sidebarResizeBounds,
 } from './shellLayout';
+import type { ResizeBounds } from './shellLayout';
 
 // engine components, reused as-is: canvas drag/layout save and the page
 // editor both write back through page.setDoc into the vault files
@@ -149,17 +163,21 @@ const NAV_ICONS: Record<string, typeof Sparkles> = {
 function readRailWidth(): number {
   try {
     const v = Number(localStorage.getItem(RAIL_WIDTH_KEY));
-    return v >= 240 && v <= 440 ? v : 376;
+    return Number.isFinite(v) && v >= RAIL_MIN_WIDTH && v <= RAIL_MAX_WIDTH
+      ? Math.round(v)
+      : RAIL_DEFAULT_WIDTH;
   } catch {
-    return 376;
+    return RAIL_DEFAULT_WIDTH;
   }
 }
 function readRightWidth(): number {
   try {
     const v = Number(localStorage.getItem(RIGHT_WIDTH_KEY));
-    return v >= 280 && v <= 480 ? v : 340;
+    return Number.isFinite(v) && v >= RIGHT_MIN_WIDTH && v <= RIGHT_MAX_WIDTH
+      ? Math.round(v)
+      : RIGHT_DEFAULT_WIDTH;
   } catch {
-    return 340;
+    return RIGHT_DEFAULT_WIDTH;
   }
 }
 // breakpoints live in shellLayout.ts (Lane E frame); B visual classes
@@ -263,6 +281,7 @@ function DocScreen({
   backlinks,
   onOpen,
   onCommit,
+  onEditorReady,
   readOnly = false,
 }: {
   page: PageMeta;
@@ -270,6 +289,7 @@ function DocScreen({
   backlinks: { id: string; title: string; contexts: string[] }[];
   onOpen: (id: string) => void;
   onCommit: (prev: DocNode, next: DocNode) => void;
+  onEditorReady?: (editor: Editor) => void;
   readOnly?: boolean;
 }) {
   const firstHeading = doc?.content?.find((n) => n.type === 'heading');
@@ -300,6 +320,8 @@ function DocScreen({
             find={null}
             onExitTop={() => {}}
             onDirty={() => {}}
+            onReady={onEditorReady}
+            onOpenPage={(id) => onOpen(id)}
             onCommit={onCommit}
           />
         </Suspense>
@@ -367,7 +389,7 @@ const REVISION_CANDIDATES: { from: string; to: string }[] = [
   { from: 'Vostrel requested', to: 'An email purporting to be from Vostrel requested' },
   { from: 'payment-diversion dispute', to: 'alleged payment-diversion dispute' },
 ];
-function DocRevisions({ page, text, headings, synthetic, readOnly = false, fontSize, onFontSize, onEvent, onResolveText, registerTyping, onDowngrade }: {
+function DocRevisions({ page, text, headings, synthetic, readOnly = false, outlineOpen = false, fontSize, onFontSize, onEvent, onResolveText, registerTyping, onDowngrade }: {
   page: PageMeta; text: string;
   /** reading size (Aa font size): status-bar −/%/+ zoom, 18px = 100% */
   fontSize: number;
@@ -378,6 +400,8 @@ function DocRevisions({ page, text, headings, synthetic, readOnly = false, fontS
    *  (the sidebar label is folded away here; storyboard seg 1/5) */
   synthetic?: boolean;
   readOnly?: boolean;
+  /** Word Navigation / Outline pane visibility toggled from DocRibbon */
+  outlineOpen?: boolean;
   /** disclosure line: real revision kind + ids suffix only (no title,
    *  no deleted wording — the call site gates the title by level) */
   onEvent: (kind: string, idsSuffix: string, actor: DisclosureActor) => void;
@@ -788,14 +812,19 @@ function DocRevisions({ page, text, headings, synthetic, readOnly = false, fontS
   return (
     <>
       <div className="whoop-margin">
-        {headings.length > 1 && (
+        {outlineOpen && (
           <nav className="whoop-outline" aria-label="Document outline">
-            {headings.map((h, i) => (
-              <button key={i} className="whoop-outline-item" style={{ paddingLeft: (h.level - 1) * 12 }}
-                onClick={() => jumpHeading(i)}>
-                {h.text}
-              </button>
-            ))}
+            <div className="whoop-outline-head">Navigation</div>
+            {headings.length > 0 ? (
+              headings.map((h, i) => (
+                <button key={i} className="whoop-outline-item" style={{ paddingLeft: (h.level - 1) * 12 }}
+                  onClick={() => jumpHeading(i)}>
+                  {h.text}
+                </button>
+              ))
+            ) : (
+              <p className="whoop-outline-empty">No headings in this document.</p>
+            )}
           </nav>
         )}
         {importClaim && (
@@ -1287,6 +1316,48 @@ export function Shell({ webDemo }: ShellProps) {
   const [docRail, setDocRail] = useState<{ id: string | null; open: boolean }>({ id: null, open: false });
   const docRailOpen = docRail.id === openId ? docRail.open : null;
   const setDocRailOpen = (open: boolean) => setDocRail({ id: openId, open });
+  // Word-style document reader ribbon state (per-document, UI-only)
+  const [docEditorState, setDocEditorState] = useState<{ id: string | null; editor: Editor | null }>({
+    id: null,
+    editor: null,
+  });
+  const docEditor = docEditorState.id === openId ? docEditorState.editor : null;
+  const open = openId ? state.pages[openId] : undefined;
+  const docReadOnly = readOnly || isOriginalEvidenceDoc(open);
+  const [docModeState, setDocModeState] = useState<{ id: string | null; mode: DocRibbonMode }>({
+    id: null,
+    mode: docReadOnly ? 'viewing' : 'editing',
+  });
+  const docMode: DocRibbonMode = docReadOnly
+    ? 'viewing'
+    : docModeState.id === openId
+      ? docModeState.mode
+      : 'editing';
+  const effectiveDocReadOnly = docReadOnly || docMode === 'viewing';
+  const [docOutlineState, setDocOutlineState] = useState<{ id: string | null; open: boolean }>({
+    id: null,
+    open: false,
+  });
+  const docOutlineOpen = docOutlineState.id === openId ? docOutlineState.open : false;
+  const wideDocWidth = appearance.typography.measureCh >= 96;
+  const handleDocEditorReady = useCallback(
+    (editor: Editor) => setDocEditorState({ id: openId, editor }),
+    [openId],
+  );
+  const triggerDocFind = useCallback(() => {
+    window.dispatchEvent(new Event('morrow:find'));
+  }, []);
+  useEffect(() => {
+    if (screen !== 'doc') return;
+    const onFindKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        window.dispatchEvent(new Event('morrow:find'));
+      }
+    };
+    window.addEventListener('keydown', onFindKey);
+    return () => window.removeEventListener('keydown', onFindKey);
+  }, [screen]);
   const frameRailCollapsed = screen === 'doc' ? !(docRailOpen ?? false) : railCollapsed;
   const railOverlay = leftRailOverlay(mode, frameRailCollapsed) && overlayOpen.left;
   const effCollapsed = effectiveRailCollapsed(mode, frameRailCollapsed) && !railOverlay;
@@ -1316,7 +1387,21 @@ export function Shell({ webDemo }: ShellProps) {
     }
   };
   const [rightWidth, setRightWidth] = useState(readRightWidth);
-  const [dragging, setDragging] = useState(false);
+  const [draggingSide, setDraggingSide] = useState<'left' | 'right' | null>(null);
+  const shellRootRef = useRef<HTMLDivElement | null>(null);
+  const rightWrapRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => { dragCleanupRef.current?.(); }, []);
+  const leftDocked = !focus && !effCollapsed && !railOverlay;
+  const rightDocked = !focus && mode === 'wide' && rightShown;
+  const leftBounds = sidebarResizeBounds('left', windowWidth, rightDocked ? rightWidth : 0);
+  const effectiveRailWidth = clampSidebarWidth(railWidth, leftBounds, RAIL_DEFAULT_WIDTH);
+  const rightBounds = sidebarResizeBounds(
+    'right',
+    windowWidth,
+    leftDocked ? effectiveRailWidth : focus ? 0 : COLLAPSED_RAIL_WIDTH,
+  );
+  const effectiveRightWidth = clampSidebarWidth(rightWidth, rightBounds, RIGHT_DEFAULT_WIDTH);
   // files tree: expanded folders persist; null selection = vault root
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try {
@@ -1411,37 +1496,159 @@ export function Shell({ webDemo }: ShellProps) {
       return !c;
     });
   };
-  const dragEdge = (
-    e: React.PointerEvent,
+  const startSidebarDrag = (
+    side: 'left' | 'right',
+    e: React.PointerEvent<HTMLDivElement>,
     startW: number,
-    sign: 1 | -1,
-    min: number,
-    max: number,
-    apply: (w: number) => void,
+    bounds: ResizeBounds,
+    applyState: (w: number) => void,
     key: string,
   ) => {
+    if (e.button !== 0 || dragCleanupRef.current) return;
     e.preventDefault();
+    const handle = e.currentTarget;
+    const pointerId = e.pointerId;
     const startX = e.clientX;
-    const widthAt = (x: number) => Math.min(max, Math.max(min, startW + sign * (x - startX)));
-    setDragging(true);
-    const move = (ev: PointerEvent) => apply(widthAt(ev.clientX));
-    const up = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      setDragging(false);
+    const sign: 1 | -1 = side === 'left' ? 1 : -1;
+    const fixedRail = side === 'left' ? startW : effectiveRailWidth;
+    const fixedRight = side === 'right' ? startW : effectiveRightWidth;
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // pointer capture unavailable in synthetic test environments
+    }
+
+    const applyDomWidth = (w: number) => {
+      const root = shellRootRef.current;
+      if (root) {
+        root.style.gridTemplateColumns = gridColumns(mode, {
+          focus,
+          railCollapsed: frameRailCollapsed,
+          railWidth: side === 'left' ? w : fixedRail,
+          rightOpen,
+          rightWidth: side === 'right' ? w : fixedRight,
+        });
+      }
+      if (side === 'right' && rightWrapRef.current) {
+        rightWrapRef.current.style.setProperty('--w-right-w', `${w}px`);
+      }
+      handle.setAttribute('aria-valuenow', String(w));
+    };
+
+    const root = shellRootRef.current;
+    if (root) {
+      root.classList.add('w-dragging');
+      root.dataset.resizing = side;
+    }
+    setDraggingSide(side);
+    let currentW = startW;
+    let settled = false;
+
+    const cleanupListeners = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      handle.removeEventListener('lostpointercapture', onCancel);
+      dragCleanupRef.current = null;
       try {
-        localStorage.setItem(key, String(widthAt(ev.clientX)));
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
       } catch {
-        // session-only
+        // ignore if already released
       }
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+
+    const finish = (finalW: number, cancelled: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      // Commit the exact final pixel width to DOM before React clears w-dragging
+      // so grid-template-columns never transitions or jumps on release.
+      applyDomWidth(finalW);
+      if (!cancelled) {
+        try {
+          localStorage.setItem(key, String(finalW));
+        } catch {
+          // session-only
+        }
+      }
+      applyState(finalW);
+      setDraggingSide(null);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const nextW = clampSidebarWidth(startW + sign * (ev.clientX - startX), bounds, startW);
+      if (nextW !== currentW) {
+        currentW = nextW;
+        applyDomWidth(nextW);
+      }
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const finalW = clampSidebarWidth(startW + sign * (ev.clientX - startX), bounds, currentW);
+      finish(finalW, false);
+    };
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finish(startW, true);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(startW, true);
+      }
+    };
+
+    dragCleanupRef.current = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      applyDomWidth(startW);
+      if (shellRootRef.current) {
+        shellRootRef.current.classList.remove('w-dragging');
+        delete shellRootRef.current.dataset.resizing;
+      }
+      setDraggingSide(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+    handle.addEventListener('lostpointercapture', onCancel);
   };
-  const dragRail = (e: React.PointerEvent) =>
-    dragEdge(e, railWidth, 1, 240, 440, setRailWidth, RAIL_WIDTH_KEY);
-  const dragRight = (e: React.PointerEvent) =>
-    dragEdge(e, rightWidth, -1, 280, 480, setRightWidth, RIGHT_WIDTH_KEY);
+  const dragRail = (e: React.PointerEvent<HTMLDivElement>) =>
+    startSidebarDrag('left', e, effectiveRailWidth, leftBounds, setRailWidth, RAIL_WIDTH_KEY);
+  const dragRight = (e: React.PointerEvent<HTMLDivElement>) =>
+    startSidebarDrag('right', e, effectiveRightWidth, rightBounds, setRightWidth, RIGHT_WIDTH_KEY);
+  const onDividerKeyDown = (
+    side: 'left' | 'right',
+    e: React.KeyboardEvent<HTMLDivElement>,
+    currentW: number,
+    bounds: ResizeBounds,
+    applyState: (w: number) => void,
+    key: string,
+  ) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const step = e.shiftKey ? 32 : 16;
+    const sign = side === 'left' ? 1 : -1;
+    let next: number;
+    if (e.key === 'ArrowLeft') next = currentW - sign * step;
+    else if (e.key === 'ArrowRight') next = currentW + sign * step;
+    else if (e.key === 'Home') next = bounds.min;
+    else if (e.key === 'End') next = bounds.max;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    const clamped = clampSidebarWidth(next, bounds, currentW);
+    applyState(clamped);
+    try {
+      localStorage.setItem(key, String(clamped));
+    } catch {
+      // session-only
+    }
+  };
   const today = useMemo(() => demoToday(demoClock), [demoClock]);
   const setClock = (value: string) => {
     setDemoClock(value);
@@ -1498,7 +1705,14 @@ export function Shell({ webDemo }: ShellProps) {
     if (ids.length) setExpanded(new Set(ids));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.length > 0]);
-  const open = openId ? state.pages[openId] : undefined;
+  const openHeadings = useMemo(
+    () => (open ? outlineHeadings(state.docs[open.id]) : []),
+    [open, state.docs],
+  );
+  const openPlainText = useMemo(
+    () => (open ? docText(state.docs[open.id]) : ''),
+    [open, state.docs],
+  );
 
   // shared with the desktop assistant (P0-1): one log instance per
   // session, so appends serialise on one queue
@@ -1772,6 +1986,7 @@ export function Shell({ webDemo }: ShellProps) {
     // a reopen returns to the last document, never into a folder grid
     writeSession({ screen: next === 'insight' || next === 'files' ? 'chronology' : next, lastDocId: docId ?? openId, scrollTop: document.querySelector('.whoop-main')?.scrollTop ?? 0 });
     void getSession().flush();
+    setOverlayOpen((o) => (o.left || o.right ? { left: false, right: false } : o));
     setScreen(next);
     setOpenId(docId);
     setCenterTarget(center);
@@ -2018,9 +2233,14 @@ export function Shell({ webDemo }: ShellProps) {
     );
   };
 
+  const hasReadableTitle = (title: string): boolean => {
+    const target = pageByTitle(state, title);
+    return Boolean(target && !getSession().unreadable.has(target.id));
+  };
+
   const openByTitle = (title: string) => {
     const target = pageByTitle(state, title);
-    if (target) openDoc(target);
+    if (target && !getSession().unreadable.has(target.id)) openDoc(target);
   };
 
   // edit one database property, persist via the engine, log the change
@@ -2240,7 +2460,25 @@ export function Shell({ webDemo }: ShellProps) {
   );
 
   return (
-    <div ref={rootRef} className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${dragging ? ' w-dragging' : ''}`} style={{ gridTemplateColumns: gridColumns(mode, { focus, railCollapsed: frameRailCollapsed, railWidth, rightOpen, rightWidth }) }}>
+    <div
+      ref={(el) => {
+        shellRootRef.current = el;
+        rootRef(el);
+      }}
+      className={`whoop ${rootClass(focus)}${mode !== 'wide' ? ' is-narrow' : ''}${mode === 'narrow' ? ' is-compact' : ''}${draggingSide ? ' w-dragging' : ''}`}
+      data-left-docked={leftDocked ? 'true' : 'false'}
+      data-right-docked={rightDocked ? 'true' : 'false'}
+      data-resizing={draggingSide ?? undefined}
+      style={{
+        gridTemplateColumns: gridColumns(mode, {
+          focus,
+          railCollapsed: frameRailCollapsed,
+          railWidth: effectiveRailWidth,
+          rightOpen,
+          rightWidth: effectiveRightWidth,
+        }),
+      }}
+    >
       {focus && <FocusHint onExit={() => setFocus(false)} />}
       {windowZoom !== null && (
         <div className="whoop-zoom-pill" role="status" aria-label={`Window zoom ${windowZoom} percent`}>
@@ -2396,8 +2634,23 @@ export function Shell({ webDemo }: ShellProps) {
           <Settings size={16} aria-hidden />
           {!effCollapsed && <span>Settings</span>}
         </button>
-        {!effCollapsed && !railOverlay && <div className="whoop-rail-drag" role="separator" aria-label="Resize sidebar" onPointerDown={dragRail} />}
       </aside>
+      {leftDocked && (
+        <div
+          className="whoop-rail-drag"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={leftBounds.min}
+          aria-valuemax={leftBounds.max}
+          aria-valuenow={effectiveRailWidth}
+          tabIndex={0}
+          onPointerDown={dragRail}
+          onKeyDown={(e) =>
+            onDividerKeyDown('left', e, effectiveRailWidth, leftBounds, setRailWidth, RAIL_WIDTH_KEY)
+          }
+        />
+      )}
       {!focus && (railOverlay || rightOverlay) && (
         <div
           className="ww-layout-backdrop"
@@ -2441,6 +2694,11 @@ export function Shell({ webDemo }: ShellProps) {
             </button>
           </span>
           <SyntheticCapsule synthetic={syntheticVault} />
+          {screen === 'doc' && open && (
+            <span className="whoop-top-doc-title" title={displayTitle(open)}>
+              {displayTitle(open)}
+            </span>
+          )}
             <span className="whoop-top-spacer" />
           <SaveStatusIcon state={saveStatus.state} />
           {!readOnly && (
@@ -2584,12 +2842,43 @@ export function Shell({ webDemo }: ShellProps) {
             vaultLabel={vaultLabel} synthetic={syntheticVault} />
         )}
         {screen === 'doc' && open && (
-          <div className="whoop-doc-wrap">
+          <>
+          <DocRibbon
+            key={`ribbon-${open.id}`}
+            editor={docEditor}
+            readOnly={docReadOnly}
+            docMode={docMode}
+            onDocModeChange={docReadOnly ? undefined : (m) => setDocModeState({ id: open.id, mode: m })}
+            docTitle={displayTitle(open)}
+            docText={openPlainText}
+            headingsCount={openHeadings.length}
+            outlineOpen={docOutlineOpen}
+            onToggleOutline={() => setDocOutlineState({ id: open.id, open: !docOutlineOpen })}
+            fontSize={appearance.typography.fontSize}
+            onFontSize={(fontSize) => updateTypography({ ...appearance.typography, fontSize })}
+            wideWidth={wideDocWidth}
+            onToggleWideWidth={() =>
+              updateTypography({ ...appearance.typography, measureCh: wideDocWidth ? 72 : 104 })
+            }
+            onFind={triggerDocFind}
+            onCopy={(text, label) =>
+              recordedCopy(label, async () => {
+                await navigator.clipboard.writeText(text);
+                return true;
+              })
+            }
+          />
+          <div
+            className="whoop-doc-wrap"
+            data-outline={docOutlineOpen ? 'open' : 'closed'}
+            data-doc-width={wideDocWidth ? 'wide' : 'normal'}
+          >
           <DocScreen
             key={open.id}
-            readOnly={readOnly}
+            readOnly={effectiveDocReadOnly}
             page={open}
             doc={state.docs[open.id]}
+            onEditorReady={handleDocEditorReady}
             backlinks={(() => {
               // bidirectional index, local scope (owner's view, the
               // backlinksTo口径): body links plus chronology/timetable
@@ -2612,17 +2901,33 @@ export function Shell({ webDemo }: ShellProps) {
             })()}
             onOpen={(id) => {
               const target = state.pages[id];
-              if (target) openDoc(target);
+              if (!target || getSession().unreadable.has(target.id)) return;
+              const name = displayTitle(target).trim().toLowerCase();
+              if (target.kind === 'database' && name === 'chronology') {
+                goScreen('chronology');
+              } else if (target.kind === 'database' && name === 'timetable') {
+                goScreen('timetable');
+              } else if (target.kind === 'canvas') {
+                setCanvasBoardId(target.id);
+                goScreen('canvas');
+              } else if (name === 'disclosure log') {
+                goScreen('disclosure');
+              } else if (target.kind === 'page' && name === 'evidence') {
+                openCenter({ folderId: target.id, groupId: null });
+              } else {
+                openDoc(target);
+              }
             }}
             onCommit={(prev, next) => {
+              if (docReadOnly) return;
               record('edit', logSummary(open, `Document: "${displayTitle(open)}" edited`, (level) => `Document edited (title withheld at level ${level})`));
               typingRef.current?.(docText(prev), docText(next));
             }}
           />
-          <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} readOnly={readOnly} text={docText(state.docs[open.id])}
+          <DocRevisions key={`rev-${open.id}`} page={open} synthetic={vaultIsSynthetic(state)} readOnly={effectiveDocReadOnly} outlineOpen={docOutlineOpen} text={openPlainText}
             fontSize={appearance.typography.fontSize}
             onFontSize={(fontSize) => updateTypography({ ...appearance.typography, fontSize })}
-            headings={outlineHeadings(state.docs[open.id])}
+            headings={openHeadings}
             registerTyping={registerTyping}
             onDowngrade={(claim) => guardedEdit(() => {
               // D2: rewrite every classification bag quarantine touched
@@ -2633,8 +2938,13 @@ export function Shell({ webDemo }: ShellProps) {
             })}
             onEvent={(kind, ids, actor) => recordAs(actor, kind, logSummary(open, `${kind} in "${displayTitle(open)}"${ids}`, (level) => `${kind} (title withheld at level ${level})${ids}`))}
             onResolveText={async (targetPlain, kind, ids, conflict) => {
-              if (readOnly)
-                return { status: 'rejected', reason: 'Read-only web demo — revisions are decided in the desktop app. Nothing was written.' };
+              if (docReadOnly)
+                return {
+                  status: 'rejected',
+                  reason: readOnly
+                    ? 'Read-only web demo — revisions are decided in the desktop app. Nothing was written.'
+                    : 'Original evidence is read-only — revisions cannot be written to an original document. Nothing was written.',
+                };
               // wave9: flush the editor's 250ms-debounced commit first —
               // deciding against the pre-keystroke vault doc and writing
               // it back made the editor's external-doc sync wipe the
@@ -2676,16 +2986,31 @@ export function Shell({ webDemo }: ShellProps) {
               return { status: 'applied' };
             }} />
           </div>
+          </>
         )}
       </main>
+      {rightDocked && (
+        <div
+          className="whoop-right-drag"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize side panel"
+          aria-valuemin={rightBounds.min}
+          aria-valuemax={rightBounds.max}
+          aria-valuenow={effectiveRightWidth}
+          tabIndex={0}
+          onPointerDown={dragRight}
+          onKeyDown={(e) =>
+            onDividerKeyDown('right', e, effectiveRightWidth, rightBounds, setRightWidth, RIGHT_WIDTH_KEY)
+          }
+        />
+      )}
       <div
+          ref={rightWrapRef}
           className={`whoop-right-wrap whoop-right${rightShown && !focus ? '' : ' is-closed'}`}
           aria-hidden={!rightShown || focus || undefined}
-          style={{ '--w-right-w': `${rightWidth}px` } as React.CSSProperties}
+          style={{ '--w-right-w': `${effectiveRightWidth}px` } as React.CSSProperties}
         >
-          {mode === 'wide' && (
-            <div className="whoop-right-drag" role="separator" aria-label="Resize side panel" onPointerDown={dragRight} />
-          )}
           <RightPanelTabs
           chat={chat} busy={asking} aiMode={aiMode}
           reminders={deriveThreeQuestions(state, today).map((q) => ({ label: `${q.question} — ${q.detail}`, screen: q.screen }))}
@@ -2826,6 +3151,7 @@ export function Shell({ webDemo }: ShellProps) {
         }}
         onOpenRow={openDoc}
         onOpenSource={openByTitle}
+        hasSource={hasReadableTitle}
         detailText={(r) => docText(state.docs[r.id])}
         renderSelect={(r, propKey) => (
           <Select row={r} parent={parent} propKey={propKey} screenName="Chronology" />

@@ -1,4 +1,4 @@
-.whoop{display:grid;grid-template-columns:280px 1fr;height:100vh;font-family:Inter,system-ui,sans-serif;color:#1c1c1e;background:#f7f7f5}
+.whoop{display:grid;position:relative;grid-template-columns:280px 1fr;grid-template-rows:minmax(0,1fr);height:100vh;font-family:Inter,system-ui,sans-serif;color:#1c1c1e;background:#f7f7f5}
 .whoop-rail{border-right:1px solid #e2e2de;padding:16px;display:flex;flex-direction:column;gap:8px;min-height:0;background:#fff}
 .whoop-vault{font-weight:650}.whoop-vault-sub{font-size:12px;color:#777}
 .whoop-nav{display:flex;flex-direction:column;gap:2px;margin:12px 0}
@@ -193,23 +193,67 @@
   font-size:var(--w-text); line-height:1.5;
   transition:grid-template-columns var(--w-motion-slow) var(--w-ease);
 }
-.whoop.w-dragging{transition:none}
+.whoop.w-dragging{transition:none!important;cursor:col-resize;user-select:none}
+.whoop.w-dragging>.whoop-rail,.whoop.w-dragging>.dn-rail,.whoop.w-dragging>.whoop-main,.whoop.w-dragging>.whoop-right-wrap{transition:none!important}
 .whoop *{box-sizing:border-box}
 .whoop :focus-visible{outline:2px solid var(--w-accent);outline-offset:1px;border-radius:4px}
 .whoop h1{font-size:var(--w-text-title);font-weight:650;letter-spacing:-.015em;line-height:1.2;margin:6px 0 14px}
 .whoop h2{font-size:var(--w-text-lg);font-weight:650;letter-spacing:-.01em;margin:22px 0 8px}
 .whoop button{transition:background var(--w-motion-fast) ease,color var(--w-motion-fast) ease,border-color var(--w-motion-fast) ease}
 
-/* --- rails: hairline edge that brightens on hover, animated open/close */
+/* --- rails: Antigravity-style 1px curved contour divider, center-out reveal */
 .whoop-rail{background:var(--w-surface);border-right:1px solid var(--w-line);padding:14px 12px;gap:6px;overflow:hidden}
-.whoop-rail-drag,.whoop-right-drag{position:absolute;top:0;width:9px;height:100%;cursor:col-resize;z-index:6;background:none}
-.whoop-rail-drag{right:-5px}
-.whoop-right-drag{left:-5px}
-.whoop-rail-drag::after,.whoop-right-drag::after{content:'';position:absolute;top:0;width:2px;height:100%;background:transparent;transition:background var(--w-motion) ease}
-.whoop-rail-drag::after{right:4px}
-.whoop-right-drag::after{left:4px}
-.whoop-rail-drag:hover::after,.whoop-right-drag:hover::after,
-.whoop.w-dragging .whoop-rail-drag::after,.whoop.w-dragging .whoop-right-drag::after{background:var(--w-accent)}
+.whoop[data-left-docked="true"]>.whoop-rail{border-right-color:transparent}
+.whoop[data-left-docked="true"],.whoop[data-right-docked="true"]{
+  background:linear-gradient(to right,var(--w-rail) 0 50%,var(--w-right) 50% 100%);
+}
+.whoop[data-left-docked="true"]>.dn-rail{border-radius:12px 0 0 12px}
+.whoop[data-right-docked="true"]>.whoop-main{border-radius:0 12px 12px 0}
+.whoop>.whoop-rail-drag,.whoop>.whoop-right-drag{
+  position:absolute;grid-row:1/2;top:0;bottom:0;width:8px;height:100%;
+  cursor:col-resize;touch-action:none;z-index:46;background:transparent;border-radius:0;
+}
+.whoop>.whoop-rail-drag{grid-column:1/2;right:-4px;left:auto}
+.whoop>.whoop-right-drag{grid-column:4/5;left:-4px;right:auto}
+.whoop>.whoop-rail-drag:hover,.whoop>.whoop-right-drag:hover{background:transparent}
+.whoop>.whoop-rail-drag:focus-visible,.whoop>.whoop-right-drag:focus-visible{outline:none}
+.whoop>.whoop-rail-drag::before,.whoop>.whoop-rail-drag::after,
+.whoop>.whoop-right-drag::before,.whoop>.whoop-right-drag::after{
+  content:"";position:absolute;pointer-events:none;box-sizing:border-box;
+  top:50%;width:12px;height:100%;border:1px solid transparent;background:transparent;
+  transform:translate(0,-50%);transform-origin:center;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,1) 12px,rgba(0,0,0,1) calc(100% - 12px),transparent 100%);
+  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,1) 12px,rgba(0,0,0,1) calc(100% - 12px),transparent 100%);
+  mask-mode:alpha;
+}
+.whoop>.whoop-rail-drag::before,.whoop>.whoop-rail-drag::after{
+  left:50%;right:auto;border-right:none;border-radius:12px 0 0 12px;
+}
+.whoop>.whoop-right-drag::before,.whoop>.whoop-right-drag::after{
+  right:50%;left:auto;border-left:none;border-radius:0 12px 12px 0;
+}
+.whoop>.whoop-rail-drag::before,.whoop>.whoop-right-drag::before{
+  border-color:color-mix(in srgb,var(--w-ink) 10%,transparent);clip-path:none;opacity:1;
+}
+.whoop>.whoop-rail-drag::after,.whoop>.whoop-right-drag::after{
+  border-color:color-mix(in srgb,var(--w-ink) 32%,transparent);
+  clip-path:inset(48.5% 0 48.5% 0);opacity:0;
+  transition:clip-path 360ms cubic-bezier(.2,0,0,1),opacity 360ms ease-out;
+}
+.whoop>.whoop-rail-drag:is(:hover,:focus-visible)::after,
+.whoop[data-resizing="left"]>.whoop-rail-drag::after,
+.whoop>.whoop-right-drag:is(:hover,:focus-visible)::after,
+.whoop[data-resizing="right"]>.whoop-right-drag::after{
+  transform:translate(0,-50%);clip-path:inset(0);opacity:1;
+  transition:clip-path 340ms cubic-bezier(.2,0,0,1),opacity 300ms ease-out;
+}
+.whoop>.whoop-rail-drag:focus-visible::after,
+.whoop>.whoop-right-drag:focus-visible::after{
+  border-color:color-mix(in srgb,var(--w-ink) 68%,transparent);
+}
+@media (prefers-reduced-motion:reduce){
+  .whoop>.whoop-rail-drag::after,.whoop>.whoop-right-drag::after{transition:none!important}
+}
 .whoop-right-wrap{position:relative;min-height:0;min-width:0;overflow:hidden;background:var(--w-surface)}
 .whoop-right-wrap.is-closed{visibility:hidden}
 .whoop-right-wrap .rp-root{border-left:1px solid var(--w-line)}
@@ -290,6 +334,8 @@
 .whoop-source{border:1px solid var(--w-line);background:var(--w-accent-soft);color:var(--w-accent);
   border-radius:var(--w-radius-pill);font-size:var(--w-text-xs);padding:2px 9px}
 .whoop-source:hover{border-color:var(--w-accent);color:var(--w-accent)}
+.whoop-source.is-missing{border:1px dashed var(--w-line);background:transparent;color:var(--w-muted);cursor:default}
+.whoop-source.is-missing:hover{border-color:var(--w-line);color:var(--w-muted)}
 .whoop-muted{color:var(--w-muted);font-size:var(--w-text-sm)}
 .whoop-tip{background:var(--w-amber-bg);border:1px solid var(--w-amber-line);border-radius:var(--w-radius-md);
   color:#5c4a08;font-size:var(--w-text-sm);padding:8px 12px}
@@ -405,6 +451,9 @@ html[data-desktop="darwin"] .whoop.is-compact .whoop-rail.w-peek{padding-top:54p
    above on purpose.
    ===================================================================== */
 .whoop{background:var(--w-center)}
+.whoop[data-left-docked="true"],.whoop[data-right-docked="true"]{
+  background:linear-gradient(to right,var(--w-rail) 0 50%,var(--w-right) 50% 100%);
+}
 .whoop-main{background:var(--w-center)}
 .whoop-rail{background:var(--w-rail);border-right:1px solid #d8d8d5;padding:14px 14px}
 .whoop-right-wrap{background:var(--w-right)}
@@ -625,6 +674,7 @@ html[data-desktop="darwin"] .whoop.ap-root.ap-focus .whoop-main{padding-top:6px}
 .whoop-rail.collapsed .whoop-rail-top{flex-direction:column;gap:6px}
 .whoop-rail.collapsed .whoop-mark-wrap{padding-left:0}
 .whoop-rail{border-right:1px solid color-mix(in srgb,var(--w-ink) 8%,transparent)}
+.whoop[data-left-docked="true"]>.whoop-rail{border-right-color:transparent}
 .whoop-nav button,.whoop-nav-settings,.whoop-canvas-row,.whoop-tree-row{border-radius:8px}
 .whoop-nav button.on,.whoop-nav-settings.on{background:var(--w-selected)}
 .whoop-rail.collapsed .whoop-nav button.on,.whoop-rail.collapsed .whoop-nav-settings.on,

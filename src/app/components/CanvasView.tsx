@@ -919,16 +919,26 @@ export function CanvasView({
     }
   };
 
+  const openLivePage = (targetId: PageId) => {
+    const pages = getState().pages;
+    if (!pages[targetId] || getSession().unreadable.has(targetId) || isEffectivelyTrashed(pages, targetId)) return;
+    (onOpenPage ?? openPage)(targetId);
+  };
+
   const onDoubleClick = (event: React.MouseEvent) => {
-    if (!editable) return;
     // the canvas captures the pointer while a card is pressed, so the double click arrives on the canvas itself.
     // what was under the pointer says which card it was meant for
     const target = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement;
     const nodeElement = target.closest<HTMLElement>('[data-node]');
     if (nodeElement) {
       const node = data.nodes.find((item) => item.id === nodeElement.dataset.node);
+      // Opening a linked vault page is read-only navigation, so it works even when editing is disabled.
+      if (node?.type === 'page') {
+        openLivePage(node.pageId);
+        return;
+      }
+      if (!editable) return;
       if (node?.type === 'text') setEditing(node.id);
-      else if (node?.type === 'page') (onOpenPage ?? openPage)(node.pageId);
       else if (node?.type === 'link') openExternal(node.url);
       else if (node?.type === 'group')
         openDialog({
@@ -940,6 +950,7 @@ export function CanvasView({
         });
       return;
     }
+    if (!editable) return;
     if (target.closest('.canvas-toolbar')) return;
     const point = toWorld(event.clientX, event.clientY);
     addNode(
@@ -996,9 +1007,12 @@ export function CanvasView({
     } else if (event.key === 'Escape') {
       setSelected(new Set());
       setSelectedEdge(null);
-    } else if (event.key === 'Enter' && selected.size === 1 && editable) {
+    } else if (event.key === 'Enter' && selected.size === 1) {
       const node = data.nodes.find((item) => selected.has(item.id));
-      if (node?.type === 'text') {
+      if (node?.type === 'page') {
+        event.preventDefault();
+        openLivePage(node.pageId);
+      } else if (editable && node?.type === 'text') {
         event.preventDefault();
         setEditing(node.id);
       }
@@ -1025,6 +1039,14 @@ export function CanvasView({
     [data.nodes],
   );
   const selectedNodes = data.nodes.filter((node) => selected.has(node.id));
+  const selectedLivePage = (() => {
+    if (selectedNodes.length !== 1 || selectedNodes[0]?.type !== 'page') return null;
+    const id = selectedNodes[0].pageId;
+    const pages = getState().pages;
+    const page = pages[id];
+    if (!page || getSession().unreadable.has(id) || isEffectivelyTrashed(pages, id)) return null;
+    return { id, title: displayTitle(page) };
+  })();
 
   // 1332 G2: the concealment gate lives at this出口, not in each
   // caller — a locked/unreadable canvas shows the locked hint in
@@ -1330,6 +1352,21 @@ export function CanvasView({
         >
           <ImageDown size={16} />
         </button>
+        {selectedLivePage && (
+          <>
+            <span className="toolbar-divider" />
+            <button
+              type="button"
+              className="canvas-open-selected"
+              title={`Open ${selectedLivePage.title}`}
+              aria-label={`Open ${selectedLivePage.title}`}
+              onClick={() => openLivePage(selectedLivePage.id)}
+            >
+              <FileText size={14} aria-hidden />
+              <span>Open {selectedLivePage.title}</span>
+            </button>
+          </>
+        )}
         {editable && (selectedNodes.length > 0 || selectedEdge) && (
           <>
             <span className="toolbar-divider" />
