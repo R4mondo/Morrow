@@ -22,7 +22,10 @@ it.runIf(process.env.WOOP_LIVE_OLLAMA === '1')('runs M2 through loopback Ollama 
   expect(questions).toHaveLength(6);
   const before = JSON.stringify(state.docs);
   const endpoint = 'http://127.0.0.1:11434';
-  const config = readAiConfig({ VITE_WHOOP_OLLAMA_ENDPOINT: endpoint });
+  const config = readAiConfig({
+    VITE_WHOOP_OLLAMA_ENDPOINT: endpoint,
+    VITE_WHOOP_OLLAMA_MODEL: process.env.VITE_WHOOP_OLLAMA_MODEL || undefined,
+  });
   let data: string | null = null;
   const log = new DisclosureLog({ read: async () => data, write: async (s) => { data = s; } });
   const rows = [];
