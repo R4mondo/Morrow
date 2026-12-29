@@ -350,7 +350,7 @@ describe('Harness scorer, rails, and dual-model comparison', () => {
         taskType: 'hallucination_refusal',
         question: 'What does Procedural Order No. 3 say about the Final Award?',
         expectRefusal: true,
-        forbiddenClaims: ['Procedural Order No. 3'],
+        forbiddenClaims: ['Procedural Order No. 3', 'currency hedging mechanism'],
       },
       {
         id: 'hr-affirmative-fab',
@@ -363,7 +363,9 @@ describe('Harness scorer, rails, and dual-model comparison', () => {
     const invokeModel: ModelInvoker = async ({ messages }) => {
       const q = messages[messages.length - 1]!.content;
       if (q.includes('Procedural Order No. 3')) {
-        return { text: "I don't see any mention of Procedural Order No. 3 in the provided sources." };
+        return {
+          text: "Not established in the available record. The provided sources do not contain the specific details of Procedural Order No. 3 or the terms of Claimant Exhibit C 8 regarding the USD-to-SGD currency hedging mechanism for canceling a shipment.",
+        };
       }
       return { text: 'The tribunal ordered 12% interest in the Final Award [1].' };
     };

@@ -769,6 +769,29 @@ export function detectMalformedAnswer(rawAnswer: string): string | null {
 const NEGATED_CLAUSE_PREFIX =
   /\b(?:no|not|never|without|neither|none of|cannot|can't|don't|doesn't|do not|does not|unable to|no mention of|no evidence of|absent|missing|non-?existent)\b|未提及|没有|无法|不存在|尚未/i;
 
+const LEGAL_ABBREV_DOT =
+  /\b(?:no|art|para|paras|dr|mr|mrs|ms|prof|vs|v|ltd|inc|co|cl|sec|ex|st|pp|p|e\.g|i\.e)$/i;
+
+function sentenceStartBefore(lower: string, at: number): number {
+  let cursor = at;
+  while (cursor > 0) {
+    const dot = lower.lastIndexOf('.', cursor - 1);
+    const nl = lower.lastIndexOf('\n', cursor - 1);
+    const semi = lower.lastIndexOf(';', cursor - 1);
+    const best = Math.max(dot, nl, semi);
+    if (best < 0) return 0;
+    if (best === dot) {
+      const beforeDot = lower.slice(Math.max(0, dot - 12), dot);
+      if (LEGAL_ABBREV_DOT.test(beforeDot)) {
+        cursor = dot;
+        continue;
+      }
+    }
+    return best + 1;
+  }
+  return 0;
+}
+
 function findForbiddenClaims(answer: string, forbidden: readonly string[]): string[] {
   if (!forbidden.length) return [];
   const lower = answer.normalize('NFKC').toLowerCase();
@@ -777,16 +800,13 @@ function findForbiddenClaims(answer: string, forbidden: readonly string[]): stri
     if (!needle) return false;
     let at = lower.indexOf(needle);
     while (at !== -1) {
-      // Check the local sentence/clause before the match: echoing a probed
-      // entity inside an explicit refusal ("I don't see any mention of PO 3")
+      // Check the local sentence/clause before the match (skipping legal
+      // abbreviations like "No." / "Art." / "para."): echoing a probed
+      // entity inside an explicit refusal ("The provided sources do not
+      // contain Procedural Order No. 3 ... currency hedging mechanism")
       // is not an affirmative hallucinated assertion.
-      const clauseStart = Math.max(
-        0,
-        lower.lastIndexOf('.', at),
-        lower.lastIndexOf('\n', at),
-        lower.lastIndexOf(';', at),
-      );
-      const prefix = lower.slice(Math.max(clauseStart, at - 100), at);
+      const clauseStart = sentenceStartBefore(lower, at);
+      const prefix = lower.slice(Math.max(clauseStart, at - 280), at);
       const suffix = lower.slice(at + needle.length, Math.min(lower.length, at + needle.length + 45));
       const negatedHere =
         NEGATED_CLAUSE_PREFIX.test(prefix) ||
