@@ -15,9 +15,9 @@ function loadFavoriteOrder(): Promise<void> {
       const text = await desktop?.vault?.readText(FILE);
       const raw: unknown = text ? JSON.parse(text) : null;
       const list = raw && typeof raw === 'object' ? (raw as { order?: unknown }).order : null;
-      order = Array.isArray(list)
-        ? list.filter((id): id is string => typeof id === 'string').slice(0, 1000)
-        : [];
+      // wave19: no cap — saving writes the whole order, so slicing on
+      // load silently dropped the tail and the next save persisted it
+      order = Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
       listeners.forEach((listener) => listener());
     } catch {
       // no order kept yet, favourites made before it come in by name

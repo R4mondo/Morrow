@@ -67,6 +67,10 @@ export function TemplatesView() {
                   autoFocus={templates.length > 0}
                   onChange={(event) => setQuery(event.target.value)}
                   onKeyDown={(event) => {
+                    // IME-owned keys (shell/ime.ts signals): composing Enter
+                    // picks a candidate, composing Escape cancels the
+                    // composition -- neither opens a template nor clears
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                     if (event.key === 'Enter' && matching[0]) openPage(matching[0].id);
                     if (event.key === 'Escape') setQuery('');
                   }}

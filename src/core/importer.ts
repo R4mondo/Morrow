@@ -1,8 +1,10 @@
-import { databaseFromTable, parseCellValue } from './database';
+import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
+import { canvasDoc, readCanvas } from './canvas';
+import { databaseFromTable, mapPropertyFileIds, parseCellValue } from './database';
 import { inlineText } from './doc';
-import { markdownToDoc } from './markdown/parse';
+import { markdownToDoc, MAX_MARKDOWN_INPUT } from './markdown/parse';
 import type { ParseOptions } from './markdown/parse';
-import { emptyDoc, newPageMeta } from './model';
+import { emptyDoc, isGradientCover, newPageMeta } from './model';
 import { readPageText, takeProperties } from './vault/pageFile';
 import type { DocNode, FileMeta, PageId, PageMeta, PropValue, WorkspaceState } from './model';
 import { pageIdByTitle } from './search';
@@ -11,6 +13,212 @@ import { childrenOf } from './tree';
 export interface ArchiveEntry {
   path: string;
   data: Uint8Array;
+}
+
+export interface ImportLimits {
+  maxTotalBytes?: number;
+  maxEntryBytes?: number;
+  maxEntries?: number;
+}
+
+// wave7 + patrol 2026-12-21 NO-GO 1: decompressed-size budget for
+// archive import. The picked file is capped compressed (500 MB in
+// operations), but a zip bomb expands far past that. Header sizes
+// (originalSize) are attacker-controlled: a lying central directory
+// used to pass the filter and unzipSync expanded everything into
+// memory before any actual-byte check. Extraction is now streaming:
+// compressed input is fed in small slices and every *actual* output
+// chunk is charged against the shared budget as it is produced, so
+// expansion aborts at the cap instead of after it. Nested zips share
+// one budget (container bytes count too — conservative).
+//
+// Astra R1 wording: what is controlled is the *actual decompressed
+// byte budget* — every produced byte is charged as it appears and
+// the charge survives failure. That is NOT a strict bound on
+// transient memory: the inflater keeps its own buffers and copies,
+// output chunks are retained until the entry completes, the final
+// concatenation allocates the whole entry again, and the compressed
+// original plus already-expanded siblings may be resident at the
+// same time. Peak extra memory is a small multiple of the largest
+// entry/budget in flight, not ≤4 MB.
+export const MAX_IMPORT_TOTAL_BYTES = 500 * 1024 * 1024;
+export const MAX_IMPORT_ENTRIES = 20_000;
+
+export interface UnzipBudget {
+  total: number;
+  entries: number;
+}
+
+/**
+ * Streaming unzip with an actual-byte budget. `include` filters which
+ * entries are extracted at all (excluded entries are never inflated);
+ * included entries count toward entries/total by bytes actually
+ * produced, whatever their headers claim.
+ */
+export function unzipCapped(
+  data: Uint8Array,
+  limits: ImportLimits = {},
+  budget: UnzipBudget = { total: 0, entries: 0 },
+  include: (name: string) => boolean = () => true,
+  // Astra R2: byte charges always land in the shared budget in real
+  // time (and survive failure). Entry counting can stay local to
+  // this archive (Office XML parts) while bytes still draw on the
+  // one job budget.
+  options: { countEntries?: boolean } = {},
+): ArchiveEntry[] {
+  const maxTotal = limits.maxTotalBytes ?? MAX_IMPORT_TOTAL_BYTES;
+  const maxEntry = limits.maxEntryBytes ?? MAX_IMPORT_TOTAL_BYTES;
+  const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
+  const countEntries = options.countEntries !== false;
+  const tooLarge = () => new Error('Archive is too large to import (decompressed size limit).');
+  const entries: ArchiveEntry[] = [];
+  let failure: Error | null = null;
+  let localEntries = 0;
+  const unzip = new Unzip((file) => {
+    if (failure) return;
+    // re-review D: every entry counts — directories and include-excluded
+    // entries cost parse time too, so they cannot bypass the cap
+    localEntries += 1;
+    if (countEntries) budget.entries += 1;
+    if ((countEntries ? budget.entries : localEntries) > maxEntries) {
+      failure = new Error('Archive has too many entries to import (limit).');
+      return;
+    }
+    if (file.name.endsWith('/') || !include(file.name)) return;
+    // honest headers are refused before inflating a byte; lying-low
+    // headers are caught by the actual-byte charge in ondata below
+    if (
+      typeof file.originalSize === 'number' &&
+      (file.originalSize > maxEntry || budget.total + file.originalSize > maxTotal)
+    ) {
+      failure = tooLarge();
+      return;
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    file.ondata = (error, chunk, final) => {
+      if (failure) return;
+      // charge produced bytes before honouring an error: a lying
+      // header surfaces as a size-mismatch error in the same call
+      // that delivers the over-budget chunk, and the budget verdict
+      // is the one that must win
+      if (chunk?.length) {
+        size += chunk.length;
+        budget.total += chunk.length;
+        if (size > maxEntry || budget.total > maxTotal) {
+          failure = tooLarge();
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (error) {
+        failure = error instanceof Error ? error : new Error(String(error));
+        return;
+      }
+      if (final) {
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of chunks) {
+          bytes.set(part, offset);
+          offset += part.length;
+        }
+        entries.push({ path: file.name, data: bytes });
+      }
+    };
+    try {
+      file.start();
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error(String(error));
+    }
+  });
+  unzip.register(UnzipInflate);
+  unzip.register(UnzipPassThrough);
+  // small compressed slices bound the input fed per step; by the
+  // deflate expansion ratio (~1032:1) one step's *new* output is
+  // ~4 MiB, but that is not a peak-memory bound — see the R1 note
+  // above (inflater buffers/copies, retained chunks, final concat,
+  // original + siblings resident)
+  const SLICE = 4 * 1024;
+  for (let offset = 0; offset < data.length && !failure; offset += SLICE) {
+    const end = Math.min(data.length, offset + SLICE);
+    unzip.push(data.subarray(offset, end), end === data.length);
+  }
+  if (data.length === 0) unzip.push(data, true);
+  if (failure) throw failure;
+  return entries;
+}
+
+export function unzipAll(
+  data: Uint8Array,
+  limits: ImportLimits = {},
+  depth = 0,
+  budget: UnzipBudget = { total: 0, entries: 0 },
+): ArchiveEntry[] {
+  const raw = unzipCapped(data, limits, budget);
+  const entries: ArchiveEntry[] = [];
+  for (const entry of raw) {
+    if (/\.zip$/i.test(entry.path) && depth < 2) entries.push(...unzipAll(entry.data, limits, depth + 1, budget));
+    else entries.push(entry);
+  }
+  return entries;
+}
+
+/**
+ * Aggregate budget for a multi-file pick (patrol NO-GO 2): keep files
+ * in pick order while their sizes fit the cap, list the rest — the
+ * caller checks this *before* reading any file into memory.
+ */
+export function takeWithinBudget<T>(
+  items: T[],
+  sizeOf: (item: T) => number,
+  maxTotalBytes: number,
+): { kept: T[]; skipped: T[] } {
+  const kept: T[] = [];
+  const skipped: T[] = [];
+  let total = 0;
+  for (const item of items) {
+    const size = sizeOf(item);
+    if (total + size > maxTotalBytes) skipped.push(item);
+    else {
+      total += size;
+      kept.push(item);
+    }
+  }
+  return { kept, skipped };
+}
+
+/**
+ * Astra R2 residency bound: split a batch into chunks that are read
+ * and written one at a time, so in-flight bytes stay ≤ maxChunkBytes
+ * (a single item larger than that travels alone, bounded by the
+ * per-file cap) and each chunk holds ≤ maxChunkCount items. Order
+ * is preserved; nothing is dropped — aggregate caps are the
+ * caller's separate check.
+ */
+export function chunkWithinBudget<T extends { size: number }>(
+  items: T[],
+  maxChunkBytes: number,
+  maxChunkCount: number,
+): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    if (
+      current.length > 0 &&
+      (bytes + item.size > maxChunkBytes || current.length >= maxChunkCount)
+    ) {
+      chunks.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(item);
+    bytes += item.size;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
 }
 
 export interface ArchivePlan {
@@ -149,6 +357,9 @@ export function readImportedFile(text: string, fallbackTitle: string, options: P
   if (read.error) return { title, doc, fields: {} };
   const fields: Partial<PageMeta> = { tags: read.tags, extra: read.extra };
   if (read.icon) fields.icon = read.icon;
+  // wave16: the cover was read from frontmatter and then thrown away;
+  // callers resolve a path cover against the files they actually import
+  if (read.cover) fields.cover = read.cover;
   if (read.kind === 'database' && read.database)
     Object.assign(fields, { kind: 'database', database: read.database });
   return { title, doc, fields };
@@ -212,6 +423,18 @@ export function planArchiveImport(
   now: number,
 ): ArchivePlan {
   const decoder = new TextDecoder();
+  const strictDecoder = new TextDecoder('utf-8', { fatal: true });
+  const problems: string[] = [];
+  // patrol definite 13: invalid UTF-8 is declared, not silently
+  // replaced with U+FFFD in evidence text
+  const decodeText = (entry: ArchiveEntry): string => {
+    try {
+      return strictDecoder.decode(entry.data);
+    } catch {
+      problems.push(`${entry.path} is not valid UTF-8; invalid bytes were replaced on import.`);
+      return decoder.decode(entry.data);
+    }
+  };
   const usable = entries
     .map((entry) => ({ ...entry, path: normalizePath(entry.path) }))
     .filter(
@@ -219,20 +442,59 @@ export function planArchiveImport(
         entry.path && !entry.path.split('/').some((part) => part.startsWith('.') || part === '__MACOSX'),
     );
   const root = commonWrapper(usable.map((entry) => entry.path));
-  const files = usable
-    .map((entry) => ({ ...entry, path: entry.path.slice(root.length) }))
-    .filter((entry) => entry.path);
+  const deduped: ArchiveEntry[] = [];
+  {
+    // patrol definite 6: exact duplicate paths used to overwrite
+    // each other silently in the asset map; later copies are renamed
+    // and declared, both import
+    const seen = new Set<string>();
+    for (const entry of usable) {
+      let path = entry.path.slice(root.length);
+      if (!path) continue;
+      if (seen.has(path.toLowerCase())) {
+        const dot = path.lastIndexOf('.');
+        const stem = dot > path.lastIndexOf('/') ? path.slice(0, dot) : path;
+        const ext = dot > path.lastIndexOf('/') ? path.slice(dot) : '';
+        let n = 2;
+        while (seen.has(`${stem} (${n})${ext}`.toLowerCase())) n++;
+        const renamed = `${stem} (${n})${ext}`;
+        problems.push(`${path} appears more than once in the archive; a copy was imported as ${renamed}.`);
+        path = renamed;
+      }
+      seen.add(path.toLowerCase());
+      deduped.push({ ...entry, path });
+    }
+  }
+  const files = deduped;
 
   const markdown = files.filter((entry) => /\.(md|markdown)$/i.test(entry.path));
+  // wave16: .canvas files used to fall into assets and vanish unless a
+  // note happened to link them; they import as canvas pages
+  const canvases = files.filter((entry) => /\.canvas$/i.test(entry.path));
   const tables = pickTables(files.filter((entry) => /\.csv$/i.test(entry.path)));
   const assets = new Map(
-    files.filter((entry) => !/\.(md|markdown|csv)$/i.test(entry.path)).map((e) => [e.path, e]),
+    files.filter((entry) => !/\.(md|markdown|csv|canvas)$/i.test(entry.path)).map((e) => [e.path, e]),
   );
 
   // every page is keyed by its path without the extension, which is also the folder holding its subpages
   const keys = new Map<string, { id: PageId; title: string }>();
-  for (const entry of markdown)
-    keys.set(stripExtension(entry.path), { id: newId(), title: cleanName(entry.path) });
+  // wave14: A.md and A.markdown share a stem — keying both by it let
+  // the second silently overwrite the first, one page imported and
+  // the other lost with no problem reported. Later same-stem files
+  // get their own key (and a problem note), so both import.
+  const entryKeys = new Map<(typeof markdown)[number], string>();
+  for (const entry of [...markdown, ...canvases]) {
+    const stem = stripExtension(entry.path);
+    let key = stem;
+    if (keys.has(key)) {
+      for (let n = 2; keys.has(key); n++) key = `${stem} (${n})`;
+      problems.push(
+        `${entry.path} has the same name as another imported file; it was imported as a separate page.`,
+      );
+    }
+    entryKeys.set(entry, key);
+    keys.set(key, { id: newId(), title: cleanName(entry.path) });
+  }
   for (const entry of tables) {
     const key = stripExtension(entry.path).replace(/_all$/, '');
     if (!keys.has(key)) keys.set(key, { id: newId(), title: cleanName(key) });
@@ -249,15 +511,29 @@ export function planArchiveImport(
   const referenced = new Map<string, FileMeta>();
   const extras = new Map<PageId, Partial<PageMeta>>();
   const merge = (id: PageId, fields: Partial<PageMeta>) => extras.set(id, { ...extras.get(id), ...fields });
-  const problems: string[] = [];
   const docs: Record<PageId, DocNode> = {};
   const titles = new Map<PageId, string>();
 
+  const referAsset = (asset: ArchiveEntry): FileMeta => {
+    let meta = referenced.get(asset.path);
+    if (!meta) {
+      const name = asset.path.split('/').pop()!;
+      meta = { id: newId(), name, type: mimeType(name), size: asset.data.byteLength, createdAt: now };
+      referenced.set(asset.path, meta);
+    }
+    return meta;
+  };
+
   for (const entry of markdown) {
-    const key = stripExtension(entry.path);
+    const key = entryKeys.get(entry)!;
     const page = keys.get(key)!;
     const base = dirname(entry.path);
-    const parsed = readImportedFile(decoder.decode(entry.data), page.title, {
+    const text = decodeText(entry);
+    if (text.length > MAX_MARKDOWN_INPUT)
+      problems.push(
+        `Only the first ${MAX_MARKDOWN_INPUT} characters of ${entry.path} were imported; the rest was truncated.`,
+      );
+    const parsed = readImportedFile(text, page.title, {
       resolvePage: (title) => findByTitle(keys, title) ?? pageIdByTitle(state, title),
       // a link to another page of the export, notion's html export links its pages as .html files
       resolveLink: (href) => {
@@ -268,18 +544,82 @@ export function planArchiveImport(
         const target = resolveHref(base, href);
         const asset = target ? assets.get(target) : undefined;
         if (!asset) return null;
-        let meta = referenced.get(asset.path);
-        if (!meta) {
-          const name = asset.path.split('/').pop()!;
-          meta = { id: newId(), name, type: mimeType(name), size: asset.data.byteLength, createdAt: now };
-          referenced.set(asset.path, meta);
-        }
+        const meta = referAsset(asset);
         return { fileId: meta.id, name: meta.name, image: meta.type.startsWith('image/') };
       },
     });
     docs[page.id] = parsed.doc;
     titles.set(page.id, parsed.title.replace(NOTION_ID, '') || page.title);
+    // a path cover imports its image with the page; a cover pointing
+    // outside the archive is dropped and said, never left dangling
+    // at whatever file might later hold that path (wave16)
+    const cover = parsed.fields.cover;
+    if (cover && !isGradientCover(cover)) {
+      const target = resolveHref(base, cover);
+      const asset = (target ? assets.get(target) : undefined) ?? assets.get(cover);
+      if (asset) parsed.fields.cover = referAsset(asset).id;
+      else {
+        delete parsed.fields.cover;
+        problems.push(
+          `The cover of ${entry.path} (${cover}) was not in the archive, so the page was imported without a cover.`,
+        );
+      }
+    }
     extras.set(page.id, parsed.fields);
+  }
+
+  for (const entry of canvases) {
+    const key = entryKeys.get(entry)!;
+    const page = keys.get(key)!;
+    const base = dirname(entry.path);
+    let data: ReturnType<typeof readCanvas> = null;
+    try {
+      data = readCanvas(JSON.parse(decodeText(entry)), (target) => {
+        const resolved = resolveHref(base, target) ?? target;
+        return keys.get(stripExtension(resolved))?.id ?? null;
+      });
+    } catch {
+      // reported below as an unreadable canvas
+    }
+    if (!data) {
+      problems.push(`${entry.path} could not be read as a canvas; it was imported as an empty canvas.`);
+      docs[page.id] = canvasDoc({ nodes: [], edges: [] });
+    } else {
+      // file cards naming archived files import those files; cards
+      // naming anything else keep their path and are counted aloud
+      let missing = 0;
+      const fixFile = (file: string): string => {
+        const target = resolveHref(base, file);
+        const asset = (target ? assets.get(target) : undefined) ?? assets.get(file);
+        if (asset) return referAsset(asset).id;
+        missing++;
+        return file;
+      };
+      const nodes = data.nodes.map((node) =>
+        node.type === 'file' ? { ...node, file: fixFile(node.file) } : node,
+      );
+      const keptNodes = data.keptNodes?.map((item) =>
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+          ? { ...(item as Record<string, unknown>), file: fixFile((item as { file: string }).file) }
+          : item,
+      );
+      if (missing > 0)
+        problems.push(
+          `${missing} file card(s) on ${entry.path} name files that were not in the archive; the cards were kept as they were.`,
+        );
+      const kept = (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0);
+      if (kept > 0)
+        problems.push(
+          `${entry.path} has ${kept} cards or links past the load limit or not understood; they were kept untouched but are not shown.`,
+        );
+      docs[page.id] = canvasDoc({ ...data, nodes, ...(keptNodes ? { keptNodes } : {}) });
+    }
+    // S9: a stamped canvas imports stamped; the import quarantine
+    // strips the claim like any imported synthetic flag
+    extras.set(page.id, { kind: 'canvas', ...(data?.synthetic ? { synthetic: true } : {}) });
   }
 
   // notion databases arrive as a csv of rows plus a folder with a page per row, they become real databases
@@ -287,7 +627,7 @@ export function planArchiveImport(
   for (const entry of tables) {
     const key = stripExtension(entry.path).replace(/_all$/, '');
     const page = keys.get(key)!;
-    const rows = parseCsv(decoder.decode(entry.data));
+    const rows = parseCsv(decodeText(entry));
     if (rows.length === 0) continue;
     if (rows.length > MAX_TABLE_ROWS + 1)
       problems.push(`Only the first ${MAX_TABLE_ROWS} rows of ${page.title} were imported.`);
@@ -342,6 +682,42 @@ export function planArchiveImport(
   for (const row of newRows) row.order += counters.get(row.parentId) ?? 0;
   claimRowValues(pages, newId);
 
+  // wave29: a row's files values name archive assets the way its
+  // cover does — claimRowValues runs after assets were referenced, so
+  // the named file was reported unreferenced and left behind while
+  // the row kept pointing at its path. Resolve each value against
+  // the archive (relative to the row's folder, then as written, the
+  // cover rule); one naming nothing here is dropped and said.
+  {
+    const byId = new Map([...pages, ...newRows].map((page) => [page.id, page] as const));
+    const baseOf = new Map<PageId, string>();
+    for (const entry of markdown) baseOf.set(keys.get(entryKeys.get(entry)!)!.id, dirname(entry.path));
+    for (const page of [...pages, ...newRows]) {
+      const parent = page.parentId ? byId.get(page.parentId) : undefined;
+      if (parent?.kind !== 'database' || !parent.database) continue;
+      const base = baseOf.get(page.id) ?? '';
+      const resolved = mapPropertyFileIds(parent.database, page.properties, (value) => {
+        const target = resolveHref(base, value);
+        const asset = (target ? assets.get(target) : undefined) ?? assets.get(value);
+        return asset ? referAsset(asset).id : null;
+      });
+      page.properties = resolved.properties;
+      for (const dropped of resolved.dropped)
+        problems.push(
+          `A file named by ${page.title || 'Untitled'} (${dropped}) was not in the archive, so the row was imported without it.`,
+        );
+    }
+  }
+
+  // wave16: files no imported page references used to vanish silently
+  const unreferenced = [...assets.keys()].filter((assetPath) => !referenced.has(assetPath));
+  if (unreferenced.length > 0) {
+    const shown = unreferenced.slice(0, 5).join(', ');
+    problems.push(
+      `${unreferenced.length} file(s) in the archive were not referenced by any imported page and were not imported: ${shown}${unreferenced.length > 5 ? ', …' : ''}.`,
+    );
+  }
+
   return {
     pages: [...pages, ...newRows],
     docs,
@@ -360,7 +736,14 @@ function commonWrapper(paths: string[]): string {
   for (;;) {
     const first = paths[0]?.slice(prefix.length).split('/')[0];
     if (!first || paths.some((path) => !path.startsWith(`${prefix}${first}/`))) return prefix;
-    if (paths.some((path) => path === `${prefix}${first}.md` || path === `${prefix}${first}.csv`))
+    if (
+      paths.some(
+        (path) =>
+          path === `${prefix}${first}.md` ||
+          path === `${prefix}${first}.csv` ||
+          path === `${prefix}${first}.canvas`,
+      )
+    )
       return prefix;
     prefix = `${prefix}${first}/`;
   }
@@ -378,7 +761,7 @@ function pickTables(entries: ArchiveEntry[]): ArchiveEntry[] {
 }
 
 function stripExtension(path: string): string {
-  return path.replace(/\.(md|markdown|csv)$/i, '');
+  return path.replace(/\.(md|markdown|csv|canvas)$/i, '');
 }
 
 function dirname(path: string): string {

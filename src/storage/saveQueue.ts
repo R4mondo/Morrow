@@ -29,7 +29,7 @@ export class SaveQueue {
   private readonly dirtyDocs = new Set<PageId>();
   private readonly removed = new Set<PageId>();
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private inFlight: Promise<void> | null = null;
+  private inFlight: Promise<boolean> | null = null;
   private listeners = new Set<() => void>();
   private current: SaveStatus = { state: 'saved', lastSavedAt: null, error: null, failures: 0 };
   private readonly delayMs: number;
@@ -40,6 +40,9 @@ export class SaveQueue {
   // pages whose only change is a quiet one. they are written later, without showing as saving
   private readonly quiet = new Set<PageId>();
   private readonly quietDelayMs: number;
+  // set by dispose(): the repository is closing, so nothing may write or
+  // arm a timer again, and a flush still draining arrivals stops
+  private disposed = false;
 
   constructor(
     private readonly writer: { write(batch: WriteBatch): Promise<void> },
@@ -77,10 +80,13 @@ export class SaveQueue {
   // a quiet change, like a page being opened, is written with the next real save or after a while, and the
   // save status never shows it, opening pages is not editing them
   enqueue(changes: Changes, quiet = false): void {
+    if (this.disposed) return;
     if (quiet) {
       let added = false;
       for (const id of changes.pages)
-        if (!this.isDirty(id)) {
+        // a page already pending a real write will carry this change with it, but one whose
+        // write is already in flight snapshotted the older state, so queue it again quietly
+        if (!this.dirtyPages.has(id) && !this.dirtyDocs.has(id) && !this.removed.has(id)) {
           this.dirtyPages.add(id);
           this.quiet.add(id);
           added = true;
@@ -104,20 +110,28 @@ export class SaveQueue {
   // writes everything outstanding now, resolves true when nothing is left unsaved
   async flush(): Promise<boolean> {
     this.clearTimer();
-    while (this.inFlight) await this.inFlight;
-    if (this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0) {
-      this.inFlight = this.writeOnce();
-      await this.inFlight;
+    // keep writing until nothing is outstanding, including changes that arrive while a
+    // write is running. a failed attempt stops the loop, whether this flush started it
+    // or only waited on it: the ids are re-queued and the retry timer owns the next
+    // attempt, so flush resolves false instead of spinning, and concurrent flush
+    // callers cannot each retry at once and defeat the backoff. a flush that arrives
+    // after the failure settled finds no write in flight and attempts now as usual
+    while (!this.disposed && (this.inFlight || this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0)) {
+      if (!this.inFlight) this.inFlight = this.writeOnce();
+      const written = await this.inFlight;
+      if (!written) break;
     }
+    if (!this.hasPending()) this.clearTimer();
     return !this.hasPending();
   }
 
   dispose(): void {
+    this.disposed = true;
     this.clearTimer();
     this.listeners.clear();
   }
 
-  private async writeOnce(): Promise<void> {
+  private async writeOnce(): Promise<boolean> {
     const pages = [...this.dirtyPages];
     const docs = [...this.dirtyDocs];
     const removed = [...this.removed];
@@ -151,14 +165,18 @@ export class SaveQueue {
       this.writing.clear();
       this.inFlight = null;
       const more = this.dirtyPages.size + this.dirtyDocs.size + this.removed.size > 0;
-      if (!quietOnly || this.current.state === 'error')
+      // a quiet write never shows as saving, but when it is the last outstanding write the
+      // status must still settle back to saved instead of staying pending from an earlier save
+      if (!quietOnly || this.current.state === 'error' || !more)
         this.setStatus({
           state: more ? 'pending' : 'saved',
-          lastSavedAt: this.now(),
+          lastSavedAt:
+            quietOnly && this.current.state !== 'error' ? this.current.lastSavedAt : this.now(),
           error: null,
           failures: 0,
         });
       if (more) this.schedule(this.delayMs);
+      return true;
     } catch (error) {
       // put the ids back so the next attempt writes the latest version of each record
       for (const id of pages) if (!this.removed.has(id)) this.dirtyPages.add(id);
@@ -173,6 +191,7 @@ export class SaveQueue {
         failures: this.current.failures + 1,
       });
       this.schedule(this.retryDelay());
+      return false;
     }
   }
 
@@ -181,6 +200,7 @@ export class SaveQueue {
   }
 
   private schedule(delay: number): void {
+    if (this.disposed) return;
     this.clearTimer();
     this.timer = setTimeout(() => {
       this.timer = null;

@@ -5,7 +5,7 @@ import { searchWorkspace } from '../../core/search';
 import type { SearchResult } from '../../core/search';
 import { navigate, openPage } from '../router';
 import { usePane } from '../tabs';
-import { useWorkspace } from '../workspace';
+import { getSession, useWorkspace } from '../workspace';
 import { PageIcon } from './Sidebar';
 import { relativeTime } from './primitives';
 import { useTranslation } from '../i18n';
@@ -51,7 +51,15 @@ export function SearchView({ query }: { query: string }) {
   }, [text, query, pane]);
 
   const results = useMemo(
-    () => sorted(searchWorkspace(state, query, MAX_RESULTS, SNIPPETS_PER_PAGE, { matchCase }), order),
+    () =>
+      sorted(
+        searchWorkspace(state, query, MAX_RESULTS, SNIPPETS_PER_PAGE, {
+          matchCase,
+          // S7 (0432 D1): unreadable retained docs never answer UI search
+          exclude: (page) => getSession().unreadable.has(page.id),
+        }),
+        order,
+      ),
     [state, query, order, matchCase],
   );
 

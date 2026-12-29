@@ -21,7 +21,7 @@ import type { TaskRef } from '../../core/tasks';
 import { ancestorsOf, archivedPages, trashedPages } from '../../core/tree';
 import { deleteForever, emptyTrash, restorePage, setArchived } from '../operations';
 import { openPage } from '../router';
-import { run, useWorkspace } from '../workspace';
+import { getSession, run, useWorkspace } from '../workspace';
 import { relativeTime, useShowMore } from './primitives';
 import { PageIcon } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -33,7 +33,8 @@ import {
   removeCalendar,
   useCalendars,
 } from '../calendars';
-import { pickFiles, saveFile } from '../platform/files';
+import { pickFiles } from '../platform/files';
+import { recordedSaveFile } from '../platform/recordedSave';
 import { toast } from '../ui';
 import { Popover } from './Popover';
 import { TasksCalendar } from './TasksCalendar';
@@ -143,7 +144,7 @@ export function TasksView() {
   const [filter, setFilter] = useState<TaskFilter>('open');
   const [layout, setLayoutState] = useState<TaskLayout>(readLayout);
   const [calendarsMenu, setCalendarsMenu] = useState<HTMLElement | null>(null);
-  const all = useMemo(() => collectTasks(state), [state]);
+  const all = useMemo(() => collectTasks(state, getSession().unreadable), [state]);
   const shown = all.filter((task) =>
     filter === 'all' ? true : filter === 'open' ? !task.checked : task.checked,
   );
@@ -273,8 +274,14 @@ function CalendarsPanel({ tasks, state }: { tasks: TaskRef[]; state: WorkspaceSt
   const importFile = async () => {
     const [file] = await pickFiles('.ics,text/calendar', false);
     if (!file) return;
-    const count = await importCalendarFile(file);
-    toast(t('tasks.calendarAdded', { count }));
+    try {
+      const count = await importCalendarFile(file);
+      toast(t('tasks.calendarAdded', { count }));
+    } catch (error) {
+      toast(t('tasks.calendarFailed', { reason: error instanceof Error ? error.message : String(error) }), {
+        tone: 'error',
+      });
+    }
   };
   const exportTasks = () => {
     const days = tasksByDay(state, tasks);
@@ -288,7 +295,9 @@ function CalendarsPanel({ tasks, state }: { tasks: TaskRef[]; state: WorkspaceSt
           description: state.pages[task.pageId]?.title ?? '',
           uid: `${task.pageId}-${task.index}@morrow`,
         });
-    saveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar');
+    void recordedSaveFile('Morrow tasks.ics', eventsToIcs(t('tasks.title'), events), 'text/calendar', {
+      label: 'tasks calendar (.ics)',
+    });
   };
   return (
     <div className="calendars-panel">

@@ -5,14 +5,15 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { FileMeta } from '../../core/model';
 import { mimeType } from '../../core/importer';
-import { downloadFile, fileUrl, formatBytes, storeFiles } from '../platform/attachments';
+import { downloadFile, fileUrl, formatBytes, MAX_FILE_BYTES, storeFiles } from '../platform/attachments';
 import { desktop, nativeFileUrl, openExternal } from '../platform/desktop';
 import { activeRoute } from '../router';
 import { selectedBlocks } from './BlockSelect';
 import { getSession } from '../workspace';
+import { errorMessage } from '../../core/result';
+import { toast } from '../ui';
 import { t } from '../i18n';
 import type { PdfViewHandle } from './PdfView';
-import { getPreferences } from '../platform/preferences';
 
 export const Image = Node.create({
   name: 'image',
@@ -142,10 +143,6 @@ export const Image = Node.create({
           frame.appendChild(handle);
         }
       const src = typeof node.attrs.src === 'string' ? node.attrs.src : null;
-      const video = src && !node.attrs.fileId ? youtubeId(src) : null;
-      if (video) return { dom: youtubeEmbed(dom, video), stopEvent: () => true, ignoreMutation: () => true };
-      const post = src && !node.attrs.fileId ? postId(src) : null;
-      if (post) return { dom: postEmbed(dom, src!, post), stopEvent: () => true, ignoreMutation: () => true };
       const local = src && !node.attrs.fileId ? localMediaUrl(src) : null;
       if (local) {
         dom.classList.remove('is-loading');
@@ -167,7 +164,7 @@ export const Image = Node.create({
         return { dom, ...pictureNotes(dom, frame, node, getPos, editor) };
       }
       if (!node.attrs.fileId && src) {
-        // pictures from the web are only fetched when asked, opening a page never contacts anyone
+        // pictures from the web are never fetched; the box only offers to open the address
         dom.classList.remove('is-loading');
         const remote = /^https:\/\//i.test(src);
         const box = document.createElement('div');
@@ -178,16 +175,15 @@ export const Image = Node.create({
           : t('editor.imageNotFound', { src });
         box.append(label);
         if (remote) {
-          const load = document.createElement('button');
-          load.type = 'button';
-          load.className = 'button small';
-          load.textContent = t('editor.loadImage');
-          load.addEventListener('click', (event) => {
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.className = 'button small';
+          open.textContent = t('editor.web.openInBrowser');
+          open.addEventListener('click', (event) => {
             event.preventDefault();
-            img.src = src;
-            box.remove();
+            openExternal(src);
           });
-          box.append(load);
+          box.append(open);
         }
         dom.prepend(box);
         return { dom, ...pictureNotes(dom, frame, node, getPos, editor) };
@@ -435,143 +431,6 @@ function pdfView(dom: HTMLElement, fileId: string, editable: boolean) {
   };
 }
 
-// a youtube video written as a picture, ![](https://www.youtube.com/watch?v=…), the way obsidian embeds one
-const YOUTUBE =
-  /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i;
-
-export function youtubeId(src: string): string | null {
-  return YOUTUBE.exec(src)?.[1] ?? null;
-}
-
-// like pictures from the web, the video only loads once asked, so opening a page never contacts anyone
-// a youtube video shows as its picture with a play button, and plays in the page when clicked. it is a
-// real link to the video, so a page exported to pdf keeps it clickable
-function youtubeEmbed(dom: HTMLElement, id: string): HTMLElement {
-  dom.className = 'image-block media-block media-youtube';
-  dom.replaceChildren();
-  const card = document.createElement('a');
-  card.className = 'youtube-card';
-  card.href = `https://www.youtube.com/watch?v=${id}`;
-  card.title = t('editor.playVideo');
-  card.setAttribute('aria-label', t('editor.videoFrom', { host: 'YouTube' }));
-  const thumb = document.createElement('img');
-  thumb.src = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-  thumb.alt = '';
-  thumb.draggable = false;
-  thumb.addEventListener('error', () => card.classList.add('no-thumbnail'));
-  const play = document.createElement('span');
-  play.className = 'youtube-play';
-  play.innerHTML =
-    '<svg viewBox="0 0 68 48" width="68" height="48" aria-hidden="true"><path d="M66.5 7.7a8.5 8.5 0 0 0-6-6C55.2.4 34 .4 34 .4s-21.2 0-26.5 1.3a8.5 8.5 0 0 0-6 6C.2 13 .2 24 .2 24s0 11 1.3 16.3a8.5 8.5 0 0 0 6 6c5.3 1.3 26.5 1.3 26.5 1.3s21.2 0 26.5-1.3a8.5 8.5 0 0 0 6-6c1.3-5.3 1.3-16.3 1.3-16.3s0-11-1.3-16.3z" fill="#f00"/><path d="M45 24 27 14v20" fill="#fff"/></svg>';
-  card.append(thumb, play);
-  card.addEventListener('click', (event) => {
-    event.preventDefault();
-    // ctrl or cmd click opens it on youtube instead
-    if (event.ctrlKey || event.metaKey) {
-      openExternal(card.href);
-      return;
-    }
-    const player = document.createElement('iframe');
-    loadFrame(player, `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`);
-    player.title = 'YouTube';
-    player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
-    player.allowFullscreen = true;
-    player.referrerPolicy = 'strict-origin-when-cross-origin';
-    dom.replaceChildren(player);
-  });
-  dom.append(card);
-  return dom;
-}
-
-// a frame of a website loads once the window has been told to let it in. the window stops every page that
-// isn't morrow, and on a mac it is asked about frames too, which left a video or a post a blank box there
-function loadFrame(frame: HTMLIFrameElement, src: string): void {
-  const go = () => {
-    frame.src = src;
-  };
-  if (desktop?.allowFrame) void desktop.allowFrame(src).then(go, go);
-  else go();
-}
-
-// a post on x, or twitter as it was, written as a picture, ![](https://x.com/name/status/…), the way obsidian
-// embeds one
-const POST =
-  /^https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/(?:\w{1,15}|i\/web|i)\/status(?:es)?\/(\d{1,20})/i;
-
-export function postId(src: string): string | null {
-  return POST.exec(src)?.[1] ?? null;
-}
-
-// a post shows as a link to it, and loads from x by itself unless web content waits to be asked for in Settings.
-// x's own embed tells the page how tall the post is, so the frame fits it
-function postEmbed(dom: HTMLElement, src: string, id: string): HTMLElement {
-  dom.className = 'image-block media-block media-post';
-  dom.replaceChildren();
-  const card = document.createElement('a');
-  card.className = 'post-card';
-  card.href = src;
-  card.setAttribute('aria-label', t('editor.postOnX'));
-  const label = document.createElement('span');
-  label.className = 'post-card-label';
-  label.textContent = t('editor.postOnX');
-  const link = document.createElement('span');
-  link.className = 'post-card-link';
-  link.textContent = src.replace(/^https?:\/\//i, '');
-  const load = document.createElement('span');
-  load.className = 'button small';
-  load.textContent = t('editor.showPost');
-  card.append(label, link, load);
-  const show = () => {
-    const dark = document.documentElement.dataset.theme === 'dark';
-    const frame = document.createElement('iframe');
-    frame.className = 'post-frame';
-    loadFrame(
-      frame,
-      `https://platform.twitter.com/embed/Tweet.html?id=${id}&dnt=true&theme=${dark ? 'dark' : 'light'}`,
-    );
-    frame.title = t('editor.postOnX');
-    frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    // the frame is made as tall as the post, as x's own widget does, so it never scrolls inside the page
-    frame.setAttribute('scrolling', 'no');
-    const resize = (message: MessageEvent) => {
-      if (!frame.isConnected) {
-        window.removeEventListener('message', resize);
-        return;
-      }
-      if (message.source !== frame.contentWindow || message.origin !== 'https://platform.twitter.com') return;
-      const data: unknown = typeof message.data === 'string' ? safeJson(message.data) : message.data;
-      const embed = (
-        data as { 'twttr.embed'?: { method?: string; params?: Array<{ height?: number }> } } | null
-      )?.['twttr.embed'];
-      const height = embed?.method === 'twttr.private.resize' ? embed.params?.[0]?.height : undefined;
-      if (typeof height === 'number' && height > 0) frame.style.height = `${Math.ceil(height)}px`;
-    };
-    window.addEventListener('message', resize);
-    dom.replaceChildren(frame);
-  };
-  card.addEventListener('click', (event) => {
-    event.preventDefault();
-    // ctrl or cmd click opens it on x instead
-    if (event.ctrlKey || event.metaKey) {
-      openExternal(src);
-      return;
-    }
-    show();
-  });
-  dom.append(card);
-  // shown straight away unless web content waits to be asked for in Settings
-  if (getPreferences().webContent) show();
-  return dom;
-}
-
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 // a picture, sound or video elsewhere on the computer, shown from where it is: a file:// address, a full path
 // or one relative to the page, like ../Videos/talk.mp4
 function localMediaUrl(src: string): string | null {
@@ -630,20 +489,56 @@ export function mediaNodes(files: FileMeta[]) {
   );
 }
 
+// Astra R5: rolling stored files back must never fail silently — the
+// delete error names the paths that remain in the vault, and the user
+// sees them instead of discovering orphans later
+async function rollbackStored(ids: string[]): Promise<void> {
+  try {
+    await getSession().deleteFiles(ids);
+  } catch (error) {
+    toast(`Stored files could not be removed: ${errorMessage(error)}`, { tone: 'error' });
+  }
+}
+
 // stores the files first and only then inserts blocks that point at them
-export async function insertFiles(editor: Editor, files: File[], at?: number): Promise<void> {
-  const stored = await storeFiles(files);
-  if (stored.length === 0 || editor.isDestroyed) return;
+export async function insertFiles(
+  editor: Editor,
+  files: File[],
+  at: number | undefined,
+  // S11: the owner page is named by the editor that received the
+  // files, never guessed from the app route — the Whoop shell sets
+  // no route, so its pasted attachments landed ownerless (plaintext
+  // beside an encrypted page's ciphertext). 1352: required, so a
+  // caller cannot forget it back into existence
+  pageId: string | null,
+): Promise<void> {
+  const stored = await storeFiles(files, pageId);
+  if (stored.length === 0) return;
+  // 1352 P1: storing is async — if the page locked (or the editor
+  // went read-only) meanwhile, do not dispatch into it; roll the
+  // stored files back like the destroyed-editor path
+  if (editor.isDestroyed || !editor.isEditable) {
+    // NO-GO 4: the editor went away while storing — roll back, no orphans
+    await rollbackStored(stored.map((file) => file.id));
+    return;
+  }
   const position = at ?? editor.state.selection.to;
-  // the empty line after the media takes the cursor, so typing never replaces the new block
-  editor
-    .chain()
-    .focus()
-    .insertContentAt(Math.min(position, editor.state.doc.content.size), [
-      ...mediaNodes(stored),
-      { type: 'paragraph' },
-    ])
-    .run();
+  try {
+    // the empty line after the media takes the cursor, so typing never replaces the new block
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(Math.min(position, editor.state.doc.content.size), [
+        ...mediaNodes(stored),
+        { type: 'paragraph' },
+      ])
+      .run();
+  } catch (error) {
+    // 4d: insertion threw — stored files would be orphans, roll back;
+    // Astra R5: both the insertion error and any cleanup failure show
+    await rollbackStored(stored.map((file) => file.id));
+    toast(`The files could not be inserted: ${errorMessage(error)}`, { tone: 'error' });
+  }
 }
 
 function filesFrom(data: DataTransfer | null): File[] {
@@ -660,12 +555,37 @@ export function pastedSrc(src: string): string {
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
 }
 
+// the candidate addresses in a srcset, in order. a candidate is an address with no spaces in it,
+// then its size, then a comma, so a comma inside the address itself (the usual cdn transform form)
+// is part of the address and only a comma after the size separates candidates
+function srcsetUrls(set: string | null): string[] {
+  if (!set) return [];
+  const urls: string[] = [];
+  let rest = set;
+  while (rest.trim()) {
+    rest = rest.replace(/^[\s,]+/, '');
+    const address = /^\S+/.exec(rest)?.[0] ?? '';
+    if (!address) break;
+    rest = rest.slice(address.length);
+    if (address.endsWith(',')) {
+      urls.push(address.replace(/,+$/, ''));
+      continue;
+    }
+    urls.push(address);
+    const separator = rest.indexOf(',');
+    rest = separator < 0 ? '' : rest.slice(separator + 1);
+  }
+  return urls;
+}
+
 // the address of a pasted picture. pages that load pictures as they scroll keep a tiny stand in as its src
-// and the real one in data-src, and a picture in several sizes may have only srcset, its first is taken
+// and the real one in data-src, and a picture in several sizes may have only srcset, its first is taken.
+// a src that cannot travel (a blob address, a bare relative path) or one held in the address itself
+// counts as the stand in whenever a lazy or srcset address stands behind it
 const LAZY_SOURCES = ['data-src', 'data-original', 'data-lazy-src', 'data-actualsrc'];
 export function pastedImageSrc(element: HTMLElement): string | null {
   const src = pastedSrc(element.getAttribute('src') ?? '');
-  const placeholder = !src || /^data:image\/(gif|svg)/i.test(src);
+  const placeholder = !PASTED_IMAGE.test(src) || /^data:image\//i.test(src);
   const lazy = LAZY_SOURCES.map((name) => pastedSrc(element.getAttribute(name) ?? '')).find((value) =>
     /^https?:\/\//i.test(value),
   );
@@ -676,23 +596,11 @@ export function pastedImageSrc(element: HTMLElement): string | null {
       .map((child) => child.getAttribute('srcset')),
   ];
   const fromSet = sets
-    .map((set) => pastedSrc(set?.split(',')[0]?.trim().split(/\s+/)[0] ?? ''))
+    .flatMap(srcsetUrls)
+    .map(pastedSrc)
     .find((value) => /^https?:\/\//i.test(value));
   const chosen = placeholder ? (lazy ?? fromSet ?? src) : src;
   return chosen && PASTED_IMAGE.test(chosen) ? chosen : null;
-}
-
-// notion shows pictures through an address of its own, notion.so/image/ with the picture's real address
-// inside it. the real one is tried first, the outer one only answers people signed in to notion
-export function innerImageUrl(src: string): string | null {
-  const found = /^https:\/\/(?:www\.)?notion\.so\/image\/([^?#]+)/i.exec(src);
-  if (!found) return null;
-  try {
-    const inner = decodeURIComponent(found[1]!);
-    return /^https?:\/\//i.test(inner) ? inner : null;
-  } catch {
-    return null;
-  }
 }
 
 // the bytes of a picture pasted by its address, or held in the address itself
@@ -700,6 +608,9 @@ async function pastedImage(src: string): Promise<File | null> {
   try {
     const inline = /^data:(image\/[\w.+-]+);base64,(.*)$/is.exec(src);
     if (inline) {
+      // S11: cap before decoding — a pasted data: image must not
+      // allocate unbounded memory ahead of the store cap
+      if (inline[2]!.length > Math.ceil((MAX_FILE_BYTES * 4) / 3) + 4) return null;
       const binary = atob(inline[2]!.replace(/\s+/g, ''));
       const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
       const type = inline[1]!.toLowerCase();
@@ -708,17 +619,12 @@ async function pastedImage(src: string): Promise<File | null> {
     if (src.startsWith('data:')) return null;
     if (/^file:/i.test(src)) {
       const bytes = await desktop?.readPastedPicture?.(src);
-      if (!bytes) return null;
+      // 1352 P1: same cap as data: — an oversized file: picture is
+      // refused, not stored (the native read itself is unbounded;
+      // capping there is queued)
+      if (!bytes || bytes.length > MAX_FILE_BYTES) return null;
       const name = decodeURIComponent(src.split(/[\\/]/).pop() ?? '') || 'image.png';
       return new File([bytes.slice().buffer as ArrayBuffer], name, { type: mimeType(name) });
-    }
-    const inner = innerImageUrl(src);
-    for (const address of inner ? [inner, src] : [src]) {
-      const fetched = desktop?.fetchImage ? await desktop.fetchImage(address).catch(() => null) : null;
-      if (!fetched) continue;
-      // named after the picture itself, not the address it came through
-      const name = decodeURIComponent(new URL(inner ?? address).pathname.split('/').pop() ?? '') || 'image';
-      return new File([fetched.data], name, { type: fetched.type });
     }
     return null;
   } catch {
@@ -726,13 +632,21 @@ async function pastedImage(src: string): Promise<File | null> {
   }
 }
 
-// pictures that came in by address are saved into the vault and pointed at there. one that cannot be
-// fetched stays as a link to the web, with its button to load it
-async function adoptPastedImages(editor: Editor, sources: string[]): Promise<void> {
+// pictures that came in by address are saved into the vault and pointed at there. a web address is
+// never fetched; it stays as a link, with its button to open it in the browser
+async function adoptPastedImages(
+  editor: Editor,
+  sources: string[],
+  pageId: string | null,
+): Promise<void> {
   for (const src of sources) {
     const file = await pastedImage(src);
-    const stored = file ? await storeFiles([file]) : [];
-    if (!stored[0] || editor.isDestroyed) continue;
+    const stored = file ? await storeFiles([file], pageId) : [];
+    if (!stored[0]) continue;
+    if (editor.isDestroyed || !editor.isEditable) {
+      await rollbackStored(stored.map((f) => f.id));
+      continue;
+    }
     const { tr } = editor.state;
     tr.doc.descendants((node, pos) => {
       if (node.type.name === 'image' && !node.attrs.fileId && node.attrs.src === src)
@@ -741,7 +655,7 @@ async function adoptPastedImages(editor: Editor, sources: string[]): Promise<voi
     if (tr.docChanged) editor.view.dispatch(tr);
   }
   // a picture that stayed as a data address would fill the page's markdown with it
-  if (editor.isDestroyed) return;
+  if (editor.isDestroyed || !editor.isEditable) return;
   const { tr } = editor.state;
   tr.doc.descendants((node, pos) => {
     if (node.type.name === 'image' && !node.attrs.fileId && String(node.attrs.src ?? '').startsWith('data:'))
@@ -847,7 +761,7 @@ function copyBlocks(view: EditorView, event: ClipboardEvent, cut: boolean): bool
 // held back while morrow asks the system for the file, and goes in as text if there is none
 const MEDIA_NAME =
   /^[^\\/:*?"<>|\n]+\.(png|jpe?g|gif|webp|bmp|svg|avif|mp3|wav|ogg|m4a|flac|mp4|webm|mov|m4v|pdf)$/i;
-function pasteCopiedFiles(editor: Editor, event: ClipboardEvent): boolean {
+function pasteCopiedFiles(editor: Editor, event: ClipboardEvent, pageId: string | null): boolean {
   const data = event.clipboardData;
   const text = data?.getData('text/plain').trim() ?? '';
   const names = text.split(/\r?\n/).filter(Boolean);
@@ -860,16 +774,20 @@ function pasteCopiedFiles(editor: Editor, event: ClipboardEvent): boolean {
     .catch(() => [])
     .then((copied) => {
       if (editor.isDestroyed) return;
-      if (copied.length) void insertFiles(editor, copied, at);
+      if (copied.length) void insertFiles(editor, copied, at, pageId);
       else editor.chain().focus().insertContent(text).run();
     });
   return true;
 }
 
-export const FileDrop = Extension.create({
+export const FileDrop = Extension.create<{ pageId?: string | null }>({
   name: 'fileDrop',
+  addOptions() {
+    return { pageId: null };
+  },
   addProseMirrorPlugins() {
     const editor = this.editor;
+    const pageId = this.options.pageId ?? null;
     return [
       new Plugin({
         key: new PluginKey('fileDrop'),
@@ -877,7 +795,7 @@ export const FileDrop = Extension.create({
           // pictures in what was pasted are saved once the paste is in
           transformPasted(slice: Slice) {
             const sources = pastedSources(slice);
-            if (sources.length) setTimeout(() => void adoptPastedImages(editor, sources), 0);
+            if (sources.length) setTimeout(() => void adoptPastedImages(editor, sources, pageId), 0);
             return slice;
           },
           handleDOMEvents: {
@@ -886,13 +804,13 @@ export const FileDrop = Extension.create({
           },
           handlePaste(_view: EditorView, event: ClipboardEvent) {
             const files = filesFrom(event.clipboardData);
-            if (files.length === 0) return pasteCopiedFiles(editor, event);
+            if (files.length === 0) return pasteCopiedFiles(editor, event, pageId);
             // words and pictures copied together come as html, files alongside it are only copies of the pictures
             const html = event.clipboardData?.getData('text/html') ?? '';
             if (html && new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim())
               return false;
             event.preventDefault();
-            void insertFiles(editor, files);
+            void insertFiles(editor, files, undefined, pageId);
             return true;
           },
           handleDrop(view: EditorView, event: DragEvent, _slice, moved: boolean) {
@@ -900,7 +818,7 @@ export const FileDrop = Extension.create({
             if (moved || files.length === 0) return false;
             event.preventDefault();
             const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
-            void insertFiles(editor, files, position);
+            void insertFiles(editor, files, position, pageId);
             return true;
           },
         },

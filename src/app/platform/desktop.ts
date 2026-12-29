@@ -1,4 +1,5 @@
 import { tauriBridge } from './tauri';
+import { gatedVaultApi } from './vaultGate';
 
 export interface CloudFolder {
   provider: string;
@@ -25,6 +26,8 @@ export interface DesktopVaultApi {
   apply(ops: unknown): Promise<unknown>;
   readText(path: string): Promise<string | null>;
   readBytes(path: string): Promise<Uint8Array | null>;
+  // patrol 1732 P2: bounded prefix read for stored-name headers
+  readBytesPrefix?(path: string, maxBytes: number): Promise<Uint8Array | null>;
   createFile(path: string, data: ArrayBuffer): Promise<void>;
   // writes over a file that is already there, such as a pdf highlighted in morrow
   replaceFile?(path: string, data: ArrayBuffer): Promise<void>;
@@ -166,6 +169,11 @@ export interface DesktopAssistantApi {
     system: string;
     tools: AssistantToolSpec[];
     options?: { webSearch?: boolean; reasoning?: boolean };
+    /** P0-1 (kimi26): classification verdict for everything in this
+     *  turn (history included); the native side re-checks it against
+     *  the endpoint it will actually call and refuses above-level
+     *  remote sends even if this layer is bypassed */
+    egress: { level: 'L0' | 'L1' | 'L2' | 'L3'; synthetic: boolean };
   }): Promise<AssistantTurnResult>;
   cancel(id: string): Promise<void>;
 }
@@ -202,154 +210,9 @@ export interface BackgroundSettings {
   quickCapture: boolean;
 }
 
-export interface AcpPresetConfig {
-  id: string;
-  displayName: string;
-  defaultCommand: string;
-  defaultArgs: string[];
-  enabled: boolean;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-}
-
-export interface AcpCustomAgentConfig {
-  id: string;
-  displayName: string;
-  enabled: boolean;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-}
-
-export interface AcpSettings {
-  defaultAgentId: string;
-  nodePath: string;
-  detectedNodePath: string | null;
-  wslMode: boolean;
-  presets: AcpPresetConfig[];
-  customAgents: AcpCustomAgentConfig[];
-  currentVaultPath: string | null;
-}
-
-export interface AcpConfigurePatch {
-  defaultAgentId?: string;
-  nodePath?: string;
-  wslMode?: boolean;
-  presets?: Array<{
-    id: string;
-    enabled?: boolean;
-    command?: string;
-    args?: string[];
-    env?: Record<string, string>;
-  }>;
-  customAgents?: AcpCustomAgentConfig[];
-}
-
-export interface AcpSessionMode {
-  id: string;
-  name: string;
-  description?: string;
-}
-
-export interface AcpSessionModel {
-  modelId: string;
-  name: string;
-  description?: string;
-}
-
-export interface AcpSlashCommand {
-  name: string;
-  description: string;
-  input?: { hint?: string } | null;
-}
-
-export type AcpPromptPart =
-  | { type: 'text'; text: string }
-  | { type: 'image'; data: string; mimeType: string }
-  | { type: 'audio'; data: string; mimeType: string }
-  | { type: 'resource_link'; uri: string; name: string; mimeType?: string; title?: string }
-  | { type: 'resource'; resource: { uri: string; text: string; mimeType?: string } };
-
-export interface AcpPermissionOption {
-  optionId: string;
-  name: string;
-  kind: string;
-}
-
-export type AcpStartSessionResult =
-  | {
-      ok: true;
-      agentSessionId: string;
-      cwd: string;
-      modes: AcpSessionMode[];
-      currentModeId: string | null;
-      models: AcpSessionModel[];
-      currentModelId: string | null;
-      agentName?: string;
-      agentVersion?: string;
-    }
-  | { ok: false; error: string };
-
-export type AcpEvent =
-  | { kind: 'sessionUpdate'; clientSessionId: string; update: Record<string, unknown> }
-  | {
-      kind: 'permissionRequest';
-      clientSessionId: string;
-      requestId: string;
-      toolCall: Record<string, unknown>;
-      options: AcpPermissionOption[];
-    }
-  | {
-      kind: 'terminalOutput';
-      clientSessionId: string;
-      terminalId: string;
-      output: string;
-      exited?: boolean;
-      exitCode?: number | null;
-    }
-  | { kind: 'debug'; clientSessionId: string; direction: 'in' | 'out' | 'stderr'; line: string }
-  | { kind: 'exit'; clientSessionId: string; code: number | null; message?: string };
-
-export interface DesktopAcpApi {
-  settings(): Promise<AcpSettings>;
-  configure(patch: AcpConfigurePatch): Promise<AcpSettings>;
-  detectNode(): Promise<string | null>;
-  pickDirectory(start?: string | null): Promise<string | null>;
-  startSession(request: {
-    clientSessionId: string;
-    agentId: string;
-    cwd?: string | null;
-    mcpEnabled?: boolean;
-    autoAllowPermissions?: boolean;
-    systemNotifications?: boolean;
-  }): Promise<AcpStartSessionResult>;
-  loadSession(request: {
-    clientSessionId: string;
-    agentId: string;
-    agentSessionId: string;
-    cwd?: string | null;
-    mcpEnabled?: boolean;
-    autoAllowPermissions?: boolean;
-    systemNotifications?: boolean;
-  }): Promise<AcpStartSessionResult>;
-  closeSession(clientSessionId: string): Promise<void>;
-  prompt(request: {
-    clientSessionId: string;
-    prompt: AcpPromptPart[];
-    autoAllowPermissions?: boolean;
-    systemNotifications?: boolean;
-  }): Promise<{ ok: true; stopReason: string } | { ok: false; error: string }>;
-  cancel(clientSessionId: string): Promise<void>;
-  setMode(clientSessionId: string, modeId: string): Promise<{ ok: boolean; error?: string }>;
-  setModel(clientSessionId: string, modelId: string): Promise<{ ok: boolean; error?: string }>;
-  respondPermission(requestId: string, optionId: string | null): Promise<void>;
-  onEvent(listener: (event: AcpEvent) => void): () => void;
-}
 
 export interface DesktopBridge {
   assistant?: DesktopAssistantApi;
-  acp?: DesktopAcpApi;
   updates?: DesktopUpdatesApi;
   mcp?: DesktopMcpApi;
   vault?: DesktopVaultApi;
@@ -380,8 +243,15 @@ export interface DesktopBridge {
   // a link or words another app shared with morrow on a phone, once
   takeShared?(): Promise<{ text: string | null; files: File[] }>;
   setSpellcheck?(enabled: boolean): void;
-  // an .ics calendar by its address, https or webcal
-  fetchCalendar?(url: string): Promise<string>;
+  // an .ics calendar by its address, https or webcal. Astra R3:
+  // maxBytes is a receiving-stage hard ceiling — a native fetcher
+  // must stream and stop past it, not buffer the whole body first.
+  // In this (Whoop/Tauri) build no fetcher is registered at all
+  // (src-tauri/src/lib.rs: calendar fetcher deliberately omitted,
+  // tauri.ts provides no fetchCalendar), so remote ICS is
+  // unreachable here; the ceiling binds any bridge that adds one,
+  // and calendars.ts re-checks received bytes regardless.
+  fetchCalendar?(url: string, maxBytes: number): Promise<string>;
   // a picture file another app put among the words it copied, by its file:// address
   readPastedPicture?(src: string): Promise<Uint8Array | null>;
   // the languages spelling is checked in: the ones picked, and the system's own for when none are
@@ -393,9 +263,6 @@ export interface DesktopBridge {
   spellCheck?(words: string[]): Promise<{ wrong: string[]; missing: string[] }>;
   spellSuggest?(word: string): Promise<string[]>;
   spellAdd?(word: string): Promise<void>;
-  fetchImage?(url: string): Promise<{ type: string; data: ArrayBuffer } | null>;
-  // the top of a web page, read for the title and description of a bookmark or a link mention
-  fetchPageHead?(url: string): Promise<string>;
   // opening with the computer, perhaps minimized, and the quick capture box from any app
   backgroundSettings?(): Promise<BackgroundSettings>;
   setBackgroundSettings?(settings: BackgroundSettings): Promise<void>;
@@ -403,10 +270,6 @@ export interface DesktopBridge {
   captureSubmit?(text: string): Promise<void>;
   hideCapture?(): Promise<void>;
   onCaptureText?(listener: (text: string) => void): () => void;
-  // lets a website load in a frame of the page, rather than opening in the browser
-  allowFrame?(url: string): Promise<boolean>;
-  // whether a website lets itself be shown in another page's frame, many refuse
-  frameAllowed?(url: string): Promise<boolean>;
   // a file made in the app, saved where the person picks. the webview has no downloads of its own
   saveFile?(
     name: string,
@@ -423,6 +286,10 @@ declare global {
 // the bridge morrow's native side gives the page, absent when running in a browser
 export const desktop: DesktopBridge | null =
   typeof window !== 'undefined' ? (window.morrow ?? tauriBridge()) : null;
+// patrol 1532 V1: every relative-path vault call in the app goes
+// through this one object, so the switch seal covers direct
+// callers (calendars, disclosure via the session bridge, …) too
+if (desktop?.vault) desktop.vault = gatedVaultApi(desktop.vault);
 if (desktop && typeof window !== 'undefined') window.morrow = desktop;
 
 // a file in the open vault, or a picture or video elsewhere on the computer, as an address the page can load.
@@ -560,8 +427,46 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+// S11: the disclosure label for an external open — scheme and host
+// only; path, query and mailto address/subject can carry case wording
+// and never enter the exported log
+export function externalLinkLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'mailto:'
+      ? 'external link (mailto)'
+      : `external link (${parsed.protocol}//${parsed.host})`;
+  } catch {
+    return 'external link';
+  }
+}
+
+// S11: an external link is egress — the full URL (which can carry
+// case wording in its path/query) leaves to the browser/mail client.
+// Confirm showing exactly what will open, record the intent in the
+// disclosure log, and only then open; a broken log opens nothing.
 export function openExternal(url: string): void {
   if (!/^(https?:|mailto:)/i.test(url)) return;
-  if (desktop) void desktop.openExternal(url);
-  else window.open(url, '_blank', 'noopener,noreferrer');
+  if (typeof window !== 'undefined' && !window.confirm(`Open this link outside Morrow?\n\n${url}`))
+    return;
+  // 1352r: popup blockers only honour window.open inside the click
+  // gesture, and the disclosure record is async — claim a blank tab
+  // now (no URL leaves yet) and navigate it only after the record
+  // lands; a refused record closes it. Desktop and mailto keep the
+  // direct path (no tab to claim).
+  const tab =
+    !desktop && /^https?:/i.test(url) && typeof window !== 'undefined'
+      ? window.open('', '_blank')
+      : null;
+  if (tab) tab.opener = null;
+  void (async () => {
+    const { recordedEgress } = await import('./recordedSave');
+    const opened = await recordedEgress(externalLinkLabel(url), async () => {
+      if (desktop) await desktop.openExternal(url);
+      else if (tab) tab.location.href = url;
+      else window.open(url, '_blank', 'noopener,noreferrer');
+      return true;
+    });
+    if (!opened) tab?.close();
+  })();
 }

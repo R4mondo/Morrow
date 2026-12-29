@@ -1,10 +1,13 @@
-import { parse, parseDocument, stringify } from 'yaml';
+import { isMap, parseDocument, stringify } from 'yaml';
 import { isRecord } from '../doc';
 
 // frontmatter keys morrow reads and writes, every other key is kept exactly as it was
 export const MANAGED_KEYS = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'cover']);
 const MAX_KEY_LENGTH = 200;
-const MAX_EXTRA_KEYS = 200;
+// wave17: generous for real frontmatter; past it a workspace load
+// reports the truncation instead of dropping keys silently, and an
+// edit command preserves unchanged values verbatim (see commands.ts)
+const MAX_EXTRA_KEYS = 2000;
 
 // the frontmatter key matching a property name, its exact spelling first, then ignoring case like obsidian
 export function findKey(data: Record<string, unknown>, name: string): string | undefined {
@@ -17,10 +20,17 @@ export function findKey(data: Record<string, unknown>, name: string): string | u
 export function normalizeExtra(raw: unknown): Record<string, unknown> {
   if (!isRecord(raw)) return {};
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
+  // wave6: classification/synthetic stamps are processed first so the
+  // key cap can never truncate an L3 stamp away in a backup
+  const entries = Object.entries(raw).sort(([a], [b]) => {
+    const rank = (k: string) => (['classification', 'synthetic'].includes(k.toLowerCase()) ? 0 : 1);
+    return rank(a) - rank(b);
+  });
+  for (const [key, value] of entries) {
     if (Object.keys(out).length >= MAX_EXTRA_KEYS) break;
     const clean = key.trim();
     if (!clean || clean !== key || key.length > MAX_KEY_LENGTH || MANAGED_KEYS.has(key)) continue;
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     const plain = plainValue(value, 0);
     if (plain !== undefined) out[key] = plain;
   }
@@ -39,6 +49,7 @@ function plainValue(value: unknown, depth: number): unknown {
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
       const plain = plainValue(item, depth + 1);
       if (plain !== undefined) out[key] = plain;
     }
@@ -126,6 +137,68 @@ export interface SplitFile {
   error: string | null;
 }
 
+/**
+ * S2: duplicate keys are last-wins in YAML (uniqueKeys:false keeps
+ * Obsidian files readable), which let `classification: L3` followed by
+ * `classification: L0` silently downgrade a page, and the same trick
+ * flip `synthetic: false` to true or drop an l3 tag. Security stamps
+ * therefore resolve fail-closed across every duplicate (any spelling):
+ * classification keeps the highest level (unparseable = L3), synthetic
+ * is true only when every duplicate says so, tags union, and a
+ * duplicated quarantine claim is dropped. Ordinary keys keep last-wins.
+ */
+function parseYaml(yaml: string): unknown {
+  const document = parseDocument(yaml, { uniqueKeys: false });
+  if (document.errors.length > 0) throw document.errors[0];
+  const data: unknown = document.toJS({ maxAliasCount: 100 });
+  if (!isRecord(data) || !isMap(document.contents)) return data;
+  const groups = new Map<string, unknown[]>();
+  for (const pair of document.contents.items) {
+    const key = (pair.key as { value?: unknown } | null)?.value;
+    if (typeof key !== 'string') continue;
+    const name = key.toLowerCase();
+    if (!['classification', 'synthetic', 'importedclassificationclaim', 'tags', 'tag'].includes(name))
+      continue;
+    const value = (pair.value as { toJSON?: () => unknown } | null)?.toJSON?.();
+    groups.set(name, [...(groups.get(name) ?? []), value]);
+  }
+  const dropKeys = (name: string) => {
+    for (const key of Object.keys(data)) if (key.toLowerCase() === name) delete data[key];
+  };
+  const classification = groups.get('classification');
+  if (classification && classification.length > 1) {
+    const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+    let highest = 'L0';
+    for (const value of classification)
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const level = String(item ?? '').trim().toUpperCase();
+        if (!level) continue;
+        if (!(level in rank)) highest = 'L3';
+        else if (rank[level]! > rank[highest]!) highest = level;
+      }
+    dropKeys('classification');
+    data.classification = highest;
+  }
+  const synthetic = groups.get('synthetic');
+  if (synthetic && synthetic.length > 1) {
+    const allTrue = synthetic.every(
+      (value) => value === true || String(value ?? '').trim().toLowerCase() === 'true',
+    );
+    dropKeys('synthetic');
+    data.synthetic = allTrue;
+  }
+  const claim = groups.get('importedclassificationclaim');
+  if (claim && claim.length > 1) dropKeys('importedclassificationclaim');
+  for (const name of ['tags', 'tag']) {
+    const values = groups.get(name);
+    if (!values || values.length < 2) continue;
+    const union = [...new Set(values.flatMap((value) => (Array.isArray(value) ? value : [value])))];
+    dropKeys(name);
+    data[name] = union;
+  }
+  return data;
+}
+
 const OPEN = /^---[ \t]*\r?\n/;
 const CLOSE = /\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
@@ -142,7 +215,7 @@ export function splitFrontmatter(text: string): SplitFile {
   const head = source.slice(0, source.length - body.length);
   if (!yaml.trim()) return { data: {}, head, yaml, body, error: null };
   try {
-    const data: unknown = parseSimple(yaml) ?? parse(yaml, { maxAliasCount: 100, uniqueKeys: false });
+    const data: unknown = parseSimple(yaml) ?? parseYaml(yaml);
     if (data === null || data === undefined) return { data: {}, head, yaml, body, error: null };
     if (!isRecord(data))
       return {
@@ -187,7 +260,11 @@ export function updateFrontmatter(
   try {
     const document = parseDocument(yaml, { uniqueKeys: false });
     if (document.errors.length > 0 || !document.contents) return null;
-    for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) document.delete(key);
+    // wave6: duplicate keys (uniqueKeys:false, last wins) — delete
+    // every pair, or a cleared synthetic/classification stamp
+    // resurrects from the surviving duplicate on reload
+    for (const key of Object.keys(before))
+      if (!Object.hasOwn(after, key)) while (document.delete(key)) { /* all pairs */ }
     for (const [key, value] of Object.entries(after)) {
       if (Object.hasOwn(before, key) && same(before[key], value)) continue;
       // a changed value keeps its quoting, except an empty one, whose quotes only meant empty

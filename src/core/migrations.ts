@@ -1,6 +1,6 @@
 import { normalizeAutomations } from './automations';
 import { isRecord, validateDoc } from './doc';
-import { normalizeExtra } from './vault/frontmatter';
+import { MANAGED_KEYS, normalizeExtra } from './vault/frontmatter';
 import {
   COLORS,
   MAX_ICON_LENGTH,
@@ -71,10 +71,12 @@ export function migrate(version: number, data: RawWorkspace): Result<RawWorkspac
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const RESERVED_ID = /^(?:__proto__|constructor|prototype)$/;
+const usableId = (id: string) => ID_PATTERN.test(id) && !RESERVED_ID.test(id);
 
 // fills safe defaults for missing optional fields, rejects records without a usable id
 export function normalizePage(raw: unknown): PageMeta | null {
-  if (!isRecord(raw) || typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) return null;
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !usableId(raw.id)) return null;
   const num = (value: unknown, fallback: number) =>
     typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   const updatedAt = num(raw.updatedAt, num(raw.createdAt, 0));
@@ -83,7 +85,7 @@ export function normalizePage(raw: unknown): PageMeta | null {
   return {
     id: raw.id,
     parentId:
-      typeof raw.parentId === 'string' && ID_PATTERN.test(raw.parentId) && raw.parentId !== raw.id
+      typeof raw.parentId === 'string' && usableId(raw.parentId) && raw.parentId !== raw.id
         ? raw.parentId
         : null,
     title:
@@ -112,7 +114,6 @@ export function normalizePage(raw: unknown): PageMeta | null {
   };
 }
 
-const MAX_NAME_LENGTH = 200;
 const FILTER_OPS = new Set<FilterOp>([
   'contains',
   'notContains',
@@ -126,8 +127,11 @@ const FILTER_OPS = new Set<FilterOp>([
   'unchecked',
 ]);
 
-const nameOf = (value: unknown, fallback: string) =>
-  typeof value === 'string' ? value.slice(0, MAX_NAME_LENGTH) : fallback;
+// wave18: names are not truncated — a prop name is the row's
+// frontmatter key and an option name is its written value, so cutting
+// either at 200 misaligns the file (and two names differing only past
+// the cut collide onto one key); rename inputs are uncapped
+const nameOf = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
 const validId = (value: unknown): value is string => typeof value === 'string' && ID_PATTERN.test(value);
 const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
 
@@ -161,10 +165,14 @@ function normalizeProp(raw: Record<string, unknown>): PropDef | null {
         name: nameOf(option.name, ''),
         color: COLORS.includes(option.color as ColorName) ? (option.color as ColorName) : 'gray',
       })),
-    ...(raw.type === 'formula' && typeof raw.formula === 'string'
-      ? { formula: raw.formula.slice(0, 2000) }
+    ...(raw.type === 'formula' && typeof raw.formula === 'string' ? { formula: raw.formula } : {}),
+    // wave77: display/max are number/formula presentation, gated
+    // like every other type-specific field — ungated, a number
+    // changed to text kept its progress bar in the schema (and in
+    // the vault file) and resurrected it on changing back
+    ...((raw.type === 'number' || raw.type === 'formula') && raw.display === 'bar'
+      ? { display: 'bar' as const }
       : {}),
-    ...(raw.display === 'bar' ? { display: 'bar' as const } : {}),
     ...(raw.wrap === true && raw.type === 'text' ? { wrap: true } : {}),
     ...(raw.type === 'relation' && validId(raw.relation) ? { relation: raw.relation as string } : {}),
     ...(raw.type === 'relation' && validId(raw.relation) && validId(raw.backProp)
@@ -172,9 +180,14 @@ function normalizeProp(raw: Record<string, unknown>): PropDef | null {
       : {}),
     ...(raw.type === 'formula' && raw.notify === true ? { notify: true } : {}),
     ...(raw.type === 'formula' && typeof raw.notifyWhen === 'string' && raw.notifyWhen.trim()
-      ? { notifyWhen: raw.notifyWhen.slice(0, 100) }
+      ? { notifyWhen: raw.notifyWhen }
       : {}),
-    ...(typeof raw.max === 'number' && Number.isFinite(raw.max) && raw.max > 0 ? { max: raw.max } : {}),
+    ...((raw.type === 'number' || raw.type === 'formula') &&
+    typeof raw.max === 'number' &&
+    Number.isFinite(raw.max) &&
+    raw.max > 0
+      ? { max: raw.max }
+      : {}),
   };
 }
 
@@ -220,23 +233,23 @@ function normalizeView(raw: Record<string, unknown>): ViewDef | null {
       : {}),
     ...(Array.isArray(raw.columns)
       ? {
-          columns: raw.columns
-            .filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 64)
-            .slice(0, 200),
+          columns: raw.columns.filter(
+            (key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 64,
+          ),
         }
       : {}),
   };
 }
 
 function normalizeWidgets(raw: unknown[]): Widget[] {
-  return raw.slice(0, 40).flatMap((item) => {
+  return raw.flatMap((item) => {
     if (!isRecord(item) || !validId(item.id) || !WIDGET_KINDS.includes(item.kind as WidgetKind)) return [];
     return [
       {
         id: item.id,
         kind: item.kind as WidgetKind,
         prop: typeof item.prop === 'string' && item.prop.length <= 64 ? item.prop : null,
-        ...(typeof item.title === 'string' && item.title.trim() ? { title: item.title.slice(0, 80) } : {}),
+        ...(typeof item.title === 'string' && item.title.trim() ? { title: item.title } : {}),
         ...(item.wide === true ? { wide: true } : {}),
       },
     ];
@@ -246,9 +259,7 @@ function normalizeWidgets(raw: unknown[]): Widget[] {
 function groupSettings(raw: Record<string, unknown>): Partial<ViewDef> {
   const keys = (value: unknown) =>
     Array.isArray(value)
-      ? value
-          .filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 64)
-          .slice(0, 200)
+      ? value.filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 64)
       : [];
   const out: Partial<ViewDef> = {};
   if (keys(raw.groupOrder).length) out.groupOrder = keys(raw.groupOrder);
@@ -262,9 +273,9 @@ function groupSettings(raw: Record<string, unknown>): Partial<ViewDef> {
 function normalizeTotals(raw: Record<string, unknown>): { totals?: Record<string, string> } {
   const known = new Set<string>(TOTALS);
   const totals = Object.fromEntries(
-    Object.entries(raw)
-      .filter(([key, value]) => key.length <= 64 && typeof value === 'string' && known.has(value))
-      .slice(0, 200),
+    Object.entries(raw).filter(
+      ([key, value]) => key.length <= 64 && typeof value === 'string' && known.has(value),
+    ),
   ) as Record<string, string>;
   return Object.keys(totals).length ? { totals } : {};
 }
@@ -274,7 +285,7 @@ export const MAX_COLUMN_WIDTH = 1200;
 
 function normalizeWidths(raw: Record<string, unknown>): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(raw).slice(0, 200)) {
+  for (const [key, value] of Object.entries(raw)) {
     if (key.length > 64 || typeof value !== 'number' || !Number.isFinite(value)) continue;
     out[key] = Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, value)));
   }
@@ -283,16 +294,30 @@ function normalizeWidths(raw: Record<string, unknown>): Record<string, number> {
 
 export function normalizeDatabase(raw: unknown): DatabaseDef | null {
   if (!isRecord(raw)) return null;
+  const properties = records(raw.properties).flatMap((prop) => normalizeProp(prop) ?? []);
+  // 0612 P0-1: a synced/handwritten schema could carry classification/
+  // synthetic (or another managed) columns; write-back put the column
+  // value into frontmatter over the row's own stamp. Rename like
+  // databaseFromTable does, so values stay addressable, stamps stay.
+  const taken = new Set(properties.map((prop) => prop.name.toLowerCase()));
+  for (const prop of properties) {
+    const key = prop.name.trim().toLowerCase();
+    if (!MANAGED_KEYS.has(prop.name.trim()) && key !== 'aliases' && key !== 'classification' && key !== 'synthetic')
+      continue;
+    taken.delete(key);
+    let name = `${prop.name.trim() || 'Column'} 2`;
+    for (let n = 3; taken.has(name.toLowerCase()); n++) name = `${prop.name.trim() || 'Column'} ${n}`;
+    prop.name = name;
+    taken.add(name.toLowerCase());
+  }
   return {
-    properties: records(raw.properties).flatMap((prop) => normalizeProp(prop) ?? []),
+    properties,
     views: records(raw.views).flatMap((view) => normalizeView(view) ?? []),
     ...(Array.isArray(raw.automations) && raw.automations.length
       ? { automations: normalizeAutomations(raw.automations) }
       : {}),
     ...(raw.uniqueNames === true ? { uniqueNames: true } : {}),
-    ...(typeof raw.titleName === 'string' && raw.titleName.trim()
-      ? { titleName: raw.titleName.trim().slice(0, 200) }
-      : {}),
+    ...(typeof raw.titleName === 'string' && raw.titleName.trim() ? { titleName: raw.titleName.trim() } : {}),
   };
 }
 
@@ -311,8 +336,28 @@ export function readWorkspace(version: number, raw: RawWorkspace): Result<Loaded
       problems.push('A page record could not be read and was skipped.');
       continue;
     }
-    if (seen.has(page.id)) continue;
+    if (seen.has(page.id)) {
+      // wave11: a second page under one id is a different page being
+      // dropped, not a no-op — report it instead of silently keeping
+      // whichever came first
+      problems.push('A duplicate page id was skipped; only the first copy was kept.');
+      continue;
+    }
     seen.add(page.id);
+    // wave17: extra keys normalize could not keep (past the cap, or
+    // not plain values) are reported, never silently dropped
+    const rawExtra = isRecord(record) ? record.extra : null;
+    if (
+      isRecord(rawExtra) &&
+      Object.keys(page.extra).length <
+        Object.keys(rawExtra).filter(
+          (key) =>
+            !MANAGED_KEYS.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype',
+        ).length
+    )
+      problems.push(
+        `Some properties of "${page.title || 'Untitled'}" could not be kept: too many, or values that are not plain data.`,
+      );
     pages.push(page);
     const doc = migrated.value.docs[page.id];
     if (doc === undefined) continue;

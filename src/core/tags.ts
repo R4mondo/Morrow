@@ -4,6 +4,7 @@ import { AUTO_COLORS } from './model';
 import type { ColorName, DocNode, PageId, PageMeta, WorkspaceState } from './model';
 import { activePages } from './tree';
 import { normalizeTag } from './vault/frontmatter';
+import { plainText } from '../shell/trackchanges';
 
 const INLINE_TAG = /(?:^|[\s(])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
 
@@ -18,7 +19,9 @@ export function inlineTags(doc: DocNode | undefined): string[] {
     if (node.type === 'codeBlock' || node.type === 'rawBlock') return false;
     if (node.type !== 'text' || !node.text || parent?.type === 'codeBlock') return;
     if (node.marks?.some((mark) => mark.type === 'code' || mark.type === 'link')) return;
-    for (const match of node.text.matchAll(INLINE_TAG)) {
+    // S7 (0432 D2d): a #tag inside deleted revision wording is not
+    // a tag — aggregate/search read the final view like body text
+    for (const match of plainText(node.text).matchAll(INLINE_TAG)) {
       const tag = normalizeTag(match[1]!);
       if (tag) tags.add(tag);
     }
@@ -44,9 +47,14 @@ export interface TagSummary {
   pages: PageId[];
 }
 
-export function collectTags(state: WorkspaceState): TagSummary[] {
+// wave48: encrypted and unreadable pages stay out of the tag
+// aggregation, as in tasks/cards — inline tags of a retained or
+// unlocked-encrypted doc otherwise aggregate into Tags/Sidebar and
+// out over MCP list_tags
+export function collectTags(state: WorkspaceState, unreadable: ReadonlySet<PageId> = new Set()): TagSummary[] {
   const byTag = new Map<string, { tag: string; pages: Set<PageId> }>();
   for (const page of activePages(state.pages)) {
+    if (page.encrypted || unreadable.has(page.id)) continue;
     for (const tag of tagsOf(page, state.docs[page.id])) {
       const key = tag.toLowerCase();
       const entry = byTag.get(key) ?? { tag, pages: new Set<PageId>() };
@@ -59,17 +67,24 @@ export function collectTags(state: WorkspaceState): TagSummary[] {
     .sort((a, b) => a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }));
 }
 
-export function pagesWithTag(state: WorkspaceState, wanted: string): PageMeta[] {
+export function pagesWithTag(
+  state: WorkspaceState,
+  wanted: string,
+  unreadable: ReadonlySet<PageId> = new Set(),
+): PageMeta[] {
   return activePages(state.pages)
+    .filter((page) => !page.encrypted && !unreadable.has(page.id))
     .filter((page) => tagsOf(page, state.docs[page.id]).some((tag) => tagMatches(tag, wanted)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 // every tag keeps the same colour everywhere, picked from its name
 // colours picked for tags and options, by their name in small letters. the rest get one from their name
-let picked: Record<string, ColorName> = {};
+// no prototype: a tag or option can be named constructor, toString or __proto__,
+// and those names are data here, not members inherited from Object.prototype
+let picked: Record<string, ColorName> = Object.create(null) as Record<string, ColorName>;
 export function setPickedTagColors(colors: Record<string, ColorName>): void {
-  picked = colors;
+  picked = Object.assign(Object.create(null) as Record<string, ColorName>, colors);
 }
 
 export function tagColor(tag: string): ColorName {

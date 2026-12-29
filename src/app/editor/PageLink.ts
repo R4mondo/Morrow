@@ -176,12 +176,28 @@ export const PageLink = Node.create<PageLinkOptions>({
         }
         dom.href = id ? `#/page/${id}` : '#';
         dom.dataset.pageId = id ?? '';
+        // patrol 1712: the stored id, resolved or not, so the print
+        // scrub can judge a trashed id-only link whose label is the
+        // stored title. pageId stays resolved-only (tab clicks).
+        const storedId = typeof current.attrs.id === 'string' ? current.attrs.id : '';
+        if (storedId) dom.dataset.linkId = storedId;
+        else delete dom.dataset.linkId;
+        // patrol 1652: print scrub keeps author alias, masks labels
+        if (alias) dom.dataset.alias = '1';
+        else delete dom.dataset.alias;
         const unresolved = id === null && target() !== '';
         dom.classList.toggle('is-unresolved', unresolved);
         dom.classList.toggle('is-missing', id === null && !unresolved);
         dom.classList.toggle('is-embed', current.attrs.embed === true);
+        if (id === null && !editor.isEditable) {
+          dom.setAttribute('aria-disabled', 'true');
+        } else {
+          dom.removeAttribute('aria-disabled');
+        }
         dom.title = unresolved
-          ? t('editor.linkCreate', { target: target() })
+          ? editor.isEditable
+            ? t('editor.linkCreate', { target: target() })
+            : `${target()} — not in this case vault (read-only)`
           : title === null
             ? t('editor.linkTrashed')
             : t('database.openTitle', { title });
@@ -233,7 +249,7 @@ export const PageLink = Node.create<PageLinkOptions>({
           this.options.open(id, typeof current.attrs.anchor === 'string' ? current.attrs.anchor : null);
           return;
         }
-        if (!target()) return;
+        if (!target() || !editor.isEditable) return;
         const created = this.options.createFromTarget(target());
         if (!created) return;
         const pos = typeof getPos === 'function' ? getPos() : undefined;

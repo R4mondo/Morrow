@@ -3,10 +3,10 @@ import { pastedKind } from './PasteMenu';
 
 describe('pasting a link', () => {
   it('knows what a pasted address could be', () => {
-    expect(pastedKind('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('youtube');
-    expect(pastedKind('https://youtu.be/dQw4w9WgXcQ')).toBe('youtube');
-    expect(pastedKind('https://x.com/someone/status/1234567890123456789')).toBe('post');
-    expect(pastedKind('https://twitter.com/someone/status/20?s=20')).toBe('post');
+    expect(pastedKind('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('link');
+    expect(pastedKind('https://youtu.be/dQw4w9WgXcQ')).toBe('link');
+    expect(pastedKind('https://x.com/someone/status/1234567890123456789')).toBe('link');
+    expect(pastedKind('https://twitter.com/someone/status/20?s=20')).toBe('link');
     expect(pastedKind('https://x.com/someone')).toBe('link');
     expect(pastedKind('https://example.org/cat.png')).toBe('picture');
     expect(pastedKind('https://example.org/about')).toBe('link');
@@ -27,11 +27,8 @@ describe('paths copied on windows', () => {
 });
 
 describe('pictures pasted from other apps', () => {
-  it('finds the picture inside the address notion shows it through', async () => {
-    const { innerImageUrl, pastedSrc } = await import('./Media');
-    const inner = 'https://prod-files.example.com/space/file/photo.png';
-    expect(innerImageUrl(`https://www.notion.so/image/${encodeURIComponent(inner)}?table=block&id=1`)).toBe(inner);
-    expect(innerImageUrl('https://example.org/image.png')).toBeNull();
+  it('makes a pasted picture address whole', async () => {
+    const { pastedSrc } = await import('./Media');
     // //host/path, the way a web page often writes a picture's address
     expect(pastedSrc('//cdn.example.org/a.png')).toBe('https://cdn.example.org/a.png');
   });

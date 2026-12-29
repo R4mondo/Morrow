@@ -30,8 +30,19 @@ function checklistFrom(schema: Schema, list: PMNode): PMNode | null {
   for (let index = 0; index < list.childCount; index++) {
     const item = list.child(index);
     const first = item.firstChild;
-    const match = first?.isTextblock ? TASK_PREFIX.exec(first.textContent) : null;
-    if (!first || !match) return null;
+    if (!first || first.type.name !== 'paragraph') return null;
+    // only a checkbox written in plain text at the very start counts.
+    // textContent skips inline atoms such as page links, so matching
+    // against it lets a link before or inside the checkbox shift the
+    // cut below and be deleted by the conversion
+    let leading = '';
+    for (let at = 0; at < first.childCount; at++) {
+      const child = first.child(at);
+      if (!child.isText) break;
+      leading += child.text ?? '';
+    }
+    const match = TASK_PREFIX.exec(leading);
+    if (!match) return null;
     const line = first.cut(match[0].length);
     const rest: PMNode[] = [line];
     item.forEach((child, _offset, at) => {

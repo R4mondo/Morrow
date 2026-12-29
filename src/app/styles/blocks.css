@@ -391,20 +391,13 @@
 .pdf-note-popup[hidden] {
   display: none;
 }
-/* a post on x has its own card and frame, without the box around other players */
-.media-block.media-post {
-  border: 0;
-  border-radius: 0;
-  background: none;
-}
 .media-block .file-block.is-compact {
   border: 0;
   border-radius: 0;
   margin: 0;
 }
 .media-block.is-missing audio,
-.media-block.is-missing video,
-.media-block.is-missing iframe {
+.media-block.is-missing video {
   display: none;
 }
 
@@ -993,68 +986,7 @@ html.is-printing body {
   margin: 0;
 }
 
-/* a youtube video before it plays: its picture with the play button over it, a link to the video */
-.youtube-card {
-  position: relative;
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-subtle, #000);
-}
-.youtube-card img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.youtube-card .youtube-play {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  opacity: 0.9;
-  transition: opacity 120ms;
-}
-.youtube-card:hover .youtube-play {
-  opacity: 1;
-}
-.youtube-card.no-thumbnail img {
-  visibility: hidden;
-}
 
-/* a post on x before it is shown: where it is and a button, then x's own frame as tall as the post */
-.post-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  max-width: 550px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  color: inherit;
-  text-decoration: none;
-}
-.post-card:hover {
-  background: var(--hover);
-}
-.post-card-label {
-  font-weight: 600;
-}
-.post-card-link {
-  color: var(--text-muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.post-frame {
-  display: block;
-  width: 100%;
-  max-width: 550px;
-  height: 500px;
-  border: 0;
-}
 
 /* a text property that wraps shows all its lines and grows as more are typed */
 .prop-input.prop-wrap {
@@ -1254,7 +1186,7 @@ html.is-printing body {
   min-width: 0;
 }
 
-/* a website shown in the page, loaded only when asked */
+/* a website link card; the site itself is never loaded in the page */
 .web-embed {
   position: relative;
   margin: 8px 0;
@@ -1284,25 +1216,6 @@ html.is-printing body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.web-embed-body {
-  display: grid;
-  place-items: center;
-  background: var(--hover);
-}
-.web-embed-body iframe {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #fff;
-}
-.web-embed-grip {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 8px;
-  cursor: ns-resize;
 }
 
 /* a link as a card with its page's title and description. it is a link, without a link's underline */
@@ -1425,27 +1338,6 @@ html.is-printing body {
   object-fit: contain;
 }
 /* a website that won't be shown in another page: what it is and a button to open it in the browser */
-.web-embed-refused {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 8px;
-  height: 100%;
-  padding: 20px 24px;
-  box-sizing: border-box;
-}
-.web-embed-refused-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-}
-.web-embed-refused-text {
-  max-width: 560px;
-  color: var(--text-muted);
-  font-size: 13px;
-}
 
 /* a synced block whose block was deleted in its own page */
 .prose .page-embed-gone {

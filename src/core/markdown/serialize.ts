@@ -9,7 +9,35 @@ export interface SerializeOptions {
   linkTarget?: (id: PageId) => string | null;
   // relative path an exported file is written to, null when it is not exported
   filePath?: (fileId: string) => string | null;
+  // export/share serialisation (patrol 2026-12-21 B2/B5): raw HTML is
+  // fenced inert, embeds/links/images keep only safe schemes, and a
+  // link whose target title is concealed does not fall back to the
+  // stored label. Vault writing leaves this off for round-trip fidelity.
+  safeExport?: boolean;
 }
+
+// scheme allowlist for exported markdown, case/whitespace/control-proof
+export function safeExportHref(href: string): boolean {
+  // decode entities and drop embedded tabs/newlines before judging,
+  // so java\tscript: and &#106;avascript: cannot slip past as relative
+  const decoded = href
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(Math.min(0x10ffff, parseInt(hex, 16))))
+    .replace(/&#(\d+);?/g, (_, dec: string) => String.fromCodePoint(Math.min(0x10ffff, Number(dec))))
+    // named entities a renderer may revive into scheme punctuation
+    .replace(/&colon;/gi, ':')
+    .replace(/&(tab|newline);/gi, '\t');
+  // eslint-disable-next-line no-control-regex -- stripping controls is the point
+  const cleaned = decoded.replace(/[\u0000-\u0020]+/g, '');
+  // bare local absolute paths leak the filesystem layout like
+  // file:// — denied by shape (/, \, ~/, drive letter), not by a
+  // directory name list that misses /root and backslash variants
+  if (/^[\\/~]/.test(cleaned) || /^[a-z]:[\\/]/i.test(cleaned)) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1]?.toLowerCase();
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme);
+}
+
+// attribute text that must not break markdown structure on export
+const inertAttr = (value: string): string => value.replace(/[<>()[\]\n\r`]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'underline', 'highlight', 'textColor'];
 const hexOf = (palette: Record<ColorName, string>, mark: DocMark) =>
@@ -97,7 +125,7 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     case 'bulletList':
       return listItems(node, () => '- ', options);
     case 'orderedList': {
-      const start = typeof node.attrs?.start === 'number' ? Math.max(0, Math.floor(node.attrs.start)) : 1;
+      const start = listStart(node.attrs?.start);
       return listItems(node, (index) => `${start + index}. `, options);
     }
     case 'taskList':
@@ -105,20 +133,42 @@ function block(node: DocNode, options: SerializeOptions): string | null {
     case 'codeBlock': {
       const code = (node.content ?? []).map((child) => child.text ?? '').join('');
       const fence = '`'.repeat(Math.max(3, longestRun(code, '`') + 1));
-      const language = typeof node.attrs?.language === 'string' ? node.attrs.language : '';
+      const rawLanguage = typeof node.attrs?.language === 'string' ? node.attrs.language : '';
+      const language = options.safeExport && !/^[a-zA-Z0-9+#-]+$/.test(rawLanguage) ? '' : rawLanguage;
       return `${fence}${language}\n${code}\n${fence}`;
     }
-    case 'blockMath':
-      return `$$\n${String(node.attrs?.latex ?? '').trim()}\n$$`;
-    case 'rawBlock':
-      return String(node.attrs?.text ?? '');
+    case 'blockMath': {
+      const latex = String(node.attrs?.latex ?? '').trim();
+      if (!options.safeExport) return `$$\n${latex}\n$$`;
+      const safe = latex.replace(/</g, '&lt;');
+      // D3: a $ inside closes the fence early and the rest becomes
+      // live markdown (tracking images, javascript: links) in any
+      // renderer; such a formula degrades to a code fence, inert
+      // everywhere, instead of trusting math parsing to contain it
+      if (!safe.includes('$')) return `$$\n${safe}\n$$`;
+      const fence = '`'.repeat(Math.max(3, longestRun(safe, '`') + 1));
+      return `${fence}math\n${safe}\n${fence}`;
+    }
+    case 'rawBlock': {
+      const raw = String(node.attrs?.text ?? '');
+      if (!options.safeExport) return raw;
+      // active content travels inert: fenced, never live markup
+      const fence = '`'.repeat(Math.max(3, longestRun(raw, '`') + 1));
+      return `${fence}html\n${raw.replace(/</g, '&lt;')}\n${fence}`;
+    }
     case 'horizontalRule':
       return '---';
     case 'webEmbed': {
-      // the way obsidian shows a website in a note
-      const src = String(node.attrs?.src ?? '').replace(/"/g, '%22');
+      // the way obsidian shows a website in a note; on export only
+      // https embeds stay frames, anything else degrades to a link
+      const rawSrc = String(node.attrs?.src ?? '');
+      if (options.safeExport && !/^https:/i.test(rawSrc.trim()))
+        return safeExportHref(rawSrc)
+          ? `[${escapeText(rawSrc)}](${formatHref(rawSrc.trim())})`
+          : '*[embedded page omitted on export]*';
+      const src = rawSrc.replace(/"/g, '%22');
       const height = Number(node.attrs?.height);
-      return `<iframe src="${src}"${Number.isFinite(height) && height > 0 ? ` height="${Math.round(height)}"` : ''}></iframe>`;
+      return `<iframe src="${src}"${Number.isFinite(height) && height > 0 ? ` height="${Math.min(10_000, Math.round(height))}"` : ''}></iframe>`;
     }
     case 'bookmark': {
       // a link on a line of its own, its description kept in the comment above so it shows without going
@@ -127,48 +177,70 @@ function block(node: DocNode, options: SerializeOptions): string | null {
         .replace(/\s+/g, ' ')
         .replace(/-{2,}/g, '-')
         .trim();
+      const href = String(node.attrs?.href ?? '');
       const title =
-        escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) || String(node.attrs?.href ?? '');
-      return `${BOOKMARK_COMMENT(description)}\n[${title}](${formatHref(String(node.attrs?.href ?? ''))})`;
+        escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) ||
+        (options.safeExport && !safeExportHref(href) ? 'link' : href);
+      if (options.safeExport && !safeExportHref(href)) return `${BOOKMARK_COMMENT(description)}\n${title}`;
+      return `${BOOKMARK_COMMENT(description)}\n[${title}](${formatHref(href)})`;
     }
     case 'table':
       return table(node, options);
     case 'image': {
-      const alt = String(node.attrs?.alt ?? '').replace(/[[\]]/g, '');
+      // patrol 1652 (export uncertain): alt rides inside ![...](src)
+      // — brackets were stripped but raw HTML / newlines in alt are
+      // live in some renderers' alt parsing; safe export makes the
+      // whole alt inert attribute text
+      const rawAlt = String(node.attrs?.alt ?? '').replace(/[[\]]/g, '');
+      const alt = options.safeExport ? inertAttr(rawAlt) : rawAlt;
       const target =
         typeof node.attrs?.fileId === 'string' ? options.filePath?.(node.attrs.fileId) : undefined;
-      const src = target ?? (typeof node.attrs?.src === 'string' ? node.attrs.src : null);
+      const rawSrc = target ?? (typeof node.attrs?.src === 'string' ? node.attrs.src : null);
+      const src =
+        rawSrc && options.safeExport && !target && !safeExportHref(rawSrc) ? null : rawSrc;
       // a resized picture keeps its width the way obsidian writes it, ![alt|300](path)
       const width = imageWidth(node.attrs?.width);
       const label = width ? `${alt}|${width}` : alt;
       // the caption is the picture's title, which other markdown apps show too
-      const caption = String(node.attrs?.caption ?? '')
+      const rawCaption = String(node.attrs?.caption ?? '')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/["\\]/g, '\\$&');
+      const caption = options.safeExport ? inertAttr(rawCaption) : rawCaption;
       return src
-        ? `![${label}](${formatHref(src)}${caption ? ` "${caption}"` : ''})`
+        ? `![${label}](${target ? formatFileHref(src) : formatHref(src)}${caption ? ` "${caption}"` : ''})`
         : `*[image${alt ? `: ${alt}` : ''}]*`;
     }
     case 'fileAttachment': {
       const name = escapeText(String(node.attrs?.name ?? 'file'));
       const target = options.filePath?.(String(node.attrs?.fileId ?? ''));
-      return target ? `[${name}](${formatHref(target)})` : `*[attachment: ${name}]*`;
+      return target ? `[${name}](${formatFileHref(target)})` : `*[attachment: ${name}]*`;
     }
     case 'callout': {
-      const kind =
+      const rawKind =
         typeof node.attrs?.kind === 'string' && node.attrs.kind
           ? node.attrs.kind
           : String(node.attrs?.tone ?? 'note');
+      const kind = options.safeExport ? inertAttr(rawKind) || 'note' : rawKind;
       const fold = node.attrs?.fold === '+' || node.attrs?.fold === '-' ? node.attrs.fold : '';
       // a picked icon, or none, goes in obsidian's metadata after the type, [!note|icon:🔥]
-      const icon = calloutIcon(node.attrs?.icon);
+      const rawIcon = calloutIcon(node.attrs?.icon);
+      // D3: the icon rides inside [!kind|icon:...] — markup there is
+      // live in the exported file. An icon is an emoji or 'none':
+      // anything with whitespace or structure characters is dropped
+      const icon =
+        rawIcon && options.safeExport && /[\s<>()[\]`|]/.test(rawIcon) ? null : rawIcon;
       const meta = [
-        ...(typeof node.attrs?.meta === 'string' && node.attrs.meta ? [node.attrs.meta] : []),
+        ...(typeof node.attrs?.meta === 'string' && node.attrs.meta
+          ? [options.safeExport ? inertAttr(node.attrs.meta) : node.attrs.meta]
+          : []),
         ...(icon ? [`icon:${icon}`] : []),
       ];
       const metadata = meta.length ? `|${meta.join('|')}` : '';
-      const title = typeof node.attrs?.title === 'string' && node.attrs.title ? ` ${node.attrs.title}` : '';
+      const title =
+        typeof node.attrs?.title === 'string' && node.attrs.title
+          ? ` ${options.safeExport ? inertAttr(node.attrs.title) : node.attrs.title}`
+          : '';
       const body = blocks(node.content ?? [], options);
       return prefixLines(`[!${kind}${metadata}]${fold}${title}\n${body}`, '> ', '>');
     }
@@ -281,6 +353,10 @@ export function toggleLevel(value: unknown): 1 | 2 | 3 | 4 | 5 | 6 | null {
 }
 
 export const HEADER_COLUMN = '<!-- header-column -->';
+// markdown tables always carry a header row (the --- line); a table whose
+// header row was toggled off keeps that state in a comment above it, the
+// same trick as the header column, so save/reopen does not revive it
+export const NO_HEADER_ROW = '<!-- no-header-row -->';
 // a table's column widths in pixels, a comment above it like the header column, other apps leave it out
 export const COLUMN_WIDTHS = (widths: number[]) => `<!-- column-widths: ${widths.join(' ')} -->`;
 export const COLUMN_WIDTHS_PATTERN = /^<!--\s*column-widths:\s*([\d ]+?)\s*-->$/;
@@ -374,7 +450,7 @@ function cellBlock(node: DocNode, options: SerializeOptions): string {
 function listHtml(list: DocNode, options: SerializeOptions): string {
   const ordered = list.type === 'orderedList';
   const task = list.type === 'taskList';
-  const start = typeof list.attrs?.start === 'number' ? Math.max(0, Math.floor(list.attrs.start)) : 1;
+  const start = listStart(list.attrs?.start);
   const open = ordered
     ? `<ol${start !== 1 ? ` start="${start}"` : ''}>`
     : `<ul${task ? ' data-type="taskList"' : ''}>`;
@@ -406,6 +482,12 @@ function table(node: DocNode, options: SerializeOptions): string {
   // with a header cell when it is on
   const later = grid.slice(1).filter((row) => row[0]);
   const headerColumn = later.length > 0 && later.every((row) => row[0]?.type === 'tableHeader');
+  // header row off: no first-row cell is a header cell. With a header
+  // column on, the corner cell is a header either way, so it does not
+  // count; the rest of the row decides
+  const firstRowCells = (grid[0] ?? []).filter(Boolean) as DocNode[];
+  const rowCells = headerColumn ? firstRowCells.slice(1) : firstRowCells;
+  const noHeaderRow = rowCells.length > 0 && rowCells.every((cell) => cell.type !== 'tableHeader');
   // the widths columns were dragged to, by the first row's cells, 0 for one left to fit. a merged cell
   // holds one width for each column it covers
   const widths: number[] = [];
@@ -413,25 +495,48 @@ function table(node: DocNode, options: SerializeOptions): string {
     const own = Array.isArray(cell.attrs?.colwidth) ? (cell.attrs.colwidth as unknown[]) : [];
     for (let i = 0; i < span(cell, 'colspan'); i++) {
       const width = Number(own[i] ?? 0);
-      widths.push(Number.isFinite(width) && width > 0 ? Math.round(width) : 0);
+      widths.push(Number.isFinite(width) && width > 0 ? Math.min(10_000, Math.round(width)) : 0);
     }
   }
   const sized = widths.some((width) => width > 0) ? [COLUMN_WIDTHS(widths)] : [];
   const merged = spans.length > 0 ? [MERGED_CELLS(spans)] : [];
-  return [...(headerColumn ? [HEADER_COLUMN] : []), ...sized, ...merged, ...lines].join('\n');
+  return [
+    ...(headerColumn ? [HEADER_COLUMN] : []),
+    ...(noHeaderRow ? [NO_HEADER_ROW] : []),
+    ...sized,
+    ...merged,
+    ...lines,
+  ].join('\n');
 }
 
 export function wikiLink(node: DocNode, options: SerializeOptions, inTable = false): string {
   const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
   const stored = typeof node.attrs?.target === 'string' ? node.attrs.target : null;
+  const resolved = id ? (options.linkTarget?.(id) ?? options.titleOf?.(id)) : null;
+  // safe export: a concealed/missing target never falls back to the
+  // stored label, which may be the concealed page's old title
   const target =
-    (id ? (options.linkTarget?.(id) ?? options.titleOf?.(id)) : null) ??
-    stored ??
-    String(node.attrs?.label ?? '');
-  const anchor = typeof node.attrs?.anchor === 'string' ? `#${node.attrs.anchor}` : '';
-  const alias = typeof node.attrs?.alias === 'string' ? `${inTable ? '\\|' : '|'}${node.attrs.alias}` : '';
+    resolved ?? (options.safeExport && id ? 'Missing page' : (stored ?? String(node.attrs?.label ?? '')));
+  // patrol 1712: the anchor is the concealed page's heading name —
+  // it drops with the masked target, never rides along as
+  // [[Missing page#Settlement Terms]]
+  const anchor =
+    typeof node.attrs?.anchor === 'string' && !(options.safeExport && id && !resolved)
+      ? `#${options.safeExport ? inertAttr(node.attrs.anchor) : node.attrs.anchor}`
+      : '';
+  const alias =
+    typeof node.attrs?.alias === 'string'
+      ? `${inTable ? '\\|' : '|'}${options.safeExport ? inertAttr(node.attrs.alias) : node.attrs.alias}`
+      : '';
   const embed = node.attrs?.embed === true ? '!' : '';
-  return `${embed}[[${target.replace(/[[\]|]/g, '')}${anchor}${alias.replace(/[[\]]/g, '')}]]`;
+  // patrol 1652 (export uncertain): the target was only stripped of
+  // brackets/bar — a stored target carrying newlines broke out of
+  // [[...]] and the rest rendered as live markdown (tracking image,
+  // injected heading). Safe export makes it inert like anchor/alias.
+  const safeTarget = options.safeExport
+    ? inertAttr(target)
+    : target.replace(/[[\]|]/g, '');
+  return `${embed}[[${safeTarget}${anchor}${alias.replace(/[[\]]/g, '')}]]`;
 }
 
 function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): string {
@@ -463,7 +568,11 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
       // a link shown as a small chip with the page's title, an ordinary link with "mention" as its title
       closeTo(0);
       const title = escapeText(String(node.attrs?.title ?? '').replace(/[[\]]/g, '')) || 'link';
-      out += `${pendingSpace}[${title}](${formatHref(String(node.attrs?.href ?? ''))} "${MENTION_TITLE}")`;
+      const href = String(node.attrs?.href ?? '');
+      out +=
+        options.safeExport && !safeExportHref(href)
+          ? pendingSpace + title
+          : `${pendingSpace}[${title}](${formatHref(href)} "${MENTION_TITLE}")`;
       pendingSpace = '';
       continue;
     }
@@ -474,17 +583,26 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
       const end = String(node.attrs?.end ?? '');
       const endTime = String(node.attrs?.endTime ?? '');
       const repeat = String(node.attrs?.repeat ?? '');
-      out += `${pendingSpace}[[${String(node.attrs?.date ?? '')}]]${/^\d{2}:\d{2}$/.test(time) ? ` ${time}` : ''}`;
+      const date = String(node.attrs?.date ?? '');
+      out += `${pendingSpace}[[${options.safeExport && !/^\d{4}-\d{2}-\d{2}$/.test(date) ? inertAttr(date) : date}]]${/^\d{2}:\d{2}$/.test(time) ? ` ${time}` : ''}`;
       // runs until another day, and repeats, written the way obsidian's tasks plugin reads them
       if (/^\d{4}-\d{2}-\d{2}$/.test(end))
         out += ` → [[${end}]]${/^\d{2}:\d{2}$/.test(endTime) ? ` ${endTime}` : ''}`;
-      if (repeat) out += ` ${REPEAT_MARK} ${repeat}`;
+      if (repeat) out += ` ${REPEAT_MARK} ${options.safeExport ? inertAttr(repeat) : repeat}`;
       pendingSpace = '';
       continue;
     }
     if (node.type === 'inlineMath') {
       closeTo(0);
-      out += `${pendingSpace}$${String(node.attrs?.latex ?? '').trim()}$`;
+      const latex = String(node.attrs?.latex ?? '').trim();
+      if (options.safeExport && (latex.includes('$') || /\n[ \t]*\n/.test(latex))) {
+        // D3/E1: same fence-break as block math, inline — degrade via
+        // codeSpan, whose fence outruns any backtick run inside and
+        // pads edge backticks so they cannot merge with the fence
+        out += `${pendingSpace}${codeSpan(latex.replace(/</g, '&lt;'))}`;
+      } else {
+        out += `${pendingSpace}$${options.safeExport ? latex.replace(/</g, '&lt;') : latex}$`;
+      }
       pendingSpace = '';
       continue;
     }
@@ -492,7 +610,15 @@ function inline(nodes: DocNode[], options: SerializeOptions, inTable = false): s
 
     const marks = sortMarks(node.marks ?? []);
     const isCode = marks.some((mark) => mark.type === 'code');
-    const wrapping = marks.filter((mark) => mark.type !== 'code');
+    const wrapping = marks.filter(
+      (mark) =>
+        mark.type !== 'code' &&
+        !(
+          options.safeExport &&
+          mark.type === 'link' &&
+          !safeExportHref(String(mark.attrs?.href ?? ''))
+        ),
+    );
     const [, lead = '', core = '', trail = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(node.text) ?? [];
 
     let keep = 0;
@@ -529,8 +655,12 @@ function sameMark(a: DocMark, b: DocMark): boolean {
 }
 
 function codeSpan(text: string): string {
-  const fence = '`'.repeat(longestRun(text, '`') + 1);
-  const padded = text.startsWith('`') || text.endsWith('`') ? ` ${text} ` : text;
+  // patrol 1152 B3: a blank line ends the paragraph and with it the
+  // code span, reviving whatever markup followed as live markdown
+  // (an img in degraded inlineMath). Collapse blank lines to a space.
+  const collapsed = text.replace(/\r?\n[ \t]*(\r?\n[ \t]*)+/g, ' ');
+  const fence = '`'.repeat(longestRun(collapsed, '`') + 1);
+  const padded = collapsed.startsWith('`') || collapsed.endsWith('`') ? ` ${collapsed} ` : collapsed;
   return `${fence}${padded}${fence}`;
 }
 
@@ -592,6 +722,13 @@ function escapeLineStart(text: string): string {
     .replace(/^(\s*\d+)([.)])(?=\s)/, '$1\\$2');
 }
 
+// wave23: a file name holding %, # or ? must survive the round trip —
+// the reader splits on #/? and percent-decodes, so writing them raw
+// repointed the reference at a different file on reload
+function formatFileHref(href: string): string {
+  return formatHref(href.replace(/[%#?]/g, (char) => encodeURIComponent(char)));
+}
+
 function formatHref(href: string): string {
   return /[\s()<>]/.test(href) ? `<${href.replace(/[<>]/g, encodeURIComponent)}>` : href;
 }
@@ -614,5 +751,15 @@ function longestRun(text: string, char: string): number {
 }
 
 function clampLevel(level: unknown): number {
-  return typeof level === 'number' ? Math.min(6, Math.max(1, Math.floor(level))) : 1;
+  return typeof level === 'number' && Number.isFinite(level)
+    ? Math.min(6, Math.max(1, Math.floor(level)))
+    : 1;
+}
+
+// E3: orderedList start is an untrusted number (imported/hand-edited
+// doc) — NaN/Infinity/huge used to interpolate verbatim
+function listStart(start: unknown): number {
+  return typeof start === 'number' && Number.isFinite(start)
+    ? Math.min(1_000_000, Math.max(0, Math.floor(start)))
+    : 1;
 }

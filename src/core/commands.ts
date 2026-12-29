@@ -1,6 +1,6 @@
 // every workspace change goes through here, pure and never throwing
 import { validateDoc } from './doc';
-import { normalizeExtra, normalizeTag } from './vault/frontmatter';
+import { MANAGED_KEYS, normalizeExtra, normalizeTag } from './vault/frontmatter';
 import { normalizeDatabase } from './migrations';
 import { emptyDoc, MAX_ICON_LENGTH, MAX_TITLE_LENGTH, newPageMeta, PAGE_KINDS, validCover } from './model';
 import type { DatabaseDef, DocNode, PageId, PageKind, PageMeta, PropValue, WorkspaceState } from './model';
@@ -70,6 +70,8 @@ export interface Applied {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const RESERVED_ID = /^(?:__proto__|constructor|prototype)$/;
+const usableId = (id: string) => ID_PATTERN.test(id) && !RESERVED_ID.test(id);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function emptyChanges(): Changes {
@@ -99,14 +101,14 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const title = normalizeTitle(command.title);
       if (title === page.value.title) return unchanged(state);
-      return updatePage(state, { ...page.value, title, updatedAt: command.now });
+      return updatePage(state, clearSynthetic({ ...page.value, title, updatedAt: command.now }));
     }
     case 'page.setIcon': {
       const page = requirePage(state, command.id);
       if (!page.ok) return page;
       const icon = normalizeIcon(command.icon);
       if (!icon.ok) return icon;
-      return updatePage(state, { ...page.value, icon: icon.value, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), icon: icon.value, updatedAt: command.now });
     }
     case 'page.move':
       return movePage(state, command.id, command.parentId, command.index);
@@ -117,7 +119,9 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const doc = validateDoc(command.doc);
       if (!doc.ok) return doc;
-      const next = withChanges(state, { pages: [{ ...page.value, updatedAt: command.now }] });
+      const changed = JSON.stringify(state.docs[command.id] ?? null) !== JSON.stringify(doc.value);
+      const edited = changed ? clearSynthetic(page.value) : page.value;
+      const next = withChanges(state, { pages: [{ ...edited, updatedAt: command.now }] });
       return setDocs(next, { [command.id]: doc.value });
     }
     case 'page.setFavorite': {
@@ -172,7 +176,9 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       const doc = state.docs[command.pageId];
       const next = doc ? setTaskChecked(doc, command.index, command.checked === true) : null;
       if (!next) return fail('That checklist item no longer exists.');
-      const withPage = withChanges(state, { pages: [{ ...page.value, updatedAt: command.now }] });
+      const withPage = withChanges(state, {
+        pages: [{ ...clearSynthetic(page.value), updatedAt: command.now }],
+      });
       return setDocs(withPage, { [command.pageId]: next });
     }
     case 'pages.insert':
@@ -182,7 +188,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (!page.ok) return page;
       const tags = normalizeTags(command.tags);
       if (tags.join('\n') === page.value.tags.join('\n')) return unchanged(state);
-      return updatePage(state, { ...page.value, tags, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), tags, updatedAt: command.now });
     }
     case 'page.setCover': {
       const page = requirePage(state, command.id);
@@ -190,7 +196,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       const cover = command.cover === null ? null : validCover(command.cover);
       if (command.cover !== null && cover === null) return fail('Invalid cover.');
       if (cover === page.value.cover) return unchanged(state);
-      return updatePage(state, { ...page.value, cover, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), cover, updatedAt: command.now });
     }
     case 'page.setEncrypted': {
       const page = requirePage(state, command.id);
@@ -210,20 +216,27 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (page.value.kind === command.kind) return unchanged(state);
       const database =
         command.kind === 'database' ? (page.value.database ?? { properties: [], views: [] }) : null;
-      return updatePage(state, { ...page.value, kind: command.kind, database, updatedAt: command.now });
+      return updatePage(state, {
+        ...clearSynthetic(page.value),
+        kind: command.kind,
+        database,
+        updatedAt: command.now,
+      });
     }
     case 'page.setProperties': {
       const page = requirePage(state, command.id);
       if (!page.ok) return page;
       const properties = { ...page.value.properties };
       for (const [key, value] of Object.entries(command.values ?? {})) {
-        if (!ID_PATTERN.test(key)) return fail('Invalid property.');
+        if (!usableId(key)) return fail('Invalid property.');
         if (value === null || value === '' || (Array.isArray(value) && value.length === 0))
           delete properties[key];
         else if (validValue(value)) properties[key] = value;
         else return fail('Invalid property value.');
       }
-      return updatePage(state, { ...page.value, properties, updatedAt: command.now });
+      const changed = JSON.stringify(properties) !== JSON.stringify(page.value.properties);
+      const edited = changed ? clearSynthetic({ ...page.value, properties }) : { ...page.value, properties };
+      return updatePage(state, { ...edited, updatedAt: command.now });
     }
     case 'page.setFields': {
       const page = requirePage(state, command.id);
@@ -232,15 +245,36 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (command.properties !== undefined) {
         const properties: Record<string, PropValue> = {};
         for (const [key, value] of Object.entries(command.properties ?? {})) {
-          if (!ID_PATTERN.test(key)) return fail('Invalid property.');
+          if (!usableId(key)) return fail('Invalid property.');
           if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue;
           if (!validValue(value)) return fail('Invalid property value.');
           properties[key] = value;
         }
         next.properties = properties;
       }
-      if (command.extra !== undefined) next.extra = normalizeExtra(command.extra);
-      return updatePage(state, next);
+      if (command.extra !== undefined) {
+        next.extra = normalizeExtra(command.extra);
+        // wave17: values the caller passed through unchanged from the
+        // page itself ride verbatim — normalize caps (key count, list
+        // length, nesting) must not delete frontmatter the vault file
+        // already had when an unrelated property is edited. New or
+        // changed values still go through normalize, and a key the
+        // caller omitted stays deleted.
+        for (const [key, value] of Object.entries(command.extra ?? {})) {
+          if (MANAGED_KEYS.has(key) || key === '__proto__' || key === 'constructor' || key === 'prototype')
+            continue;
+          if (!Object.hasOwn(page.value.extra, key)) continue;
+          if (JSON.stringify(value) !== JSON.stringify(page.value.extra[key])) continue;
+          if (JSON.stringify(next.extra[key]) !== JSON.stringify(value)) next.extra[key] = value;
+        }
+      }
+      // properties-only field edit is a content edit (B-13); an explicit
+      // extra replacement is the caller stating the frontmatter as-is
+      const fieldsChanged =
+        (command.properties !== undefined &&
+          JSON.stringify(next.properties) !== JSON.stringify(page.value.properties)) ||
+        (command.extra !== undefined && JSON.stringify(next.extra) !== JSON.stringify(page.value.extra));
+      return updatePage(state, fieldsChanged ? clearSynthetic(next) : next);
     }
     case 'database.set': {
       const page = requirePage(state, command.id);
@@ -248,7 +282,7 @@ function dispatch(state: WorkspaceState, command: Command): Result<Applied> {
       if (page.value.kind !== 'database') return fail('That page is not a database.');
       const database = normalizeDatabase(command.database);
       if (!database) return fail('Invalid database.');
-      return updatePage(state, { ...page.value, database, updatedAt: command.now });
+      return updatePage(state, { ...clearSynthetic(page.value), database, updatedAt: command.now });
     }
     default: {
       const unknown: never = command;
@@ -261,7 +295,7 @@ function createPage(
   state: WorkspaceState,
   command: Extract<Command, { type: 'page.create' }>,
 ): Result<Applied> {
-  if (!ID_PATTERN.test(command.id)) return fail('Invalid page id.');
+  if (!usableId(command.id)) return fail('Invalid page id.');
   if (state.pages[command.id]) return fail('A page with this id already exists.');
   const parent = checkParent(state, command.parentId);
   if (!parent.ok) return parent;
@@ -313,16 +347,25 @@ function duplicatePage(
 ): Result<Applied> {
   const page = requirePage(state, command.id);
   if (!page.ok) return page;
-  if (!ID_PATTERN.test(command.newId) || state.pages[command.newId]) return fail('Invalid id for the copy.');
+  if (!usableId(command.newId) || state.pages[command.newId]) return fail('Invalid id for the copy.');
   const source = page.value;
   const siblings = childrenOf(state.pages, source.parentId);
   const copy: PageMeta = {
     ...source,
     id: command.newId,
     title: normalizeTitle(source.title ? `${source.title} (copy)` : ''),
-    kind: 'page',
+    // wave33: a canvas copy stays a canvas — as a text page its canvas
+    // doc is the shape every other path refuses, and the vault would
+    // write it as markdown and drop the cards. Other kinds duplicate
+    // as plain pages (journal/templates are singletons, a database's
+    // rows are children and do not come along), so no schema rides
+    // along on a page either. An archived copy comes back visible,
+    // like the cleared favourite and dailyDate.
+    kind: source.kind === 'canvas' ? 'canvas' : 'page',
+    database: null,
     dailyDate: null,
     favorite: false,
+    archivedAt: null,
     createdAt: command.now,
     updatedAt: command.now,
     lastOpenedAt: null,
@@ -347,6 +390,155 @@ function restorePage(state: WorkspaceState, id: PageId): Result<Applied> {
   return ok(withChanges(state, { pages: placeAmong(siblings, restored, undefined) }));
 }
 
+/**
+ * Demo-closure policy 1 (2026-12-20): an imported page's self-declared
+ * low classification (L0-L2 in extra/properties/tags) is a claim by
+ * whoever produced the file, not a verdict. Quarantine it to L3 on
+ * insert — the single choke point for single-file/zip/backup imports —
+ * keeping the claim in a non-authoritative key so the user can
+ * explicitly downgrade later (Shell action + disclosure line).
+ * Self-declared L3 / unparseable (already fail-closed L3) untouched.
+ *
+ * Slice 1 (2026-12-21 audit P0-1/P1-1): the same rule covers the two
+ * stronger stamps this function used to pass through. A self-declared
+ * `synthetic: true` decided the whole vault's synthetic eligibility,
+ * so a forged file in an all-synthetic demo/judge vault read L2 and
+ * could leave via the cloud rail; it is stripped on insert (a
+ * non-release value like `synthetic: false` is kept). A pre-existing
+ * `importedClassificationClaim` is likewise file-authored — it raised
+ * the downgrade banner for a page never quarantined — so it is
+ * cleared first and only a real quarantine below writes a new one.
+ */
+function quarantineImportedClassification(page: PageMeta): PageMeta {
+  const isReleaseStamp = (key: string, value: unknown): boolean => {
+    const name = key.toLowerCase();
+    if (name === 'importedclassificationclaim') return true;
+    return (
+      name === 'synthetic' &&
+      (value === true || String(value ?? '').trim().toLowerCase() === 'true')
+    );
+  };
+  const stripStamps = <T extends Record<string, unknown>>(bag: T | undefined): T | undefined => {
+    if (!bag || !Object.entries(bag).some(([key, value]) => isReleaseStamp(key, value)))
+      return bag;
+    return Object.fromEntries(
+      Object.entries(bag).filter(([key, value]) => !isReleaseStamp(key, value)),
+    ) as T;
+  };
+  const strippedExtra = stripStamps(page.extra);
+  const strippedProperties = stripStamps(page.properties);
+  if (strippedExtra !== page.extra || strippedProperties !== page.properties) {
+    page = {
+      ...page,
+      ...(strippedExtra !== undefined ? { extra: strippedExtra } : {}),
+      ...(strippedProperties !== undefined ? { properties: strippedProperties } : {}),
+    };
+  }
+  const rank: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+  let highest: string | null = null;
+  let failClosed = false;
+  const consider = (raw: unknown) => {
+    const value = String(raw ?? '').trim().toUpperCase();
+    if (!value) return;
+    if (!(value in rank)) failClosed = true;
+    else if (highest === null || rank[value]! > rank[highest]!) highest = value;
+  };
+  for (const bag of [page.extra, page.properties]) {
+    for (const [key, value] of Object.entries(bag ?? {})) {
+      if (key.toLowerCase() !== 'classification') continue;
+      for (const v of Array.isArray(value) ? value : [value]) consider(v);
+    }
+  }
+  for (const tag of page.tags ?? []) {
+    const t = tag.trim().toLowerCase().replace(/^#/, '');
+    if (/^l[0-3]$/.test(t)) consider(t.toUpperCase());
+  }
+  if (failClosed || highest === null || highest === 'L3') return page;
+  const rewrite = <T extends Record<string, unknown>>(bag: T | undefined): T => {
+    const out: Record<string, unknown> = { ...(bag ?? {}) };
+    for (const key of Object.keys(out)) {
+      if (key.toLowerCase() === 'classification') out[key] = 'L3';
+    }
+    return out as T;
+  };
+  const extra = rewrite(page.extra);
+  extra.classification = 'L3';
+  extra.importedClassificationClaim = highest;
+  return {
+    ...page,
+    extra,
+    properties: rewrite(page.properties),
+    tags: (page.tags ?? []).filter((tag) => !/^#?l[0-2]$/i.test(tag.trim())),
+  };
+}
+
+const LEVEL_RANK: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
+
+/** explicit stamp level as a rank; unmarked/unparseable fail closed at L3 */
+function stampRank(page: PageMeta): number {
+  let best: number | null = null;
+  const consider = (raw: unknown) => {
+    const value = String(raw ?? '').trim().toUpperCase();
+    if (!value) return;
+    const rank = value in LEVEL_RANK ? LEVEL_RANK[value]! : 3;
+    if (best === null || rank > best) best = rank;
+  };
+  for (const bag of [page.extra, page.properties])
+    for (const [key, value] of Object.entries(bag ?? {})) {
+      if (key.toLowerCase() !== 'classification') continue;
+      for (const item of Array.isArray(value) ? value : [value]) consider(item);
+    }
+  for (const tag of page.tags ?? []) {
+    const t = tag.trim().toLowerCase().replace(/^#/, '');
+    if (/^l[0-3]$/.test(t)) consider(t.toUpperCase());
+  }
+  return best ?? 3;
+}
+
+function syntheticClaimed(page: PageMeta): boolean {
+  return [page.extra, page.properties].some((bag) =>
+    Object.entries(bag ?? {}).some(
+      ([key, value]) =>
+        key.toLowerCase() === 'synthetic' &&
+        (value === true || String(value ?? '').trim().toLowerCase() === 'true'),
+    ),
+  );
+}
+
+function claimOf(page: PageMeta): string | null {
+  for (const [key, value] of Object.entries(page.extra ?? {}))
+    if (key.toLowerCase() === 'importedclassificationclaim')
+      return typeof value === 'string' ? value : '';
+  return null;
+}
+
+/**
+ * S2 (0212+0152+0222): an external rewrite (sync, another editor) is
+ * not a trusted downgrade channel. A page arriving mid-session is
+ * quarantined exactly like an import; a known page whose stamps move
+ * down (frontmatter-only included — doc/title unchanged), gain a
+ * synthetic flag, gain/change a quarantine claim, or come back as
+ * plaintext where ciphertext was, is quarantined/stripped the same
+ * way. Upgrades and same-level rewrites apply untouched, and the
+ * user's explicit banner downgrade remains the only release.
+ */
+export function guardExternalStamps(before: PageMeta | undefined, page: PageMeta): PageMeta {
+  if (!before || (before.encrypted && !page.encrypted))
+    return quarantineImportedClassification(page);
+  let out = page;
+  const stripKeys = (names: string[]) => {
+    const drop = <T extends Record<string, unknown>>(bag: T | undefined): T =>
+      Object.fromEntries(
+        Object.entries(bag ?? {}).filter(([key]) => !names.includes(key.toLowerCase())),
+      ) as T;
+    out = { ...out, extra: drop(out.extra), properties: drop(out.properties) };
+  };
+  if (!syntheticClaimed(before) && syntheticClaimed(out)) stripKeys(['synthetic']);
+  if (claimOf(out) !== claimOf(before)) stripKeys(['importedclassificationclaim']);
+  if (stampRank(out) < stampRank(before)) out = quarantineImportedClassification(out);
+  return out;
+}
+
 function insertPages(
   state: WorkspaceState,
   pages: PageMeta[],
@@ -355,9 +547,9 @@ function insertPages(
   if (!Array.isArray(pages) || pages.length === 0) return fail('Nothing to insert.');
   const incoming = new Map<PageId, PageMeta>();
   for (const page of pages) {
-    if (!ID_PATTERN.test(page.id)) return fail('Invalid page id in import.');
+    if (!usableId(page.id)) return fail('Invalid page id in import.');
     if (state.pages[page.id] || incoming.has(page.id)) return fail(`Duplicate page id: ${page.id}`);
-    incoming.set(page.id, { ...page, title: normalizeTitle(page.title) });
+    incoming.set(page.id, quarantineImportedClassification({ ...page, title: normalizeTitle(page.title) }));
   }
   const combined = { ...state.pages, ...Object.fromEntries(incoming) };
   for (const page of incoming.values()) {
@@ -365,6 +557,16 @@ function insertPages(
       return fail('Imported page has a missing parent.');
     if (page.parentId !== null && isDescendantOf(combined, page.parentId, page.id)) {
       return fail('Imported pages contain a cycle.');
+    }
+    // patrol definite 9: importing under a page that already sits in
+    // the trash or is encrypted would hide the import or leave
+    // plaintext under an encrypted parent. A parent arriving in the
+    // same batch (backup restore tree) keeps its own state.
+    if (page.parentId !== null && !incoming.has(page.parentId)) {
+      const parent = state.pages[page.parentId];
+      if (parent?.encrypted) return fail('Pages cannot be imported under an encrypted page.');
+      if (parent && isEffectivelyTrashed(state.pages, page.parentId))
+        return fail('Pages cannot be imported into the trash.');
     }
   }
   const validDocs: Record<PageId, DocNode> = {};
@@ -416,6 +618,40 @@ function requirePage(state: WorkspaceState, id: PageId): Result<PageMeta> {
   return page ? ok(page) : fail('That page no longer exists.');
 }
 
+/**
+ * B-13: a synthetic seed page that gets edited is no longer synthetic
+ * material — pasted real text must not ride out under the seed's
+ * synthetic + classification stamp. Content edits (doc, title,
+ * properties) therefore clear both markings, in extra and in
+ * properties, so the page falls back to unmarked L3 and the vault
+ * stops being synthetic until reset/reseed. Pages that never claimed
+ * synthetic keep an explicit classification untouched. A no-op doc
+ * save (editor round-trip) is not an edit and keeps the marking.
+ */
+export function clearSynthetic(page: PageMeta): PageMeta {
+  // wave6: clear the same signal surface explicitLevel reads —
+  // case-variant keys in extra/properties and l0-l3 tags — or an
+  // edited page keeps an explicit low level under a variant spelling
+  const claimed = Object.entries(page.extra).some(
+    ([k, v]) =>
+      k.toLowerCase() === 'synthetic' &&
+      String(v ?? '')
+        .trim()
+        .toLowerCase() === 'true',
+  );
+  if (!claimed) return page;
+  const drop = (bag: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(bag).filter(([k]) => !['synthetic', 'classification'].includes(k.toLowerCase())),
+    );
+  return {
+    ...page,
+    extra: drop(page.extra),
+    properties: drop(page.properties) as PageMeta['properties'],
+    tags: page.tags.filter((t) => !/^l[0-3]$/i.test(t.trim())),
+  };
+}
+
 function updatePage(state: WorkspaceState, page: PageMeta): Result<Applied> {
   return ok(withChanges(state, { pages: [page] }));
 }
@@ -445,14 +681,21 @@ function normalizeTags(tags: unknown): string[] {
   const result = tags
     .map((tag) => (typeof tag === 'string' ? normalizeTag(tag) : null))
     .filter((tag): tag is string => tag !== null);
-  return [...new Set(result)].slice(0, 100);
+  // wave19: no count cap — readTags and migrations keep every tag a
+  // file has, so slicing here silently dropped the overflow on the
+  // first tag edit and the next save persisted the loss
+  return [...new Set(result)];
 }
 
 function validValue(value: unknown): value is PropValue {
-  if (typeof value === 'string') return value.length <= 10_000;
+  // wave19: no length caps — the read side (normalizeValue,
+  // readProperty) keeps long text and wide arrays from a file, so
+  // rejecting them here froze those values: editing one, or undo
+  // replaying whole properties, failed outright
+  if (typeof value === 'string') return true;
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value === 'boolean') return true;
-  return Array.isArray(value) && value.length <= 200 && value.every((item) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 export function normalizeTitle(title: unknown): string {

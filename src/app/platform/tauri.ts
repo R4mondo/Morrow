@@ -190,7 +190,6 @@ export function tauriBridge(): DesktopBridge | null {
     // the webview checks spelling itself, a page without spellcheck turns it off
     setSpellcheck: () => undefined,
     readPastedPicture: (src) => bytesOrNull('read_pasted_picture', { src }),
-    fetchCalendar: (url) => invoke<string>('fetch_calendar', { url }),
     spellLanguages: () => invoke('spell_languages'),
     setSpellLanguages: (languages) => invoke<boolean>('set_spell_languages', { languages }),
     // only windows needs morrow to check spelling itself, other systems check every language picked
@@ -202,9 +201,6 @@ export function tauriBridge(): DesktopBridge | null {
           spellAdd: (word: string) => invoke<void>('spell_add', { word }),
         }
       : {}),
-    fetchPageHead: (url) => invoke<string>('fetch_page_head', { url }),
-    allowFrame: (url) => invoke<boolean>('allow_frame', { url }),
-    frameAllowed: (url) => invoke<boolean>('frame_allowed', { url }),
     ...(['win32', 'darwin', 'linux'].includes(info.platform)
       ? {
           backgroundSettings: () => invoke<BackgroundSettings>('background_settings'),
@@ -216,13 +212,6 @@ export function tauriBridge(): DesktopBridge | null {
             subscribe<string>('morrow:capture-text', listener),
         }
       : {}),
-    async fetchImage(url) {
-      const bytes = await bytesOrNull('fetch_image', { url });
-      if (!bytes) return null;
-      const end = bytes.indexOf(10);
-      const type = new TextDecoder().decode(bytes.subarray(0, end));
-      return { type, data: bytes.slice(end + 1).buffer as ArrayBuffer };
-    },
     saveFile: (name, data) =>
       invoke('save_file', new Uint8Array(data), { headers: { name: encodeURIComponent(name) } }),
     sync: {
@@ -242,38 +231,6 @@ export function tauriBridge(): DesktopBridge | null {
       install: () => invoke('update_install'),
       onProgress: (listener) => subscribe<number>('update:progress', listener),
     },
-    assistant: {
-      settings: () => invoke('ai_settings'),
-      configure: (patch) => invoke('ai_configure', { patch }),
-      models: () => invoke('ai_models'),
-      turn: (request) => invoke('ai_turn', { request }),
-      cancel: (id) => invoke('ai_cancel', { id }),
-    },
-    ...(info.platform !== 'android' && info.platform !== 'ios'
-      ? {
-          acp: {
-            settings: () => invoke('acp_settings'),
-            configure: (patch) => invoke('acp_configure', { patch }),
-            detectNode: () => invoke('acp_detect_node'),
-            pickDirectory: (start) => invoke('acp_pick_directory', { start: start ?? null }),
-            startSession: (request) => invoke('acp_start_session', { request }),
-            loadSession: (request) => invoke('acp_load_session', { request }),
-            closeSession: (clientSessionId) => invoke('acp_close_session', { clientSessionId }),
-            prompt: (request) => invoke('acp_prompt', { request }),
-            cancel: (clientSessionId) => invoke('acp_cancel', { clientSessionId }),
-            setMode: (clientSessionId, modeId) => invoke('acp_set_mode', { clientSessionId, modeId }),
-            setModel: (clientSessionId, modelId) => invoke('acp_set_model', { clientSessionId, modelId }),
-            respondPermission: (requestId, optionId) =>
-              invoke('acp_respond_permission', { requestId, optionId }),
-            onEvent: (listener) => subscribe('acp:event', listener),
-          },
-        }
-      : {}),
-    mcp: {
-      launch: () => invoke('mcp_launch'),
-      setEnabled: (enabled) => invoke('mcp_set_enabled', { enabled }),
-      isEnabled: () => invoke('mcp_is_enabled'),
-    },
     vault: {
       state: () => invoke('vault_state'),
       choose: (start) => invoke('vault_choose', { start: start ?? null }),
@@ -289,6 +246,7 @@ export function tauriBridge(): DesktopBridge | null {
       apply: (ops) => invoke('vault_apply', { ops }),
       readText: (path) => invoke('vault_read_text', { path }),
       readBytes: (path) => bytesOrNull('vault_read_bytes', { path }),
+      readBytesPrefix: (path, maxBytes) => bytesOrNull('vault_read_bytes_prefix', { path, maxBytes }),
       createFile: (path, data) => invoke('vault_create_file', new Uint8Array(data), pathHeader(path)),
       replaceFile: (path, data) => invoke('vault_replace_file', new Uint8Array(data), pathHeader(path)),
       exists: (path) => invoke('vault_exists', { path }),
@@ -340,7 +298,14 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
     else return;
     event.preventDefault();
   });
-  // links meant for a new tab open in the browser, the window only ever shows morrow
+  // links meant for a new tab open in the browser, the window only ever shows morrow.
+  // 1352 P1: through openExternal (confirm + disclosure record),
+  // never a direct invoke — the same egress had two entrances and
+  // only one was gated. Dynamic import: desktop.ts imports this
+  // module for the bridge, a static import back would cycle.
+  const openExternal = (href: string) => {
+    void import('./desktop').then(({ openExternal: open }) => open(href));
+  };
   document.addEventListener(
     'click',
     (event) => {
@@ -348,7 +313,7 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
       const href = link?.getAttribute('href') ?? '';
       if (!link || link.getAttribute('target') !== '_blank' || !/^(https?:|mailto:)/i.test(href)) return;
       event.preventDefault();
-      void invoke('open_external', { url: href });
+      openExternal(href);
     },
     true,
   );
@@ -356,7 +321,7 @@ function setupWindow(platform: string, run: (id: string) => Promise<unknown>): v
   window.open = (url?: string | URL, ...rest) => {
     const href = String(url ?? '');
     if (/^(https?:|mailto:)/i.test(href)) {
-      void invoke('open_external', { url: href });
+      openExternal(href);
       return null;
     }
     return open(url, ...rest);

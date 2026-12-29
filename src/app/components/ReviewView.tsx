@@ -8,7 +8,7 @@ import { gradeCard, useReviewLog } from '../review';
 import type { PageId } from '../../core/model';
 import { navigate, openPage } from '../router';
 import { Select } from './Select';
-import { useWorkspace } from '../workspace';
+import { getSession, useWorkspace } from '../workspace';
 import { TopBar } from './TopBar';
 import { getLocale, t, tp } from '../i18n';
 
@@ -57,7 +57,7 @@ function describeDay(key: string): string {
 export function ReviewView({ deck }: { deck: PageId | null }) {
   const state = useWorkspace();
   const log = useReviewLog();
-  const everyCard = useMemo(() => collectCards(state), [state]);
+  const everyCard = useMemo(() => collectCards(state, getSession().unreadable), [state]);
   const decks = useMemo(() => decksOf(everyCard, state.pages), [everyCard, state.pages]);
   const cards = useMemo(
     () => (deck ? cardsInDeck(everyCard, state.pages, deck) : everyCard),

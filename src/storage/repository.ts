@@ -61,9 +61,12 @@ export interface WorkspaceRepository {
   attachState?(getState: () => WorkspaceState): void;
   // where a page's file lives, relative to the storage location
   pathOf?(id: PageId): string | null;
-  // small files of morrow's own beside the pages, such as flashcard progress
-  readMeta?(name: string): Promise<string | null>;
-  writeMeta?(name: string, text: string): Promise<void>;
+  // small files of morrow's own beside the pages, such as flashcard
+  // progress — and the disclosure log, so meta storage is required,
+  // not optional: a repository that cannot persist meta must not open
+  // as if disclosure lines were being recorded
+  readMeta(name: string): Promise<string | null>;
+  writeMeta(name: string, text: string): Promise<void>;
   // how many saves happened on each day, keyed yyyy-mm-dd
   activity?(): Record<string, number>;
   // password protected pages, only storage that writes files supports them
@@ -71,11 +74,40 @@ export interface WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode }>>;
+  ): Promise<
+    Result<{
+      page: PageMeta;
+      doc: DocNode;
+      database?: PageMeta;
+      // S5: plaintext attachments migrated to encrypted blobs on
+      // unlock, old path -> blob path; the returned page/doc
+      // already reference the blobs, the session persists them and
+      // then asks for the originals to be removed
+      migrated?: Record<string, string>;
+    }>
+  >;
   lockPage?(id: PageId): void;
-  protectPage?(id: PageId, password: string): Promise<void>;
-  unprotectPage?(id: PageId): void;
+  // S5: resolves with the attachment migration map (old plaintext
+  // path -> encrypted blob path) the session must rewrite into the
+  // page before it is saved encrypted
+  protectPage?(
+    id: PageId,
+    password: string,
+    state?: WorkspaceState,
+  ): Promise<Record<string, string> | void>;
+  // removes migrated plaintext originals that no page or kept
+  // history snapshot references any more
+  deleteMigratedOriginals?(mapping: Record<string, string>, state: WorkspaceState): Promise<void>;
+  // S5: migrates plaintext files an unlocked encrypted page picked
+  // up during the session (cover picker, copied node) before it
+  // locks again; same map contract as protectPage
+  migrateAttachments?(id: PageId, state: WorkspaceState): Promise<Record<string, string>>;
+  unprotectPage?(id: PageId): Promise<void> | void;
   getFile(id: FileId): Promise<StoredFile | null>;
+  // patrol 1732 P2: the original name inside a stored attachment,
+  // read from its header alone where the format allows; null when
+  // locked/tampered/missing, same gate as getFile
+  storedFileName?(id: FileId): Promise<string | null>;
   listFiles(): Promise<FileMeta[]>;
   deleteFiles(ids: FileId[]): Promise<void>;
   listSnapshots(pageId: PageId): Promise<Snapshot[]>;
@@ -144,6 +176,7 @@ class IndexedDbRepository implements WorkspaceRepository {
   }
 
   async write(batch: WriteBatch): Promise<void> {
+    await this.assertNoPlainEncryptedContent(batch);
     const tx = this.db.transaction(['pages', 'docs', 'history'], 'readwrite');
     const pages = tx.objectStore('pages');
     const docs = tx.objectStore('docs');
@@ -169,8 +202,45 @@ class IndexedDbRepository implements WorkspaceRepository {
     await Promise.all([...requests, tx.done]);
   }
 
+  // this storage has no way to encrypt, so a plain doc or version for an encrypted page is refused
+  // outright rather than stored readable. the batch's own meta wins over the stored one, so turning
+  // encryption off and saving the now-plain page in one batch still works
+  private async assertNoPlainEncryptedContent(batch: WriteBatch): Promise<void> {
+    const ids = new Set<PageId>([
+      ...batch.docs.map((record) => record.id),
+      ...(batch.snapshots ?? []).map((snapshot) => snapshot.pageId),
+    ]);
+    if (ids.size === 0) return;
+    const encrypted = new Map<PageId, boolean>();
+    for (const page of batch.pages) encrypted.set(page.id, page.encrypted);
+    for (const id of ids) {
+      if (!encrypted.has(id) && batch.state?.pages[id]) {
+        encrypted.set(id, batch.state.pages[id]!.encrypted);
+      }
+      if (!encrypted.has(id)) {
+        const stored = await this.db.get('pages', id);
+        if (stored) encrypted.set(id, stored.encrypted);
+      }
+      if (encrypted.get(id)) {
+        throw new Error(`Refusing to store plain content for encrypted page ${id}.`);
+      }
+    }
+  }
+
   async markInitialized(): Promise<void> {
     await this.db.put('meta', true, 'initialized');
+  }
+
+  // small files of morrow's own, kept in the meta store on web
+  async readMeta(name: string): Promise<string | null> {
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return null;
+    const value = await this.db.get('meta', `meta:${name}`);
+    return typeof value === 'string' ? value : null;
+  }
+
+  async writeMeta(name: string, text: string): Promise<void> {
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return;
+    await this.db.put('meta', text, `meta:${name}`);
   }
 
   async putFiles(files: StoredFile[]): Promise<FileMeta[]> {

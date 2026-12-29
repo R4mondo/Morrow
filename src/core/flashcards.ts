@@ -70,12 +70,15 @@ function readCards(pageId: PageId, doc: DocNode): Card[] {
   return cards;
 }
 
-export function collectCards(state: WorkspaceState): Card[] {
+// wave48: an unreadable page's retained doc stays out too, as in
+// tasks — its stale card front/back otherwise feeds Review while
+// the same page at load contributes nothing
+export function collectCards(state: WorkspaceState, unreadable: ReadonlySet<PageId> = new Set()): Card[] {
   const cards: Card[] = [];
   const seen = new Set<string>();
   for (const page of activePages(state.pages)) {
     const doc = state.docs[page.id];
-    if (!doc || page.encrypted) continue;
+    if (!doc || page.encrypted || unreadable.has(page.id)) continue;
     for (const card of cardsInDoc(page.id, doc)) {
       if (seen.has(card.id)) continue;
       seen.add(card.id);
@@ -177,6 +180,27 @@ export function readReviewLog(raw: unknown): ReviewLog {
     };
   }
   return log;
+}
+
+// S12: review.json never pruned — progress for cards deleted from
+// the notes accumulated forever. An entry whose card no longer
+// exists and whose due date is long past (180 days) is dead; live
+// cards and recently-due entries (a page trashed or locked for a
+// while) keep their progress. 1352r: collectCards cannot see
+// encrypted/unreadable pages, so while any page is concealed a
+// non-live entry cannot be proven dead — a card locked away for
+// over 180 days kept losing its progress. Concealed keeps all.
+export function pruneReviewLog(
+  log: ReviewLog,
+  liveCardIds: ReadonlySet<string>,
+  today: Date,
+  concealed = false,
+): ReviewLog {
+  const cutoff = dateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 180));
+  const pruned: ReviewLog = {};
+  for (const [id, entry] of Object.entries(log))
+    if (concealed || liveCardIds.has(id) || entry.due >= cutoff) pruned[id] = entry;
+  return pruned;
 }
 
 export function writeReviewLog(log: ReviewLog): string {

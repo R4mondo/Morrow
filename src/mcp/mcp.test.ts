@@ -16,13 +16,14 @@ describe('McpVaultManager', () => {
     // Setup initial test files in vault
     await writeFile(
       path.join(tempDir, 'Welcome.md'),
-      '---\ntags: [guide, start]\n---\n# Welcome to Morrow\n\nThis is a sample note with #focus.\n',
+      '---\nclassification: L1\ntags: [guide, start]\n---\n# Welcome to Morrow\n\nThis is a sample note with #focus.\n',
       'utf8',
     );
     await mkdir(path.join(tempDir, 'Projects'), { recursive: true });
+    await writeFile(path.join(tempDir, 'Projects.md'), '---\nclassification: L1\n---\n# Projects\n', 'utf8');
     await writeFile(
       path.join(tempDir, 'Projects', 'Alpha.md'),
-      '# Project Alpha\n\nSecret project notes linking to [[Welcome]].\n',
+      '---\nclassification: L1\n---\n# Project Alpha\n\nSecret project notes linking to [[Welcome]].\n',
       'utf8',
     );
   });
@@ -64,7 +65,7 @@ describe('McpVaultManager', () => {
     const created = await manager.createPage({
       title: 'Dev Notes',
       content: '# Developer Notes\nInitial content.',
-      tags: ['coding'],
+      tags: ['coding', 'l1'],
     });
     expect(created.page.title).toBe('Dev Notes');
 
@@ -110,9 +111,10 @@ describe('McpVaultManager', () => {
     expect(note.page.dailyDate).toBeDefined();
     expect(note.markdown).toContain('# ');
 
-    // Calling again returns the existing daily note
-    const secondCall = await manager.todaysNote();
-    expect(secondCall.page.id).toBe(note.page.id);
+    // S1: the daily this call created is unmarked (= L3), so reading
+    // it back over MCP is withheld until it is classified in Morrow;
+    // it is not duplicated either
+    await expect(manager.todaysNote()).rejects.toThrow(/withheld|classified/i);
   });
 
   it('trashes pages by moving them to .trash', async () => {
@@ -120,6 +122,7 @@ describe('McpVaultManager', () => {
     const created = await manager.createPage({
       title: 'Temporary Note',
       content: 'Will be deleted.',
+      tags: ['l1'],
     });
 
     const trashed = await manager.trashPage(created.page.id);
@@ -136,7 +139,7 @@ describe('MCP Server Registration', () => {
 
   beforeEach(async () => {
     tempDir = await mkdtemp(path.join(tmpdir(), 'morrow-mcp-reg-'));
-    await writeFile(path.join(tempDir, 'Index.md'), '# Index\nRoot note.\n', 'utf8');
+    await writeFile(path.join(tempDir, 'Index.md'), '---\nclassification: L1\n---\n# Index\nRoot note.\n', 'utf8');
   });
 
   afterEach(async () => {

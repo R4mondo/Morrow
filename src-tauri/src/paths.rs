@@ -83,6 +83,19 @@ pub fn write_atomic_plain(target: &Path, data: &[u8]) -> std::io::Result<()> {
             .and_then(|name| name.to_str())
             .unwrap_or("file")
     ));
+    // a planted symlink at the deterministic temp name must not be
+    // followed out of the folder; refuse links at temp and target
+    for candidate in [&temp, target] {
+        if std::fs::symlink_metadata(candidate)
+            .map(|info| info.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write through a symlink",
+            ));
+        }
+    }
     std::fs::write(&temp, data)?;
     std::fs::rename(&temp, target)
 }

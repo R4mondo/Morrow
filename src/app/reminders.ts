@@ -2,7 +2,8 @@
 // while morrow was closed as soon as it opens
 import { inlineText } from '../core/doc';
 import { displayTitle } from '../core/model';
-import type { DocNode } from '../core/model';
+import type { DocNode, PageId, PageMeta, WorkspaceState } from '../core/model';
+type Pages = WorkspaceState['pages'];
 import { parseDateKey } from '../core/daily';
 import { formatRepeat, nextOccurrence, parseRepeat } from '../core/repeat';
 import { desktop } from './platform/desktop';
@@ -10,7 +11,8 @@ import { newId } from './platform/files';
 import { getPreferences, setPreferences } from './platform/preferences';
 import type { Reminder } from './platform/preferences';
 import { dateLocale, t } from './i18n';
-import { getState } from './workspace';
+import { isEffectivelyTrashed } from '../core/tree';
+import { getSession, getState } from './workspace';
 import { zonedMoment } from './zones';
 
 const CHECK_EVERY_MS = 30_000;
@@ -117,24 +119,53 @@ export function reminderText(doc: DocNode | undefined, date: string): string | n
   return found || null;
 }
 
+// S12: what a due reminder may say. An encrypted or unreadable
+// page's title and the words before its date are its content — the
+// desktop notification gets a generic notice instead, the date
+// itself is the reminder's own.
+export function reminderNotice(
+  page: PageMeta,
+  doc: DocNode | undefined,
+  date: string,
+  unreadable: ReadonlySet<PageId>,
+): { title: string; body: string } {
+  const day = parseDateKey(date);
+  const when = day
+    ? day.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })
+    : date;
+  if (page.encrypted || unreadable.has(page.id))
+    return { title: 'Morrow', body: t('reminders.body', { date: when }) };
+  const text = reminderText(doc, date);
+  return { title: displayTitle(page), body: t('reminders.body', { date: text ?? when }) };
+}
+
+// patrol2032: which due reminders may speak and which repeats
+// live on. A page in the trash — itself or under a trashed
+// ancestor, the same rule visibleTitleOf uses — is let go
+// quietly: no notification with its title/body, and its repeat
+// is not rescheduled forever.
+export function dueReminderPlan(
+  pages: Pages,
+  due: Reminder[],
+  now: number,
+): { notify: Reminder[]; again: Reminder[] } {
+  void now;
+  const live = due.filter((item) => pages[item.pageId] && !isEffectivelyTrashed(pages, item.pageId));
+  return { notify: live, again: live.flatMap((item) => nextReminder(item) ?? []) };
+}
+
 function remind(now = Date.now()): void {
   const { reminders } = getPreferences();
   const due = reminders.filter((item) => item.at <= now);
   if (!due.length) return;
-  // repeating ones are set again for their next day
-  const again = due.flatMap((item) => nextReminder(item) ?? []);
-  setPreferences({ reminders: [...reminders.filter((item) => item.at > now), ...again] });
   const { pages } = getState();
-  for (const item of due) {
-    const page = pages[item.pageId];
-    // a reminder on a page that has gone is let go quietly
-    if (!page || page.trashedAt !== null) continue;
-    const day = parseDateKey(item.date);
-    const when = day
-      ? day.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })
-      : item.date;
-    const text = reminderText(getState().docs[page.id], item.date);
-    desktop?.notify?.(displayTitle(page), t('reminders.body', { date: text ?? when }), page.id);
+  const plan = dueReminderPlan(pages, due, now);
+  // repeating ones are set again for their next day
+  setPreferences({ reminders: [...reminders.filter((item) => item.at > now), ...plan.again] });
+  for (const item of plan.notify) {
+    const page = pages[item.pageId]!;
+    const notice = reminderNotice(page, getState().docs[page.id], item.date, getSession().unreadable);
+    desktop?.notify?.(notice.title, notice.body, page.id);
   }
 }
 

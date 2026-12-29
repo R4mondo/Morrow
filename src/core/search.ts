@@ -1,4 +1,5 @@
 import { docToPlainText } from './doc';
+import { finalDoc } from '../shell/trackchanges';
 import { displayTitle } from './model';
 import type { DocNode, PageId, PageMeta, WorkspaceState } from './model';
 import { tagMatches, tagsOf } from './tags';
@@ -44,7 +45,10 @@ function textOf(doc: DocNode | undefined): { raw: string; folded: string } {
   if (!doc) return { raw: '', folded: '' };
   let entry = textCache.get(doc);
   if (!entry) {
-    const raw = docToPlainText(doc);
+    // wave9: search reads the No-Markup final view — deleted revision
+    // wording neither matches nor appears in snippets (assistant
+    // search_pages feeds these to the model)
+    const raw = docToPlainText(finalDoc(doc));
     // folding can change string length, so offsets are only trusted when lengths agree
     entry = { raw, folded: foldText(raw) };
     textCache.set(doc, entry);
@@ -92,7 +96,7 @@ export function searchWorkspace(
   query: string,
   limit = 50,
   snippetCount = 1,
-  options: { matchCase?: boolean } = {},
+  options: { matchCase?: boolean; exclude?: (page: PageMeta) => boolean } = {},
 ): SearchResult[] {
   const { terms, excluded, tags: wantedTags } = parseQuery(query);
   if (terms.length === 0 && wantedTags.length === 0) return [];
@@ -108,6 +112,10 @@ export function searchWorkspace(
   }> = [];
 
   for (const page of livePages(state.pages)) {
+    // wave22: excluded pages leave before scoring and the limit, so a
+    // caller withholding locked pages neither leaks their snippets nor
+    // lets them crowd plain matches out of the result window
+    if (options.exclude?.(page)) continue;
     if (wantedTags.length > 0) {
       const tags = tagsOf(page, state.docs[page.id]);
       if (!wantedTags.every((wanted) => tags.some((tag) => tagMatches(foldText(tag), wanted)))) continue;
@@ -230,9 +238,18 @@ function makeSnippet(
   };
 }
 
-export function findPagesByTitle(state: WorkspaceState, query: string, limit = 8): PageMeta[] {
+// 1332 increment P1: the locked-title gate lives at this出口, not
+// per caller — the any-page relation branch and BulkEdit listed and
+// searched locked titles while sibling pickers filtered. unreadable
+// is required so a future caller cannot forget it.
+export function findPagesByTitle(
+  state: WorkspaceState,
+  query: string,
+  limit: number,
+  unreadable: ReadonlySet<string>,
+): PageMeta[] {
   const folded = foldText(query.trim());
-  const pages = livePages(state.pages);
+  const pages = livePages(state.pages).filter((page) => !unreadable.has(page.id));
   if (!folded) {
     return [...pages]
       .sort((a, b) => (b.lastOpenedAt ?? b.updatedAt) - (a.lastOpenedAt ?? a.updatedAt))

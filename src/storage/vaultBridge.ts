@@ -11,6 +11,9 @@ export interface VaultChange {
   dir?: boolean;
   // set for files other than pages, such as images
   other?: boolean;
+  // wave24: the bytes were not valid UTF-8; text is a lossy rendering
+  // and the page must go read only, never be parsed or overwritten
+  invalidUtf8?: boolean;
 }
 
 export interface VaultFileInfo {
@@ -27,6 +30,9 @@ export interface VaultBridge {
   apply(ops: VaultOp[]): Promise<VaultOpResult[]>;
   readText(path: string): Promise<string | null>;
   readBytes(path: string): Promise<ArrayBuffer | null>;
+  // patrol 1732 P2: at most maxBytes from the front of the file, for
+  // reading a stored attachment's name without loading/decrypting it whole
+  readBytesPrefix?(path: string, maxBytes: number): Promise<ArrayBuffer | null>;
   // creates a new file, never replaces one
   createFile(path: string, data: ArrayBuffer): Promise<void>;
   // writes over a file that is already there, failing when it is gone

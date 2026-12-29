@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev:web",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build:web",
+    "beforeBuildCommand": "npm run build:whoop-web",
     "frontendDist": "../dist"
   },
   "app": {
@@ -17,11 +17,11 @@
         "default-src": "'self'",
         "script-src": "'self' blob:",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https: morrow-file: http://morrow-file.localhost",
+        "img-src": "'self' data: blob: morrow-file: http://morrow-file.localhost",
         "media-src": "'self' blob: morrow-file: http://morrow-file.localhost",
-        "frame-src": "blob: morrow-file: http://morrow-file.localhost https:",
+        "frame-src": "blob: morrow-file: http://morrow-file.localhost",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost http://localhost:11434 http://127.0.0.1:11434",
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'"
@@ -46,9 +46,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": {
-      "../dist-mcp/index.js": "mcp/index.js"
-    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"

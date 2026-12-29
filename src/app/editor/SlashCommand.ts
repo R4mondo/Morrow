@@ -53,6 +53,8 @@ interface BlockItem extends MenuItem {
 }
 
 export interface SlashOptions {
+  // S11: owner page for /image and /file inserts (see Media.insertFiles)
+  pageId?: string | null;
   // makes a subpage of the open page and returns its id, used for subpages, databases and canvases
   createChild: (kind: 'page' | 'database' | 'canvas') => string | null;
   // opens the subpage /page made, to write its title, the way notion does
@@ -77,7 +79,6 @@ const linkChild = (
     .run();
 };
 
-import { pluginBlocks } from '../plugins/registry';
 import { SAMPLE_BASE } from './bases';
 
 const SAMPLE_DIAGRAM = `flowchart LR
@@ -263,9 +264,9 @@ export const BLOCK_ITEMS: BlockItem[] = [
     description: 'Picture from your computer',
     icon: ImageIcon,
     keywords: 'picture photo upload',
-    run: (e, r) => {
+    run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('image/*', true).then((files) => insertFiles(e, files));
+      void pickFiles('image/*', true).then((files) => insertFiles(e, files, undefined, options.pageId ?? null));
     },
   },
   {
@@ -274,9 +275,9 @@ export const BLOCK_ITEMS: BlockItem[] = [
     description: 'Attach any file',
     icon: Paperclip,
     keywords: 'attachment upload pdf document',
-    run: (e, r) => {
+    run: (e, r, options) => {
       chain(e, r).run();
-      void pickFiles('', true).then((files) => insertFiles(e, files));
+      void pickFiles('', true).then((files) => insertFiles(e, files, undefined, options.pageId ?? null));
     },
   },
   {
@@ -482,9 +483,9 @@ export const BLOCK_ITEMS: BlockItem[] = [
   {
     id: 'embedMedia',
     title: 'Embed',
-    description: 'A website, a YouTube video, or a picture, sound, video or folder on this computer',
+    description: 'A picture, sound, video or folder on this computer',
     icon: Clapperboard,
-    keywords: 'youtube video audio sound music picture folder path local file embed website iframe web',
+    keywords: 'video audio sound music picture folder path local file embed',
     run: (e, r) => {
       chain(e, r).run();
       promptEmbed(e);
@@ -511,7 +512,7 @@ export const BLOCK_ITEMS: BlockItem[] = [
 ];
 
 export function getLocalizedBlocks(): BlockItem[] {
-  return [...BLOCK_ITEMS.map(localized), ...pluginBlocks()];
+  return BLOCK_ITEMS.map(localized);
 }
 
 function localized(item: BlockItem): BlockItem {

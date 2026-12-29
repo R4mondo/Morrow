@@ -23,7 +23,7 @@ const factsCache = new WeakMap<WorkspaceState, ReturnType<typeof computeFacts>>(
 function computeFacts(state: WorkspaceState) {
   const today = new Date();
   return {
-    openTasks: collectTasks(state).filter((task) => !task.checked),
+    openTasks: collectTasks(state, getSession().unreadable).filter((task) => !task.checked),
     words: totalWords(state),
     memories: onThisDay(state, today),
     again: rediscover(state, today),
@@ -55,7 +55,8 @@ function cardGradient(page: PageMeta): string {
 
 function PageCard({ page }: { page: PageMeta }) {
   const state = useWorkspace();
-  const { className, image } = useCover(page.cover);
+  const concealed = getSession().unreadable.has(page.id) || (page.encrypted && !state.docs[page.id]);
+  const { className, image } = useCover(page.cover, concealed);
   const path = ancestorsOf(state.pages, page.id).reverse().map(displayTitle).join(' / ');
   return (
     <button type="button" className="home-card" onClick={() => openPage(page.id)}>

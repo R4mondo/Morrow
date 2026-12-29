@@ -64,19 +64,39 @@ export function dragArea(
   if (ratio) {
     // in fractions, a shape of ratio r has h = w * pictureRatio / r
     const factor = pictureRatio / ratio;
-    const width = right - left;
-    let height = width * factor;
     const fromTop = handle.includes('n');
+    const fromLeft = handle.includes('w');
+    const sideways = handle.includes('w') || handle.includes('e');
+    const upright = fromTop || handle.includes('s');
+    // the drag drives the frame by whichever side it moved more, so a purely
+    // vertical drag (the n/s edges, a corner pulled straight up or down) is
+    // not discarded in favour of the unchanged width
+    const byWidth = right - left;
+    const byHeight = (bottom - top) / factor;
+    const driven =
+      sideways && upright
+        ? Math.abs(byHeight - start.w) > Math.abs(byWidth - start.w)
+          ? byHeight
+          : byWidth
+        : upright
+          ? byHeight
+          : byWidth;
+    // the side opposite the handle stays put (the middle, for an n/s edge),
+    // which bounds how large the frame can grow inside the picture
+    const centre = start.x + start.w / 2;
+    const roomAcross = fromLeft ? right : sideways ? 1 - left : 2 * Math.min(centre, 1 - centre);
+    const roomDown = (fromTop ? bottom : 1 - top) / factor;
+    const smallest = Math.max(SMALLEST, SMALLEST / factor);
+    const width = clamp(driven, Math.min(smallest, roomAcross, roomDown), Math.min(roomAcross, roomDown));
+    const height = width * factor;
+    if (fromLeft) left = right - width;
+    else if (sideways) right = left + width;
+    else {
+      left = centre - width / 2;
+      right = left + width;
+    }
     if (fromTop) top = bottom - height;
     else bottom = top + height;
-    if (top < 0 || bottom > 1) {
-      height = fromTop ? bottom : 1 - top;
-      const fitted = height / factor;
-      if (handle.includes('w')) left = right - fitted;
-      else right = left + fitted;
-      if (fromTop) top = bottom - height;
-      else bottom = top + height;
-    }
   }
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
@@ -97,7 +117,18 @@ export async function croppedFrom(fileId: FileId): Promise<FileId | null> {
 // a picture in the page cropped right here: the frame is dragged by its edges and corners or moved whole,
 // and a shape can be picked. the cropped picture is saved as a copy, the original stays in the vault, and
 // cropping it again can go back to the whole of the original
-export function CropDialog({ editor, pos, onClose }: { editor: Editor; pos: number; onClose: () => void }) {
+export function CropDialog({
+  editor,
+  pos,
+  pageId,
+  onClose,
+}: {
+  editor: Editor;
+  pos: number;
+  // S11: the cropped copy is stored under the page it belongs to
+  pageId?: string | null;
+  onClose: () => void;
+}) {
   const node = editor.state.doc.nodeAt(pos);
   const shownId = typeof node?.attrs.fileId === 'string' ? node.attrs.fileId : null;
   // the picture being cropped, the one in the page or, once asked, the original it was cropped from
@@ -166,6 +197,9 @@ export function CropDialog({ editor, pos, onClose }: { editor: Editor; pos: numb
     try {
       // the whole of the original goes back in the page as it is, no copy of it is made
       if (whole && fileId !== shownId) {
+        // patrol 1422 P2: locked while the dialog was open — the
+        // dispatch must not land in a now-readonly editor
+        if (!editor.isEditable) throw new Error('locked');
         const live = editor.state.doc.nodeAt(pos);
         if (live?.type.name !== 'image' || live.attrs.fileId !== shownId) throw new Error('moved');
         editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...live.attrs, fileId }));
@@ -194,8 +228,13 @@ export function CropDialog({ editor, pos, onClose }: { editor: Editor; pos: numb
       if (!blob) throw new Error('encode');
       const base = stored.meta.name.replace(/\.[^.]+$/, '') || 'image';
       const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1];
-      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })]);
-      if (!meta || editor.isDestroyed) throw new Error('store');
+      // patrol 1503 P2: locked during getFile/encode — refuse
+      // before storeFiles writes an orphan attachment (and its
+      // import record) into the vault; the post-store recheck
+      // below still covers locking during the store itself
+      if (editor.isDestroyed || !editor.isEditable) throw new Error('locked');
+      const [meta] = await storeFiles([new File([blob], `${base}-cropped.${ext}`, { type })], pageId ?? null);
+      if (!meta || editor.isDestroyed || !editor.isEditable) throw new Error('store');
       const live = editor.state.doc.nodeAt(pos);
       if (live?.type.name !== 'image' || live.attrs.fileId !== shownId) throw new Error('moved');
       // a picture given a width keeps showing at the same scale, so the part kept does not grow

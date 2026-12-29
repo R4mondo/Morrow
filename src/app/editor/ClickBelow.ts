@@ -17,8 +17,15 @@ function lineAtEnd(view: EditorView, event: MouseEvent): void {
   event.preventDefault();
 }
 
+// only a plain click starts the new line: a modified one is another gesture
+// (ctrl/cmd multi-select and links, shift extends the selection, ctrl-click
+// is the macOS context menu) and must not insert or swallow the event
+const modified = (event: MouseEvent): boolean =>
+  event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+
 export function clickBelow(view: EditorView, event: MouseEvent): boolean {
-  if (event.button !== 0 || event.target !== view.dom || !view.editable) return false;
+  if (event.button !== 0 || modified(event) || event.target !== view.dom || !view.editable)
+    return false;
   const last = view.dom.lastElementChild;
   if (last && event.clientY <= last.getBoundingClientRect().bottom) return false;
   lineAtEnd(view, event);
@@ -33,7 +40,8 @@ const OWN_CLICKS =
 // page around it. a click in it, under the text, starts a new line too
 function clickUnderPage(view: EditorView) {
   const onDown = (event: MouseEvent) => {
-    if (event.button !== 0 || !view.editable || !(event.target instanceof Element)) return;
+    if (event.button !== 0 || modified(event) || !view.editable) return;
+    if (!(event.target instanceof Element)) return;
     const scroller = view.dom.closest('.page-scroll');
     if (!scroller?.contains(event.target) || view.dom.contains(event.target)) return;
     if (event.target.closest(OWN_CLICKS)) return;

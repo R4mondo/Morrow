@@ -6,7 +6,7 @@ import { fileName, formatValue, formulaResult } from '../../../core/database';
 import { displayTitle } from '../../../core/model';
 import { findPagesByTitle, resolveLinkTarget } from '../../../core/search';
 import { openPage } from '../../router';
-import { propertyChangeCount, stepProperties, useWorkspace } from '../../workspace';
+import { getSession, propertyChangeCount, stepProperties, useWorkspace } from '../../workspace';
 import { PageIcon } from '../Sidebar';
 import { PROP_TYPES } from '../../../core/model';
 import { reservedPropertyName } from '../../../core/vault/pageFile';
@@ -22,8 +22,9 @@ import type {
   PropValue,
   SelectOption,
 } from '../../../core/model';
+import { isEncryptedFilePath } from '../../../core/crypto';
 import { desktop, openExternal } from '../../platform/desktop';
-import { downloadFile, storeFiles } from '../../platform/attachments';
+import { downloadFile, storeFiles, useStoredFileName } from '../../platform/attachments';
 import { Menu } from '../Menu';
 import { Popover } from '../Popover';
 import { PROP_ICONS } from './propIcons';
@@ -88,11 +89,15 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 // opens a file of a files property in the app the system has for it, or saves a copy where there is none
 function openStoredFile(path: string): void {
   const vault = desktop?.vault;
-  if (!vault) {
+  // S5: an encrypted attachment on disk is ciphertext; save the
+  // decrypted copy instead of handing the blob to another app
+  if (!vault || isEncryptedFilePath(path)) {
     void downloadFile(path);
     return;
   }
-  void vault.openFile(path).then((opened) => {
+  // wave29: by where the file is now — its folder may have been
+  // renamed with a page since the row named it
+  void vault.openFile(getSession().currentFileId(path)).then((opened) => {
     if (!opened) toast(t('toasts.fileMissing'), { tone: 'error' });
   });
 }
@@ -101,42 +106,49 @@ function openStoredFile(path: string): void {
 export function FileChips({ paths, onRemove }: { paths: string[]; onRemove?: (path: string) => void }) {
   return (
     <>
-      {paths.map((path) => {
-        const name = fileName(path);
-        const Icon = PICTURE.test(name) ? ImageIcon : FileText;
-        return (
-          <span key={path} className="file-chip" title={path}>
-            <span
-              role="link"
-              tabIndex={0}
-              className="file-chip-name"
-              aria-label={t('database.openFileAria', { name })}
-              onClick={(event) => {
-                event.stopPropagation();
-                openStoredFile(path);
-              }}
-              onKeyDown={(event) => event.key === 'Enter' && openStoredFile(path)}
-            >
-              <Icon size={12} />
-              {name}
-            </span>
-            {onRemove && (
-              <button
-                type="button"
-                className="file-chip-remove"
-                aria-label={t('database.removeFileAria', { name })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRemove(path);
-                }}
-              >
-                <X size={11} />
-              </button>
-            )}
-          </span>
-        );
-      })}
+      {paths.map((path) => (
+        <FileChip key={path} path={path} onRemove={onRemove} />
+      ))}
     </>
+  );
+}
+
+function FileChip({ path, onRemove }: { path: string; onRemove?: (path: string) => void }) {
+  // S5: an encrypted attachment's path is opaque; show the original
+  // name when it resolves, the locked label when it cannot
+  const stored = useStoredFileName(path);
+  const name = stored ?? (isEncryptedFilePath(path) ? t('files.locked') : fileName(path));
+  const Icon = PICTURE.test(name) ? ImageIcon : FileText;
+  return (
+    <span className="file-chip" title={name}>
+      <span
+        role="link"
+        tabIndex={0}
+        className="file-chip-name"
+        aria-label={t('database.openFileAria', { name })}
+        onClick={(event) => {
+          event.stopPropagation();
+          openStoredFile(path);
+        }}
+        onKeyDown={(event) => event.key === 'Enter' && openStoredFile(path)}
+      >
+        <Icon size={12} />
+        {name}
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          className="file-chip-remove"
+          aria-label={t('database.removeFileAria', { name })}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(path);
+          }}
+        >
+          <X size={11} />
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -471,6 +483,9 @@ function WrappedText({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        // composing keys belong to the IME, not commit/discard
+        // (isComposing / keyCode 229, as in shell/ime.ts)
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           commit();
@@ -575,6 +590,9 @@ export function DraftInput({
         settled.current = false;
       }}
       onKeyDown={(event) => {
+        // composing keys belong to the IME, not commit/discard
+        // (isComposing / keyCode 229, as in shell/ime.ts)
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           commit();
@@ -652,6 +670,9 @@ function OptionPicker({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          // a composing Enter confirms the IME candidate, it must not
+          // create/choose an option (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== 'Enter') return;
           event.preventDefault();
           if (query.trim() && !exact) create();
@@ -810,12 +831,15 @@ function RelationPicker({
   // a relation to one database offers its rows, a relation to any page searches them all
   const found = (
     prop.relation
-      ? rowsOf(state, prop.relation)
+      ? // 1312 P1 + 1332 P2: locked rows are skipped here, not
+        // masked — a conceal-masked row listed as selectable
+        // "Untitled" and toggle wrote that into the relation
+        rowsOf(state, prop.relation).filter((page) => !getSession().unreadable.has(page.id))
           .filter(
             (page) => !query.trim() || displayTitle(page).toLowerCase().includes(query.trim().toLowerCase()),
           )
           .slice(0, 50)
-      : findPagesByTitle(state, query, 12)
+      : findPagesByTitle(state, query, 12, getSession().unreadable)
   ).filter((page) => page.id !== row.id);
   const toggle = (title: string) => {
     const next = chosen.has(title.toLowerCase())

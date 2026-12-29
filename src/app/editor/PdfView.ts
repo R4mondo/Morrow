@@ -9,6 +9,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { t } from '../i18n';
 import { getSession } from '../workspace';
 import { toast } from '../ui';
+import { registerCommit } from './commits';
 import { pdfNotes } from './pdfNotes';
 import type { PdfNotes } from './pdfNotes';
 
@@ -162,6 +163,7 @@ export async function mountPdf(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> | null = null;
   let dirty = false;
+  let destroyed = false;
   const status = document.createElement('span');
   status.className = 'pdf-status';
   const save = async () => {
@@ -171,29 +173,52 @@ export async function mountPdf(
     dirty = false;
     status.textContent = t('editor.pdf.saving');
     saving = (async () => {
-      // cleared before saving, so a highlight made while this save runs is noticed and saved after it
-      pdf.annotationStorage.resetModified();
-      // the pdf as it was opened, plus every highlight there is now. with none left, as after the only one is
-      // deleted, that is the pdf as it was opened
-      const bytes = pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : await pdf.getData();
-      const result = await session.replaceFile(fileId, bytes.slice().buffer);
-      if (result.ok) {
-        status.textContent = t('editor.pdf.saved');
-      } else {
+      try {
+        // cleared before saving, so a highlight made while this save runs is noticed and saved after it
+        pdf.annotationStorage.resetModified();
+        // the pdf as it was opened, plus every highlight there is now. with none left, as after the only one is
+        // deleted, that is the pdf as it was opened
+        const bytes = pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : await pdf.getData();
+        const result = await session.replaceFile(fileId, bytes.slice().buffer);
+        if (result.ok) {
+          status.textContent = t('editor.pdf.saved');
+        } else {
+          dirty = true;
+          status.textContent = '';
+          toast(result.error, { tone: 'error' });
+        }
+      } catch (error) {
+        // a thrown save is a failed save: still owed, retried on destroy
         dirty = true;
         status.textContent = '';
-        toast(result.error, { tone: 'error' });
+        toast(String(error), { tone: 'error' });
       }
     })().finally(() => (saving = null));
     await saving;
   };
   const changed = () => {
+    if (destroyed) return;
     dirty = true;
     status.textContent = t('editor.pdf.edited');
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void save(), SAVE_DELAY_MS);
   };
   noteChanged = changed;
+  // a highlight still in its debounce, or mid-write, is owed like an
+  // editor's keystrokes: switching vault or closing commits first and
+  // waits for this, instead of reloading before the write lands. a
+  // failed save leaves dirty with no timer, so a flush retries it once;
+  // a change made while that runs is saved by the next turn of the loop
+  const flushSave = async () => {
+    while (timer || dirty || saving) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const wasDirty = dirty;
+      await save().catch(() => undefined);
+      if (wasDirty && dirty && !timer) break; // the retry failed too, nothing more to do here
+    }
+  };
+  const unregisterCommit = registerCommit(flushSave);
 
   if (canHighlight) {
     const storage = pdf.annotationStorage as unknown as {
@@ -311,10 +336,10 @@ export async function mountPdf(
       notes?.destroy();
       resize.disconnect();
       labeller.disconnect();
-      if (timer) {
-        clearTimeout(timer);
-        await save().catch(() => undefined);
-      } else if (saving) await saving;
+      unregisterCommit();
+      await flushSave();
+      destroyed = true;
+      if (timer) clearTimeout(timer);
       // a viewer let go of before its first page was read would report the pdf as broken
       await viewer.firstPagePromise?.catch(() => undefined);
       // the viewer listens to the whole window for text being selected, which has to stop with it

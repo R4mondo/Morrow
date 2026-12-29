@@ -1,7 +1,7 @@
 import { docToDocx } from '../core/docx';
 import type { DocxPicture } from '../core/docx';
 import { htmlFileToMarkdown } from './htmlImport';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
 import { mathFonts, mathStyles, renderMathHtml, usesMath } from './mathExport';
 import {
   dailyInsertIndex,
@@ -12,13 +12,25 @@ import {
   JOURNAL_TITLE,
 } from '../core/daily';
 import { fileIdsInDoc, remapFileIds } from '../core/doc';
-import { parseCsv, planArchiveImport } from '../core/importer';
+import { parseCsv, planArchiveImport, takeWithinBudget, unzipAll } from '../core/importer';
 import type { ArchiveEntry } from '../core/importer';
 import { canvasDoc, emptyCanvas } from '../core/canvas';
 import type { Command } from '../core/commands';
-import { defaultDatabase, tableIntoDatabase } from '../core/database';
+import { defaultDatabase, mapPropertyFileIds, tableIntoDatabase } from '../core/database';
 import { displayTitle } from '../core/model';
-import type { FileId, FileMeta, PageId, PageKind, PropValue, Snapshot } from '../core/model';
+import type {
+  FileId,
+  FileMeta,
+  PageId,
+  PageKind,
+  PageMeta,
+  PropValue,
+  Snapshot,
+  WorkspaceState,
+} from '../core/model';
+// wave8: Morrow exports must not carry Whoop revision deletions; the
+// revision parser is pure (core/model types only), so app can use it
+import { finalDoc } from '../shell/trackchanges';
 import { databaseFromSubpages, fieldsForMove, releaseRow } from '../core/properties';
 import { buildSite, docToHtml, standalonePage } from '../core/site';
 import {
@@ -33,23 +45,33 @@ import {
 import { takeProperties, writeProperty } from '../core/vault/pageFile';
 import {
   attachmentNames,
+  backupFileIds,
   base64ToBytes,
   bytesToBase64,
   createBackup,
+  exportTotalWithinBudget,
+  fileIdsOfPages,
+  fileUseIndex,
+  MAX_EXPORT_TOTAL_BYTES,
   pageMarkdown,
   parseBackup,
+  planBackupFiles,
   planMarkdownImport,
   planRestore,
-  referencedFileIds,
   safeFileName,
+  snapshotFileIds,
+  unusedFileIds,
   workspaceMarkdownFiles,
 } from '../core/portability';
 import type { BackupFile } from '../core/portability';
-import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages } from '../core/tree';
+import { childrenOf, descendantsOf, isEffectivelyTrashed, livePages, visibleTitleOf } from '../core/tree';
 import { commitEditors } from './editor/commits';
 import { storeFiles } from './platform/attachments';
 import { desktop } from './platform/desktop';
-import { newId, pickFiles, saveFile, stamp } from './platform/files';
+import { newId, pickFiles, stamp } from './platform/files';
+import { scrubPrintPageLinks } from './platform/printScrub';
+import { recordedEgress, recordedImport, recordedSaveFile } from './platform/recordedSave';
+import type { RecordedSaveDeps } from './platform/recordedSave';
 import { getPreferences, setPreferences } from './platform/preferences';
 import { navigate, openPage, parseRoute } from './router';
 import type { Route } from './router';
@@ -95,7 +117,19 @@ export function createPage(
 // moves a page under a new parent, carrying its values into or out of a database as frontmatter
 export function movePage(id: PageId, parentId: PageId | null, index?: number): boolean {
   const now = Date.now();
-  const plan = fieldsForMove(getState().pages, id, parentId, newId);
+  // wave43: page.move itself is allowed for an unreadable page (it
+  // persists via the registry), but the field conversion rode in the
+  // same runAll, so moving a locked page into/out of a database
+  // failed whole — and a locked-in-session page's retained
+  // frontmatter taught the destination columns/options. Skip the
+  // conversion when the page or the destination cannot be read; the
+  // frontmatter stays put and is adopted when the page is read
+  // again (readFile takeProperties), the wave42 deferral rule
+  const unreadable = getSession().unreadable;
+  const plan =
+    unreadable.has(id) || (parentId !== null && unreadable.has(parentId))
+      ? null
+      : fieldsForMove(getState().pages, id, parentId, newId);
   const commands: Command[] = [];
   if (plan?.database)
     commands.push({ type: 'database.set', id: plan.database.id, database: plan.database.database, now });
@@ -117,7 +151,20 @@ export function turnIntoDatabase(id: PageId): void {
   const page = state.pages[id];
   if (!page || page.kind !== 'page' || page.encrypted || page.dailyDate) return;
   const now = Date.now();
-  const adopted = databaseFromSubpages(state.pages, id, newId, () => defaultDatabase(newId));
+  // wave43: a subpage that could not be read is left out of the
+  // conversion instead of poisoning the batch — locked in-session
+  // its retained frontmatter made the whole turn fail (and taught
+  // columns/options), while locked at load, with no frontmatter,
+  // the same turn succeeded. It keeps its frontmatter and is
+  // adopted when it is read again, as in wave42
+  const unreadable = getSession().unreadable;
+  const pages = Object.fromEntries(
+    Object.values(state.pages).map((entry) => [
+      entry.id,
+      unreadable.has(entry.id) ? { ...entry, properties: {}, extra: {} } : entry,
+    ]),
+  );
+  const adopted = databaseFromSubpages(pages, id, newId, () => defaultDatabase(newId));
   const result = runAll([
     { type: 'page.setKind', id, kind: 'database', now },
     { type: 'database.set', id, database: adopted.database, now },
@@ -197,7 +244,11 @@ export function ensureToday(date = new Date()): PageId | null {
   const id = newId();
   const siblings = childrenOf(getState().pages, journal.id);
   const title = dailyTitle(date, dateLocale());
-  const template = dailyTemplate(getState());
+  // wave44: a daily template that cannot be read contributes
+  // nothing — locked in-session its retained fields would leak into
+  // every new daily note, locked at load it silently made empty ones
+  const found = dailyTemplate(getState());
+  const template = found && !templateSourceRefused(found.id) ? found : null;
   const templateDoc = template ? getState().docs[template.id] : undefined;
   const result = run({
     type: 'page.create',
@@ -298,7 +349,31 @@ export async function captureFilesToToday(files: File[]): Promise<number> {
     now: Date.now(),
     doc: { ...doc, content: [...existing, ...blocks] },
   });
-  return result.ok ? stored.length : 0;
+  if (!result.ok) {
+    // NO-GO 4 / Astra R5: never leave the just-stored files orphaned
+    // or silent — the original error stays, and a cleanup failure is
+    // appended with the paths that remain
+    let cleanupNote = '';
+    try {
+      await getSession().deleteFiles(stored.map((file) => file.id));
+    } catch (error) {
+      cleanupNote = ` Stored files could not be removed: ${message(error)}`;
+    }
+    toast(t('toasts.importFailed', { error: `${result.error}${cleanupNote}` }), {
+      tone: 'error',
+    });
+    return 0;
+  }
+  return stored.length;
+}
+
+// S6: a template source that is encrypted — locked or unlocked —
+// never copies into a plaintext template, page, row or daily note.
+// Wave44 refused the locked (unreadable) source; the unlocked one
+// leaked the same fields with its doc attached. Duplicate already
+// refuses an encrypted page at the session guard; templates match.
+function templateSourceRefused(id: PageId): boolean {
+  return getSession().unreadable.has(id) || getState().pages[id]?.encrypted === true;
 }
 
 export function createTemplatesPage(): PageId | null {
@@ -321,7 +396,7 @@ function carryTemplateFields(
   const state = getState();
   const page = state.pages[pageId];
   const template = state.pages[templateId];
-  if (!page || !template) return;
+  if (!page || !template || templateSourceRefused(templateId)) return;
   const now = Date.now();
   const fill = (value: unknown): unknown =>
     typeof value === 'string' ? fillTemplate(value, values) : Array.isArray(value) ? value.map(fill) : value;
@@ -354,6 +429,10 @@ function carryTemplateFields(
 // a new page that starts as a copy of a template, with its date and title fields filled in
 // an empty page takes on a template, its text and its icon and tags where it has none of its own
 export function applyTemplateTo(pageId: PageId, templateId: PageId): boolean {
+  // wave44: an unreadable template has no doc to apply — the empty
+  // fallback would overwrite the target, and its retained fields
+  // would leak into it (duplicatePage is guarded the same way)
+  if (templateSourceRefused(templateId)) return false;
   commitEditors();
   const state = getState();
   const page = state.pages[pageId];
@@ -374,6 +453,7 @@ export function applyTemplateTo(pageId: PageId, templateId: PageId): boolean {
 }
 
 export function createFromTemplate(templateId: PageId, parentId: PageId | null): PageId | null {
+  if (templateSourceRefused(templateId)) return null;
   const state = getState();
   const template = state.pages[templateId];
   if (!template) return null;
@@ -416,6 +496,10 @@ export function createRowFromTemplate(
   templateId: PageId,
   values: Record<string, PropValue> = {},
 ): PageId | null {
+  // wave44: neither side may be unreadable — a locked template
+  // leaks its retained values into the row, and options taught to
+  // an unreadable database dangle when its set is refused
+  if (templateSourceRefused(templateId) || getSession().unreadable.has(dbId)) return null;
   const id = newId();
   if (!run({ type: 'page.create', id, parentId: dbId, now: Date.now(), properties: values }).ok) return null;
   applyTemplateTo(id, templateId);
@@ -447,7 +531,10 @@ export function createRowFromTemplate(
 export function saveAsTemplate(id: PageId): void {
   const state = getState();
   const page = state.pages[id];
-  if (!page) return;
+  // wave44: a page that cannot be read must not be copied into a
+  // plaintext template — locked in-session its retained frontmatter
+  // and row values would leak, locked at load the copy was empty
+  if (!page || templateSourceRefused(id)) return;
   const container = findTemplatesPage(state)?.id ?? createTemplatesPageQuietly();
   if (!container) return;
   const copy = newId();
@@ -574,12 +661,17 @@ export function deleteForever(id: PageId): void {
     confirmLabel: t('dialogs.confirmDelete.confirmButton'),
     danger: true,
     onConfirm: () => {
-      const files = filesOf([id, ...descendantsOf(state.pages, id).map((page) => page.id)]);
-      const result = run({ type: 'page.deleteForever', id });
-      if (result.ok) void removeFilesLeftBehind(files);
-      if (result.ok)
-        for (const pane of panesShowing((route) => route.name === 'page' && !result.value.pages[route.id]))
-          navigate({ name: 'trash' }, { pane });
+      void (async () => {
+        const files = await filesOfWithHistory([
+          id,
+          ...descendantsOf(getState().pages, id).map((page) => page.id),
+        ]);
+        const result = run({ type: 'page.deleteForever', id });
+        if (result.ok) void removeFilesLeftBehind(files);
+        if (result.ok)
+          for (const pane of panesShowing((route) => route.name === 'page' && !result.value.pages[route.id]))
+            navigate({ name: 'trash' }, { pane });
+      })();
     },
   });
 }
@@ -591,45 +683,98 @@ export function emptyTrash(count: number): void {
     confirmLabel: t('dialogs.emptyTrash.confirmButton'),
     danger: true,
     onConfirm: () => {
-      const live = new Set(livePages(getState().pages).map((page) => page.id));
-      const files = filesOf(Object.keys(getState().pages).filter((id) => !live.has(id)));
-      if (run({ type: 'trash.empty' }).ok) void removeFilesLeftBehind(files);
+      void (async () => {
+        const live = new Set(livePages(getState().pages).map((page) => page.id));
+        const files = await filesOfWithHistory(
+          Object.keys(getState().pages).filter((id) => !live.has(id)),
+        );
+        if (run({ type: 'trash.empty' }).ok) void removeFilesLeftBehind(files);
+      })();
     },
   });
 }
 
-// the images and files the pages hold
+// the images and files the pages hold, covers included (wave27)
 function filesOf(ids: PageId[]): Set<FileId> {
-  const docs = getState().docs;
-  return new Set(ids.flatMap((id) => (docs[id] ? fileIdsInDoc(docs[id]) : [])));
+  return fileIdsOfPages(getState(), ids);
+}
+
+// wave29: covers and a row's files values ride on the page, not in
+// the doc — when stored files land under different ids (a restore
+// conflict, a vault import), they remap with the docs or point at
+// whatever holds the old id here. The parent database's definition
+// says which properties are files; it may be among the incoming
+// pages or already in the workspace.
+function remapPageFiles(pages: PageMeta[], fileIds: ReadonlyMap<string, string>): PageMeta[] {
+  if (fileIds.size === 0) return pages;
+  const byId = new Map(
+    [...Object.values(getState().pages), ...pages].map((page) => [page.id, page] as const),
+  );
+  return pages.map((page) => {
+    const parent = page.parentId ? byId.get(page.parentId) : undefined;
+    const database = parent?.kind === 'database' ? parent.database : null;
+    const { properties } = mapPropertyFileIds(database, page.properties, (id) => fileIds.get(id));
+    const cover = page.cover && fileIds.has(page.cover) ? fileIds.get(page.cover)! : page.cover;
+    return properties === page.properties && cover === page.cover
+      ? page
+      : { ...page, cover, properties };
+  });
+}
+
+// wave28: the same, plus the files only the pages' versions hold —
+// an old cover, a picture edited out of the doc. Gathered before the
+// pages go, because their history goes with them and afterwards
+// nothing names those files as candidates; removeFilesLeftBehind
+// still spares anything another page or version uses.
+async function filesOfWithHistory(ids: PageId[]): Promise<Set<FileId>> {
+  const files = filesOf(ids);
+  const wanted = new Set(ids);
+  const snapshots = (await getSession().allSnapshots()).filter((snapshot) =>
+    wanted.has(snapshot.pageId),
+  );
+  for (const id of snapshotFileIds(snapshots, getState())) files.add(id);
+  return files;
 }
 
 // once pages are deleted for good, the files only they used are deleted from the attachments folder too.
 // a file another page, the trash or a page version still uses stays
 async function removeFilesLeftBehind(files: Set<FileId>): Promise<void> {
   if (files.size === 0) return;
-  // a locked page's content isn't known, it might use the same files
-  const { pages, docs } = getState();
-  if (Object.values(pages).some((page) => page.encrypted && !docs[page.id])) return;
   try {
     await getSession().flush();
-    const used = await usedFileIds();
-    const unused = [...files].filter((id) => !used.has(getSession().currentFileId(id)));
-    if (unused.length) await getSession().deleteFiles(unused);
+    const index = await currentFileUseIndex();
+    // slice3: a locked encrypted or unreadable page's content isn't
+    // known, it might use the same files — the same unknown guard
+    // cleanup uses (unreadable was missing here)
+    if (index.unknown) return;
+    const unused = [...files].filter((id) => !index.used.has(getSession().currentFileId(id)));
+    if (unused.length) {
+      try {
+        await getSession().deleteFiles(unused);
+      } catch (error) {
+        // Astra R5: a cleanup failure names the paths that remain
+        toast(`Files of deleted pages could not be removed: ${message(error)}`, {
+          tone: 'error',
+        });
+      }
+    }
   } catch (error) {
     console.warn('Morrow could not remove the files of deleted pages:', error);
   }
 }
 
-// every file a page or page version uses, by where it is now. a folder renamed with its page takes its
+// slice3: the shared file-use index, by where each file is now. a folder renamed with its page takes its
 // pictures along while pages still name them by where they were, which would otherwise count them unused
-async function usedFileIds(): Promise<Set<FileId>> {
+export async function currentFileUseIndex() {
   const session = getSession();
-  const used = new Set([...referencedFileIds(getState())].map((id) => session.currentFileId(id)));
-  for (const snapshot of await session.allSnapshots()) {
-    for (const id of fileIdsInDoc(snapshot.doc)) used.add(session.currentFileId(id));
-  }
-  return used;
+  const index = fileUseIndex(getState(), await session.allSnapshots(), session.unreadable);
+  const mapped = (ids: Set<FileId>) => new Set([...ids].map((id) => session.currentFileId(id)));
+  return {
+    ...index,
+    used: mapped(index.used),
+    knownOpen: mapped(index.knownOpen),
+    usedBy: new Map([...index.usedBy].map(([id, pages]) => [session.currentFileId(id), pages] as const)),
+  };
 }
 
 // pages left in the trash longer than the days set in Settings are deleted for good, with the files only
@@ -643,11 +788,14 @@ export function emptyOldTrash(now = Date.now()): void {
   );
   if (!old.length) return;
   const ids = old.flatMap((page) => [page.id, ...descendantsOf(pages, page.id).map((child) => child.id)]);
-  const files = filesOf(ids);
-  let removed = false;
-  for (const page of old)
-    if (getState().pages[page.id]) removed = run({ type: 'page.deleteForever', id: page.id }).ok || removed;
-  if (removed) void removeFilesLeftBehind(files);
+  void (async () => {
+    const files = await filesOfWithHistory(ids);
+    let removed = false;
+    for (const page of old)
+      if (getState().pages[page.id])
+        removed = run({ type: 'page.deleteForever', id: page.id }).ok || removed;
+    if (removed) void removeFilesLeftBehind(files);
+  })();
 }
 
 export function duplicatePage(id: PageId): void {
@@ -678,19 +826,64 @@ async function fileIndex(): Promise<Record<FileId, FileMeta>> {
   return Object.fromEntries((await getSession().listFiles()).map((file) => [file.id, file]));
 }
 
+const EXPORT_TOO_LARGE =
+  'Export too large: the total size passes the 500 MB export limit. Nothing was exported.';
+
+// patrol 1012: aggregate export budget. Callers preflight from file
+// metadata before loading bytes; this loader re-checks actual bytes
+// as they land (metadata can lie), and zipBytes refuses past the cap
+// whatever a caller checked. Returns false when the budget ran out —
+// the caller discards the partial entries and says so.
 async function zipAttachments(
   paths: Map<FileId, string>,
   entries: Record<string, Uint8Array>,
   prefix: string,
-) {
+): Promise<boolean> {
+  let total = Object.values(entries).reduce((n, entry) => n + entry.byteLength, 0);
   for (const [id, path] of paths) {
     const file = await getSession().getFile(id);
-    if (file) entries[`${prefix}${path}`] = new Uint8Array(file.data);
+    if (!file) continue;
+    total += file.data.byteLength;
+    if (total > MAX_EXPORT_TOTAL_BYTES) return false;
+    entries[`${prefix}${path}`] = new Uint8Array(file.data);
   }
+  return true;
 }
 
 function zipBytes(entries: Record<string, Uint8Array>): Uint8Array<ArrayBuffer> {
+  if (!exportTotalWithinBudget(Object.values(entries).map((entry) => entry.byteLength)))
+    throw new Error(EXPORT_TOO_LARGE);
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
+}
+
+function saveZip(name: string, entries: Record<string, Uint8Array>, type: string): void {
+  try {
+    recordedSaveFile(name, zipBytes(entries), type);
+  } catch (error) {
+    toast(message(error), { tone: 'error' });
+  }
+}
+
+// preflight from metadata sizes (scaled for base64 where the payload
+// encodes them), before any attachment bytes are loaded
+function attachmentsWithinBudget(
+  ids: Iterable<FileId>,
+  index: Record<FileId, FileMeta>,
+  scale = 1,
+  extraBytes = 0,
+): boolean {
+  const sizes = [...ids].map((id) => Math.ceil((index[id]?.size ?? 0) * scale));
+  return exportTotalWithinBudget([...sizes, extraBytes]);
+}
+
+// wave8: every text export serialises the No-Markup final view, so
+// `{--deleted--}` wording never leaves in md/html/docx/zip/site.
+// Backup is the deliberate exception (faithful vault copy).
+function finalState(state: WorkspaceState): WorkspaceState {
+  return {
+    ...state,
+    docs: Object.fromEntries(Object.entries(state.docs).map(([id, doc]) => [id, finalDoc(doc)])),
+  };
 }
 
 // a page with attachments exports as a zip so its images travel with it
@@ -706,19 +899,48 @@ export async function exportPageMarkdown(id: PageId): Promise<void> {
     });
     return;
   }
+  // wave45: a page that cannot be read exports nothing — corrupted
+  // in-session its retained doc is stale plaintext, locked at load
+  // there is no doc and the export silently did nothing
+  if (getSession().unreadable.has(id)) return;
+  // patrol 1012: a trashed page (or one under a trashed parent) does
+  // not export single-page — publishSite already refused, the four
+  // single-page exports did not. Fail-closed until Raymond decides
+  // whether trash export is a deliberate recovery channel; restoring
+  // the page first is the way out meanwhile.
+  if (isEffectivelyTrashed(state.pages, id)) {
+    toast('This page is in the trash, so it was not exported. Restore it first to export it.', {
+      tone: 'error',
+    });
+    return;
+  }
   const name = safeFileName(displayTitle(page));
   const ids = fileIdsInDoc(doc);
   if (ids.length === 0) {
-    saveFile(`${name}.md`, pageMarkdown(state, id), 'text/markdown;charset=utf-8');
+    recordedSaveFile(
+      `${name}.md`,
+      pageMarkdown(finalState(state), id, undefined, getSession().unreadable),
+      'text/markdown;charset=utf-8',
+    );
     return;
   }
-  const names = attachmentNames(ids, await fileIndex());
+  const index = await fileIndex();
+  if (!attachmentsWithinBudget(ids, index)) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
+  const names = attachmentNames(ids, index);
   const paths = new Map([...names].map(([fileId, file]) => [fileId, `attachments/${file}`]));
   const entries: Record<string, Uint8Array> = {
-    [`${name}/${name}.md`]: strToU8(pageMarkdown(state, id, (fileId) => paths.get(fileId) ?? null)),
+    [`${name}/${name}.md`]: strToU8(
+      pageMarkdown(finalState(state), id, (fileId) => paths.get(fileId) ?? null, getSession().unreadable),
+    ),
   };
-  await zipAttachments(paths, entries, `${name}/`);
-  saveFile(`${name}.zip`, zipBytes(entries), 'application/zip');
+  if (!(await zipAttachments(paths, entries, `${name}/`))) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
+  saveZip(`${name}.zip`, entries, 'application/zip');
 }
 
 // a page as one html file that opens in any browser, its pictures held inside it so nothing else is needed
@@ -732,14 +954,38 @@ export async function exportPageHtml(id: PageId): Promise<void> {
     toast(t('toasts.encryptedNotExported'), { tone: 'error' });
     return;
   }
-  const pictures = new Map<string, string>();
-  for (const fileId of fileIdsInDoc(doc)) {
-    const file = await getSession().getFile(fileId);
-    if (file)
-      pictures.set(fileId, `data:${file.meta.type};base64,${bytesToBase64(new Uint8Array(file.data))}`);
+  if (getSession().unreadable.has(id)) return;
+  // patrol 1012: a trashed page (or one under a trashed parent) does
+  // not export single-page — publishSite already refused, the four
+  // single-page exports did not. Fail-closed until Raymond decides
+  // whether trash export is a deliberate recovery channel; restoring
+  // the page first is the way out meanwhile.
+  if (isEffectivelyTrashed(state.pages, id)) {
+    toast('This page is in the trash, so it was not exported. Restore it first to export it.', {
+      tone: 'error',
+    });
+    return;
   }
-  const body = docToHtml(doc, {
-    titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
+  const ids = fileIdsInDoc(doc);
+  // base64 inflates by 4/3: budget the encoded payload, before loading
+  if (!attachmentsWithinBudget(ids, await fileIndex(), 4 / 3)) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
+  const pictures = new Map<string, string>();
+  for (const fileId of ids) {
+    const file = await getSession().getFile(fileId);
+    if (file) {
+      // meta.type is recorded data, not proof: only a plain mime
+      // shape may be spliced into the data URI (patrol 1012 P2)
+      const mime = /^[a-z]+\/[a-z0-9.+-]+$/i.test(file.meta.type)
+        ? file.meta.type
+        : 'application/octet-stream';
+      pictures.set(fileId, `data:${mime};base64,${bytesToBase64(new Uint8Array(file.data))}`);
+    }
+  }
+  const body = docToHtml(finalDoc(doc), {
+    titleOf: (other) => visibleTitleOf(state.pages, other, getSession().unreadable),
     // other pages are not in the file, their links stay as their names
     href: () => null,
     assetPath: (fileId) => pictures.get(fileId) ?? '',
@@ -754,7 +1000,7 @@ export async function exportPageHtml(id: PageId): Promise<void> {
     );
   }
   const html = standalonePage(title, body, { font: getPreferences().font, icon: page.icon, styles });
-  saveFile(`${safeFileName(title)}.html`, html, 'text/html;charset=utf-8');
+  recordedSaveFile(`${safeFileName(title)}.html`, html, 'text/html;charset=utf-8');
 }
 
 // a page as a word document. pictures go in at their size, those word can't show are turned into pngs
@@ -768,7 +1014,24 @@ export async function exportPageDocx(id: PageId): Promise<void> {
     toast(t('toasts.encryptedNotExported'), { tone: 'error' });
     return;
   }
+  if (getSession().unreadable.has(id)) return;
+  // patrol 1012: a trashed page (or one under a trashed parent) does
+  // not export single-page — publishSite already refused, the four
+  // single-page exports did not. Fail-closed until Raymond decides
+  // whether trash export is a deliberate recovery channel; restoring
+  // the page first is the way out meanwhile.
+  if (isEffectivelyTrashed(state.pages, id)) {
+    toast('This page is in the trash, so it was not exported. Restore it first to export it.', {
+      tone: 'error',
+    });
+    return;
+  }
+  if (!attachmentsWithinBudget(fileIdsInDoc(doc), await fileIndex())) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
   const pictures = new Map<string, DocxPicture>();
+  let oversizedPictures = 0;
   for (const fileId of fileIdsInDoc(doc)) {
     const file = await getSession().getFile(fileId);
     if (!file || !file.meta.type.startsWith('image/')) continue;
@@ -776,6 +1039,13 @@ export async function exportPageDocx(id: PageId): Promise<void> {
       const blob = new Blob([file.data], { type: file.meta.type });
       const bitmap = await createImageBitmap(blob);
       const { width, height } = bitmap;
+      // patrol 1012: a picture bomb must not be canvas-decoded at
+      // full size; past the pixel cap it is left out and said
+      if (width * height > 50_000_000) {
+        bitmap.close();
+        oversizedPictures += 1;
+        continue;
+      }
       const kind = /png|jpe?g|gif/.exec(file.meta.type)?.[0];
       let data = new Uint8Array(file.data);
       let extension: DocxPicture['extension'] =
@@ -787,7 +1057,10 @@ export async function exportPageDocx(id: PageId): Promise<void> {
         canvas.height = height;
         canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
         const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-        if (!png) continue;
+        if (!png) {
+          bitmap.close();
+          continue;
+        }
         data = new Uint8Array(await png.arrayBuffer());
         extension = 'png';
       }
@@ -798,17 +1071,22 @@ export async function exportPageDocx(id: PageId): Promise<void> {
     }
   }
   const title = displayTitle(page);
-  const files = docToDocx(doc, {
+  const files = docToDocx(finalDoc(doc), {
     title,
     picture: (fileId) => pictures.get(fileId) ?? null,
-    titleOf: (other) => (state.pages[other] ? displayTitle(state.pages[other]!) : null),
+    titleOf: (other) => visibleTitleOf(state.pages, other, getSession().unreadable),
   });
   const entries: Record<string, Uint8Array> = {};
   for (const [path, content] of Object.entries(files))
     entries[path] = typeof content === 'string' ? strToU8(content) : content;
-  saveFile(
+  if (oversizedPictures)
+    toast(
+      `${oversizedPictures} picture${oversizedPictures === 1 ? '' : 's'} left out of the Word file (too large to include).`,
+      { tone: 'error' },
+    );
+  saveZip(
     `${safeFileName(title)}.docx`,
-    zipBytes(entries),
+    entries,
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   );
 }
@@ -816,8 +1094,28 @@ export async function exportPageDocx(id: PageId): Promise<void> {
 // the open page exactly as it looks, through the system's pdf printer
 export async function exportPagePdf(id: PageId): Promise<void> {
   commitEditors();
-  const page = getState().pages[id];
-  if (!page || !desktop) return;
+  const state = getState();
+  const page = state.pages[id];
+  if (!page) return;
+  // slice 1 (2026-12-21 audit P1-6): same encrypted gate as
+  // md/html/docx — an unlocked encrypted page must not print to PDF
+  // just because its plaintext is in memory.
+  if (page.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
+  if (!desktop || getSession().unreadable.has(id)) return;
+  // patrol 1012: a trashed page (or one under a trashed parent) does
+  // not export single-page — publishSite already refused, the four
+  // single-page exports did not. Fail-closed until Raymond decides
+  // whether trash export is a deliberate recovery channel; restoring
+  // the page first is the way out meanwhile.
+  if (isEffectivelyTrashed(state.pages, id)) {
+    toast('This page is in the trash, so it was not exported. Restore it first to export it.', {
+      tone: 'error',
+    });
+    return;
+  }
   const showing = panesShowing((route) => route.name === 'page' && route.id === id);
   if (showing.length === 0) openPage(id);
   // pictures and diagrams get a moment to finish drawing
@@ -843,11 +1141,26 @@ export async function exportPagePdf(id: PageId): Promise<void> {
   root.spellcheck = false;
   for (const [element] of checked) element.spellcheck = false;
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // patrol 1652: print captures the live DOM — concealed pageLink
+  // labels mask for the print exactly as in every other export
+  const restorePrintLabels = scrubPrintPageLinks(document, (other) =>
+    visibleTitleOf(getState().pages, other, getSession().unreadable),
+  );
   try {
-    const result = await desktop.exportPdf(displayTitle(page));
-    if (result.ok) toast(t('toasts.pdfSaved', { filename: result.path.split(/[\\/]/).pop() ?? 'PDF' }));
-    else if (result.error) toast(t('toasts.pdfExportFailed', { error: result.error }), { tone: 'error' });
+    // wave9: PDF print is egress too — intent line before the dialog
+    let pdfPath = '';
+    let pdfError = '';
+    const printPdf = desktop.exportPdf;
+    const saved = await recordedEgress('page PDF (.pdf)', async () => {
+      const result = await printPdf(displayTitle(page));
+      if (result.ok) pdfPath = result.path;
+      else if (result.error) pdfError = result.error;
+      return result.ok;
+    });
+    if (saved) toast(t('toasts.pdfSaved', { filename: pdfPath.split(/[\\/]/).pop() ?? 'PDF' }));
+    else if (pdfError) toast(t('toasts.pdfExportFailed', { error: pdfError }), { tone: 'error' });
   } finally {
+    restorePrintLabels();
     root.classList.remove('is-printing');
     delete root.dataset.printPane;
     root.spellcheck = spelling;
@@ -862,14 +1175,23 @@ export async function exportPagePdf(id: PageId): Promise<void> {
 
 async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
   if (!includeAttachments) return [];
-  const ids = referencedFileIds(getState());
-  for (const snapshot of await getSession().allSnapshots()) {
-    for (const fileId of fileIdsInDoc(snapshot.doc)) ids.add(fileId);
-  }
+  // wave27: only the files of the pages the backup carries — an
+  // encrypted page's cover/attachments must not ride along in plaintext
+  // B4: no snapshot files — the backup carries no snapshots
+  const ids = backupFileIds(getState(), [], getSession().unreadable);
+  // patrol 1012: budget the base64 payload (4/3 the bytes) from
+  // metadata before loading or encoding anything; a backup past the
+  // cap fails declared instead of building a multi-GB string that
+  // the desktop side then refuses
+  if (!attachmentsWithinBudget(ids, await fileIndex(), 4 / 3)) throw new Error(EXPORT_TOO_LARGE);
   const files: BackupFile[] = [];
+  let encoded = 0;
   for (const id of ids) {
     const file = await getSession().getFile(id);
-    if (file) files.push({ ...file.meta, data: bytesToBase64(new Uint8Array(file.data)) });
+    if (!file) continue;
+    encoded += Math.ceil(file.data.byteLength * (4 / 3));
+    if (encoded > MAX_EXPORT_TOTAL_BYTES) throw new Error(EXPORT_TOO_LARGE);
+    files.push({ ...file.meta, data: bytesToBase64(new Uint8Array(file.data)) });
   }
   return files;
 }
@@ -877,13 +1199,20 @@ async function backupFiles(includeAttachments = true): Promise<BackupFile[]> {
 async function backupJson(includeAttachments = true): Promise<string> {
   commitEditors();
   await getSession().flush();
-  return JSON.stringify(createBackup(getState(), new Date(), await backupFiles(includeAttachments)));
+  return JSON.stringify(
+    createBackup(getState(), new Date(), await backupFiles(includeAttachments), getSession().unreadable),
+  );
 }
 
 export async function exportBackup(): Promise<void> {
   try {
-    saveFile(`morrow-backup-${stamp()}.json`, await backupJson(), 'application/json');
-    toast(t('toasts.backupSaved'));
+    const saved = await recordedSaveFile(
+      `morrow-backup-${stamp()}.json`,
+      await backupJson(),
+      'application/json',
+      { label: 'backup (.json, faithful vault copy)' },
+    );
+    if (saved) toast(t('toasts.backupSaved'));
   } catch (error) {
     toast(t('toasts.backupFailed', { error: message(error) }), { tone: 'error' });
   }
@@ -891,15 +1220,28 @@ export async function exportBackup(): Promise<void> {
 
 export async function exportAllMarkdown(): Promise<void> {
   commitEditors();
-  const { files, attachments } = workspaceMarkdownFiles(getState(), await fileIndex());
+  const index = await fileIndex();
+  const { files, attachments } = workspaceMarkdownFiles(
+    finalState(getState()),
+    index,
+    getSession().unreadable,
+  );
   if (files.length === 0) {
     toast(t('toasts.noPagesToExport'));
     return;
   }
+  const textBytes = files.reduce((n, file) => n + file.content.length, 0);
+  if (!attachmentsWithinBudget(attachments.keys(), index, 1, textBytes)) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
   const entries: Record<string, Uint8Array> = {};
   for (const file of files) entries[`Morrow/${file.path}`] = strToU8(file.content);
-  await zipAttachments(attachments, entries, 'Morrow/');
-  saveFile(`morrow-markdown-${stamp()}.zip`, zipBytes(entries), 'application/zip');
+  if (!(await zipAttachments(attachments, entries, 'Morrow/'))) {
+    toast(EXPORT_TOO_LARGE, { tone: 'error' });
+    return;
+  }
+  saveZip(`morrow-markdown-${stamp()}.zip`, entries, 'application/zip');
 }
 
 // a folder of plain html pages to put on any web host, a free alternative to paid publishing services
@@ -907,6 +1249,18 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
   commitEditors();
   const state = getState();
   const root = rootId ? state.pages[rootId] : undefined;
+  // slice 1 (2026-12-21 audit P0-2): publishing is the largest egress
+  // surface, so a named root that is missing, encrypted, unreadable
+  // or trashed refuses outright — never its children alone, and a
+  // missing root never falls through to the whole vault. buildSite
+  // enforces the same gate for direct callers.
+  if (rootId && !root) return;
+  if (root?.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
+  if (rootId && getSession().unreadable.has(rootId)) return;
+  if (root && isEffectivelyTrashed(state.pages, root.id)) return;
   const location = getSession().location;
   const title = root
     ? displayTitle(root)
@@ -914,11 +1268,12 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
       ? (location.split(/[\\/]/).filter(Boolean).pop() ?? 'Morrow')
       : 'Morrow';
   try {
-    const site = buildSite(state, {
+    const site = buildSite(finalState(state), {
       font: getPreferences().font,
       rootId,
       title,
       renderMath: renderMathHtml,
+      unreadable: getSession().unreadable,
     });
     const folder = safeFileName(title);
     const entries: Record<string, Uint8Array> = {};
@@ -929,11 +1284,21 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
       for (const [name, bytes] of await mathFonts()) entries[`${folder}/katex/${name}`] = bytes;
     }
     for (const file of site.files) entries[`${folder}/${file.path}`] = strToU8(file.content);
-    for (const [fileId, path] of site.assets) {
-      const file = await getSession().getFile(fileId);
-      if (file) entries[`${folder}/${path}`] = new Uint8Array(file.data);
+    const textBytes = Object.values(entries).reduce((n, entry) => n + entry.byteLength, 0);
+    if (!attachmentsWithinBudget(site.assets.keys(), await fileIndex(), 1, textBytes)) {
+      toast(EXPORT_TOO_LARGE, { tone: 'error' });
+      return;
     }
-    saveFile(`${folder}-website-${stamp()}.zip`, zipBytes(entries), 'application/zip');
+    if (!(await zipAttachments(site.assets, entries, `${folder}/`))) {
+      toast(EXPORT_TOO_LARGE, { tone: 'error' });
+      return;
+    }
+    const saved = await recordedSaveFile(
+      `${folder}-website-${stamp()}.zip`,
+      zipBytes(entries),
+      'application/zip',
+    );
+    if (!saved) return;
     const pages = site.files.filter((file) => file.path.endsWith('.html')).length;
     toast(
       pages === 1 ? t('toasts.websiteCreatedSingle') : t('toasts.websiteCreatedPlural', { count: pages }),
@@ -945,17 +1310,8 @@ export async function publishSite(rootId: PageId | null = null): Promise<void> {
 }
 
 const MAX_IMPORT_BYTES = 500 * 1024 * 1024;
-
-// notion exports sometimes wrap their parts in further zips
-function unzipAll(data: Uint8Array, depth = 0): ArchiveEntry[] {
-  const entries: ArchiveEntry[] = [];
-  for (const [path, bytes] of Object.entries(unzipSync(data))) {
-    if (path.endsWith('/')) continue;
-    if (/\.zip$/i.test(path) && depth < 2) entries.push(...unzipAll(bytes, depth + 1));
-    else entries.push({ path, data: bytes });
-  }
-  return entries;
-}
+// archive expansion itself is budgeted in core/importer unzipAll
+// (wave7: decompressed total/entry/count caps, nested zips included)
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -969,34 +1325,53 @@ function message(error: unknown): string {
 export async function importCsvIntoDatabase(dbId: PageId): Promise<void> {
   const page = getState().pages[dbId];
   if (page?.kind !== 'database' || !page.database) return;
+  const database = page.database;
   const [file] = await pickFiles('.csv,text/csv', false);
   if (!file) return;
   if (file.size > MAX_IMPORT_BYTES) {
     toast(t('toasts.importTooLarge'), { tone: 'error' });
     return;
   }
-  const [header, ...body] = parseCsv(await file.text());
-  if (!header || body.length === 0) {
-    toast(t('toasts.csvEmpty'), { tone: 'error' });
-    return;
+  try {
+    await recordedImport('csv import', async () => {
+      const [header, ...body] = parseCsv(await file.text());
+      if (!header || body.length === 0) {
+        toast(t('toasts.csvEmpty'), { tone: 'error' });
+        return null;
+      }
+      // wave15: rows past the cap used to vanish with a success toast;
+      // say so, the way archive import's problems do
+      const kept = body.slice(0, 5000);
+      const merged = tableIntoDatabase(database, header, kept, newId);
+      const now = Date.now();
+      const last = childrenOf(getState().pages, dbId).length;
+      const result = runAll([
+        { type: 'database.set', id: dbId, database: merged.database, now },
+        ...merged.rows.map((row, index) => ({
+          type: 'page.create' as const,
+          id: newId(),
+          parentId: dbId,
+          now,
+          title: row.title,
+          properties: row.values,
+          index: last + index,
+        })),
+      ]);
+      if (result.ok) {
+        const note =
+          body.length > kept.length
+            ? ` Only the first ${kept.length} of ${body.length} rows were imported.`
+            : '';
+        toast(
+          `${t('toasts.csvImported', { count: merged.rows.length, database: displayTitle(page) })}${note}`,
+        );
+        return `${merged.rows.length} rows`;
+      }
+      throw new Error(result.error);
+    });
+  } catch (error) {
+    toast(t('toasts.importFailed', { error: message(error) }), { tone: 'error' });
   }
-  const kept = body.slice(0, 5000);
-  const merged = tableIntoDatabase(page.database, header, kept, newId);
-  const now = Date.now();
-  const last = childrenOf(getState().pages, dbId).length;
-  const result = runAll([
-    { type: 'database.set', id: dbId, database: merged.database, now },
-    ...merged.rows.map((row, index) => ({
-      type: 'page.create' as const,
-      id: newId(),
-      parentId: dbId,
-      now,
-      title: row.title,
-      properties: row.values,
-      index: last + index,
-    })),
-  ]);
-  if (result.ok) toast(t('toasts.csvImported', { count: merged.rows.length, database: displayTitle(page) }));
 }
 
 export async function importMarkdown(parentId: PageId | null = null): Promise<void> {
@@ -1006,82 +1381,140 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
   );
   if (picked.length === 0) return;
   const tooLarge = picked.filter((file) => file.size > MAX_IMPORT_BYTES);
-  const files = picked.filter((file) => file.size <= MAX_IMPORT_BYTES);
+  // NO-GO 2: one aggregate budget for the whole pick, checked from
+  // file sizes before anything is read into memory; files past it are
+  // skipped and said, the rest still import
+  const aggregate = takeWithinBudget(
+    picked.filter((file) => file.size <= MAX_IMPORT_BYTES),
+    (file) => file.size,
+    MAX_IMPORT_BYTES,
+  );
+  const files = aggregate.kept;
   try {
-    const entries: ArchiveEntry[] = [];
-    const texts: Array<{ name: string; text: string }> = [];
-    for (const file of files) {
-      if (/\.zip$/i.test(file.name)) entries.push(...unzipAll(new Uint8Array(await file.arrayBuffer())));
-      // a csv becomes a database with a row for each line, the way notion's csv export does
-      else if (/\.csv$/i.test(file.name))
-        entries.push({ path: file.name, data: new Uint8Array(await file.arrayBuffer()) });
-      // a pdf becomes a page of its words, its headings, paragraphs and lists as they look
-      else if (/\.pdf$/i.test(file.name)) {
-        const { pdfToMarkdown } = await import('./pdfImport');
-        const title = file.name.replace(/\.pdf$/i, '');
-        texts.push({
-          name: `${title}.md`,
-          text: `# ${title}\n\n${await pdfToMarkdown(new Uint8Array(await file.arrayBuffer()))}`,
-        });
-      }
-      // html pages come in as the markdown they say, named the same
-      else if (/\.html?$/i.test(file.name))
-        texts.push({
-          name: file.name.replace(/\.html?$/i, '.md'),
-          text: htmlFileToMarkdown(await file.text(), file.name.replace(/\.html?$/i, '')),
-        });
-      else texts.push({ name: file.name, text: await file.text() });
-    }
-    // html pages in a zip, such as notion's html export, are read as markdown beside the files they use
-    for (const [index, entry] of entries.entries()) {
-      if (!/\.html?$/i.test(entry.path)) continue;
-      const name = entry.path
-        .split('/')
-        .pop()!
-        .replace(/\.html?$/i, '');
-      entries[index] = {
-        path: entry.path.replace(/\.html?$/i, '.md'),
-        data: strToU8(htmlFileToMarkdown(strFromU8(entry.data), name)),
-      };
-    }
-    if (entries.length === 0 && texts.length === 0) throw new Error(t('toasts.importTooLarge'));
-    const state = getState();
-    const now = Date.now();
-    const archive = entries.length ? planArchiveImport(state, entries, parentId, newId, now) : null;
-    const loose = texts.length ? planMarkdownImport(state, texts, parentId, newId, now) : null;
-    // attachments are saved first so no imported page points at a file that is not stored
-    const fileIds = new Map<string, string>();
-    if (archive && archive.files.length > 0) {
-      const stored = await getSession().addFiles(
-        archive.files.map((file) => ({ meta: file.meta, data: file.data.slice().buffer as ArrayBuffer })),
+    await recordedImport('markdown/archive import', async () => {
+      const entries: ArchiveEntry[] = [];
+      const texts: Array<{ name: string; text: string }> = [];
+      const importNotes: string[] = aggregate.skipped.map(
+        (file) => `${file.name} skipped (import total size limit)`,
       );
-      if (!stored.ok) throw new Error(stored.error);
-      archive.files.forEach((file, index) => fileIds.set(file.meta.id, stored.value[index]!.id));
-    }
-    const pages = [...(archive?.pages ?? []), ...(loose?.pages ?? [])];
-    if (pages.length === 0) throw new Error(t('toasts.noMarkdownFound'));
-    const docs = Object.fromEntries(
-      Object.entries({ ...archive?.docs, ...loose?.docs }).map(([id, doc]) => [
-        id,
-        remapFileIds(doc, fileIds),
-      ]),
-    );
-    const result = run({ type: 'pages.insert', pages, docs });
-    if (!result.ok) return;
-    expandPage(parentId);
-    const notes = [
-      tooLarge.length ? `${plural(tooLarge.length, 'file')} too large` : '',
-      archive?.files.length ? plural(archive.files.length, 'attachment') : '',
-      ...(archive?.problems ?? []),
-    ].filter(Boolean);
-    const notesStr = notes.length ? ` (${notes.join(', ')})` : '';
-    toast(
-      pages.length === 1
-        ? t('toasts.importedSingle', { notes: notesStr })
-        : t('toasts.importedPlural', { count: pages.length, notes: notesStr }),
-    );
-    const top = pages.filter((page) => page.parentId === parentId);
-    if (top.length === 1) openPage(top[0]!.id);
+      // decompressed bytes share the same aggregate budget as loose files
+      const budget = {
+        total: files.filter((f) => !/\.zip$/i.test(f.name)).reduce((n, f) => n + f.size, 0),
+        entries: 0,
+      };
+      for (const file of files) {
+        try {
+          if (/\.zip$/i.test(file.name))
+            entries.push(...unzipAll(new Uint8Array(await file.arrayBuffer()), {}, 0, budget));
+          // a csv becomes a database with a row for each line, the way notion's csv export does
+          else if (/\.csv$/i.test(file.name))
+            entries.push({ path: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+          // a pdf becomes a page of its words, its headings, paragraphs and lists as they look
+          else if (/\.pdf$/i.test(file.name)) {
+            const { pdfToMarkdown } = await import('./pdfImport');
+            const title = file.name.replace(/\.pdf$/i, '');
+            const pdf = await pdfToMarkdown(new Uint8Array(await file.arrayBuffer()));
+            if (pdf.readPages < pdf.totalPages)
+              importNotes.push(
+                `only the first ${pdf.readPages} of ${pdf.totalPages} pages of ${file.name} were imported`,
+              );
+            texts.push({ name: `${title}.md`, text: `# ${title}\n\n${pdf.text}` });
+          }
+          // html pages come in as the markdown they say, named the same
+          else if (/\.html?$/i.test(file.name))
+            texts.push({
+              name: file.name.replace(/\.html?$/i, '.md'),
+              text: htmlFileToMarkdown(await file.text(), file.name.replace(/\.html?$/i, '')),
+            });
+          else if (/\.(md|markdown|mdown|txt)$/i.test(file.name))
+            texts.push({ name: file.name, text: await file.text() });
+          // patrol definite 5: unknown types are not garbled into text
+          // pages; exhibits of other formats go through the file centre
+          else
+            importNotes.push(
+              `${file.name} not imported (unsupported file type here — add it as an exhibit in Files)`,
+            );
+        } catch (error) {
+          importNotes.push(`${file.name} not imported (${message(error)})`);
+        }
+      }
+      // html pages in a zip, such as notion's html export, are read as markdown beside the files they use
+      for (const [index, entry] of entries.entries()) {
+        if (!/\.html?$/i.test(entry.path)) continue;
+        const name = entry.path
+          .split('/')
+          .pop()!
+          .replace(/\.html?$/i, '');
+        entries[index] = {
+          path: entry.path.replace(/\.html?$/i, '.md'),
+          data: strToU8(htmlFileToMarkdown(strFromU8(entry.data), name)),
+        };
+      }
+      if (entries.length === 0 && texts.length === 0) throw new Error(t('toasts.importTooLarge'));
+      const state = getState();
+      const now = Date.now();
+      const archive = entries.length ? planArchiveImport(state, entries, parentId, newId, now) : null;
+      const loose = texts.length ? planMarkdownImport(state, texts, parentId, newId, now) : null;
+      // attachments are saved first so no imported page points at a file that is not stored
+      const fileIds = new Map<string, string>();
+      if (archive && archive.files.length > 0) {
+        const stored = await getSession().addFiles(
+          archive.files.map((file) => ({ meta: file.meta, data: file.data.slice().buffer as ArrayBuffer })),
+        );
+        if (!stored.ok) throw new Error(stored.error);
+        archive.files.forEach((file, index) => fileIds.set(file.meta.id, stored.value[index]!.id));
+      }
+      const pages = remapPageFiles([...(archive?.pages ?? []), ...(loose?.pages ?? [])], fileIds);
+      if (pages.length === 0) {
+        // 4b: stored attachments with no page to reference roll back
+        if (fileIds.size) {
+          try {
+            await getSession().deleteFiles([...fileIds.values()]);
+          } catch (error) {
+            toast(
+              `Import stored attachments that could not be rolled back; they may remain unreferenced: ${message(error)}`,
+              { tone: 'error' },
+            );
+          }
+        }
+        throw new Error(t('toasts.noMarkdownFound'));
+      }
+      const docs = Object.fromEntries(
+        Object.entries({ ...archive?.docs, ...loose?.docs }).map(([id, doc]) => [
+          id,
+          remapFileIds(doc, fileIds),
+        ]),
+      );
+      const result = run({ type: 'pages.insert', pages, docs });
+      if (!result.ok) {
+        // NO-GO 4 + 4a: roll back, and declare a failed rollback
+        let rollbackNote = '';
+        if (fileIds.size) {
+          try {
+            await getSession().deleteFiles([...fileIds.values()]);
+          } catch (error) {
+            rollbackNote = ` Stored attachments could not be rolled back and may remain unreferenced: ${message(error)}`;
+          }
+        }
+        throw new Error(`${result.error}${rollbackNote}`);
+      }
+      expandPage(parentId);
+      const notes = [
+        tooLarge.length ? `${plural(tooLarge.length, 'file')} too large` : '',
+        archive?.files.length ? plural(archive.files.length, 'attachment') : '',
+        ...importNotes,
+        ...(archive?.problems ?? []),
+      ].filter(Boolean);
+      const notesStr = notes.length ? ` (${notes.join(', ')})` : '';
+      toast(
+        pages.length === 1
+          ? t('toasts.importedSingle', { notes: notesStr })
+          : t('toasts.importedPlural', { count: pages.length, notes: notesStr }),
+      );
+      const top = pages.filter((page) => page.parentId === parentId);
+      if (top.length === 1) openPage(top[0]!.id);
+      return `${pages.length} pages${archive?.files.length ? `, ${archive.files.length} attachments` : ''}`;
+    });
   } catch (error) {
     toast(t('toasts.importFailed', { error: message(error) }), { tone: 'error' });
   }
@@ -1090,63 +1523,127 @@ export async function importMarkdown(parentId: PageId | null = null): Promise<vo
 export async function restoreBackup(): Promise<void> {
   const [file] = await pickFiles('.json,application/json', false);
   if (!file) return;
+  // wave7: backup restore had no size gate at all before file.text()
+  if (file.size > MAX_IMPORT_BYTES) {
+    toast(t('toasts.importTooLarge'), { tone: 'error' });
+    return;
+  }
   try {
-    const parsed = parseBackup(await file.text());
-    if (!parsed.ok) {
-      toast(parsed.error, { tone: 'error' });
-      return;
-    }
-    const plan = planRestore(getState(), parsed.value, newId);
-    const existing = new Set((await getSession().listFiles()).map((meta) => meta.id));
-    const missing = parsed.value.files.filter((backupFile) => !existing.has(backupFile.id));
-    if (plan.pages.length === 0 && missing.length === 0) {
-      toast(t('toasts.backupAlreadyPresent'));
-      return;
-    }
-    // files go first, so no restored page ever points at something that is not saved yet
-    const fileIds = new Map<string, string>();
-    if (missing.length > 0) {
-      const stored = await getSession().addFiles(
-        missing.map(({ data, ...meta }) => ({ meta, data: base64ToBytes(data).buffer as ArrayBuffer })),
+    await recordedImport('backup restore', async () => {
+      const parsed = parseBackup(await file.text());
+      if (!parsed.ok) {
+        toast(parsed.error, { tone: 'error' });
+        return null;
+      }
+      // wave15: attachment identity is content, not id — compare bytes
+      // before deciding a backup file is already present, and let a page
+      // pointing at differing bytes restore as a copy (planRestore)
+      const existing = new Set((await getSession().listFiles()).map((meta) => meta.id));
+      const existingBytes = new Map<string, Uint8Array>();
+      for (const backupFile of parsed.value.files) {
+        if (!existing.has(backupFile.id)) continue;
+        const here = await getSession()
+          .getFile(backupFile.id)
+          .catch(() => null);
+        if (here) existingBytes.set(backupFile.id, new Uint8Array(here.data));
+      }
+      const filePlan = planBackupFiles(parsed.value.files, existing, existingBytes);
+      const plan = planRestore(
+        getState(),
+        parsed.value,
+        newId,
+        filePlan.differingIds,
+        new Set(parsed.value.files.map((f) => f.id)),
       );
-      if (!stored.ok) throw new Error(stored.error);
-      missing.forEach((backupFile, index) => fileIds.set(backupFile.id, stored.value[index]!.id));
-    }
-    if (plan.pages.length > 0) {
-      const docs = Object.fromEntries(
-        Object.entries(plan.docs).map(([id, doc]) => [id, remapFileIds(doc, fileIds)]),
+      if (plan.pages.length === 0 && filePlan.store.length === 0) {
+        toast(t('toasts.backupAlreadyPresent'));
+        return null;
+      }
+      // files go first, so no restored page ever points at something that is not saved yet;
+      // a conflicting id is stored under a fresh id, never over the file here
+      const fileIds = new Map<string, string>();
+      if (filePlan.store.length > 0 && plan.pages.length > 0) {
+        const stored = await getSession().addFiles(
+          filePlan.store.map(({ file: { data, ...meta }, freshId }) => ({
+            meta: freshId ? { ...meta, id: newId() } : meta,
+            data: base64ToBytes(data).buffer as ArrayBuffer,
+          })),
+        );
+        if (!stored.ok) throw new Error(stored.error);
+        filePlan.store.forEach(({ file }, index) => fileIds.set(file.id, stored.value[index]!.id));
+      }
+      if (plan.pages.length > 0) {
+        const docs = Object.fromEntries(
+          Object.entries(plan.docs).map(([id, doc]) => [id, remapFileIds(doc, fileIds)]),
+        );
+        // covers and files values ride on the page, not in the doc:
+        // remap them with the docs (wave29)
+        const pages = remapPageFiles(plan.pages, fileIds);
+        const result = run({ type: 'pages.insert', pages, docs });
+        if (!result.ok) {
+          let rollbackNote = '';
+          if (fileIds.size) {
+            try {
+              await getSession().deleteFiles([...fileIds.values()]);
+            } catch (error) {
+              rollbackNote = ` Stored attachments could not be rolled back and may remain unreferenced: ${message(error)}`;
+            }
+          }
+          throw new Error(`${result.error}${rollbackNote}`);
+        }
+      }
+      const notes = [
+        plan.skipped ? t('toasts.alreadyPresent', { count: plan.skipped }) : '',
+        plan.problems.length ? t('toasts.couldNotRead', { count: plan.problems.length }) : '',
+      ].filter(Boolean);
+      const notesStr = notes.length ? ` (${notes.join(', ')})` : '';
+      toast(
+        plan.pages.length === 1
+          ? t('toasts.restoredBackupSingle', { notes: notesStr })
+          : t('toasts.restoredBackupPlural', { count: plan.pages.length, notes: notesStr }),
       );
-      const result = run({ type: 'pages.insert', pages: plan.pages, docs });
-      if (!result.ok) return;
-    }
-    const notes = [
-      plan.skipped ? t('toasts.alreadyPresent', { count: plan.skipped }) : '',
-      plan.problems.length ? t('toasts.couldNotRead', { count: plan.problems.length }) : '',
-    ].filter(Boolean);
-    const notesStr = notes.length ? ` (${notes.join(', ')})` : '';
-    toast(
-      plan.pages.length === 1
-        ? t('toasts.restoredBackupSingle', { notes: notesStr })
-        : t('toasts.restoredBackupPlural', { count: plan.pages.length, notes: notesStr }),
-    );
+      return `${plan.pages.length} pages, ${fileIds.size} attachments`;
+    });
   } catch (error) {
     toast(t('toasts.restoreFailed', { error: message(error) }), { tone: 'error' });
   }
 }
 
-// files nothing points at any more, not pages, not the trash, not page history
+// files nothing points at any more, not pages, not the trash, not page history.
+// slice3: while an encrypted page is locked or a page is unreadable
+// this is empty — its body attachments are named by no doc in memory
+// and cleanup used to delete them for good
 export async function unusedFiles(): Promise<FileMeta[]> {
-  const used = await usedFileIds();
-  return (await getSession().listFiles()).filter((file) => !used.has(file.id));
+  const index = await currentFileUseIndex();
+  const files = await getSession().listFiles();
+  const unused = new Set(
+    unusedFileIds(
+      index,
+      files.map((file) => file.id),
+    ),
+  );
+  return files.filter((file) => unused.has(file.id));
 }
 
 export async function deleteUnusedFiles(): Promise<void> {
+  const index = await currentFileUseIndex();
+  if (index.unknown) {
+    toast(t('toasts.cleanupPausedLocked'));
+    return;
+  }
   const unused = await unusedFiles();
   if (unused.length === 0) {
     toast(t('toasts.noUnusedFiles'));
     return;
   }
-  await getSession().deleteFiles(unused.map((file) => file.id));
+  try {
+    await getSession().deleteFiles(unused.map((file) => file.id));
+  } catch (error) {
+    // Astra R5: partial cleanup is reported with the paths that remain,
+    // never as a silent unhandled rejection or a false success toast
+    toast(`Unused files could not all be removed: ${message(error)}`, { tone: 'error' });
+    return;
+  }
   toast(
     unused.length === 1
       ? t('toasts.removedUnusedFilesSingle')
@@ -1167,18 +1664,63 @@ export async function restoreVersion(snapshot: Snapshot): Promise<boolean> {
 
 let lastAutoBackup = 0;
 
-// desktop only, keeps rolling json copies next to the app data
-export async function writeAutoBackup(force = false): Promise<void> {
-  if (!desktop) return;
-  const state = getState();
-  const latest = Math.max(0, ...Object.values(state.pages).map((page) => page.updatedAt));
+export interface AutoBackupDeps {
+  /** desktop bridge write; defaults to the real bridge (absent off-desktop) */
+  write?: (json: string) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  log?: RecordedSaveDeps['log'];
+  notify?: (message: string) => void;
+  /** backup payload; defaults to backupJson(...) */
+  json?: () => Promise<string>;
+  /** latest page updatedAt; defaults to scanning the state */
+  latest?: number;
+}
+
+// desktop only, keeps rolling json copies next to the app data.
+// 口径5 (kimi26): this used to write a faithful vault copy with no
+// disclosure record, while the manual backup is two-phase recorded
+// (wave9). It now goes through the same recordedEgress: the intent
+// line is appended and awaited before the payload is even built, so
+// an unwritable log means no backup is written (fail-closed), and
+// the outcome records saved vs failed — there is no cancel path.
+// The summary names only the kind, never a filename/path/title.
+// No change since the last backup returns before any of that: zero
+// writes, zero log lines.
+export async function writeAutoBackup(force = false, deps: AutoBackupDeps = {}): Promise<void> {
+  const bridge = desktop;
+  const write = deps.write ?? (bridge ? (json: string) => bridge.writeAutoBackup(json) : null);
+  if (!write) return;
+  const latest = deps.latest ?? Math.max(0, ...Object.values(getState().pages).map((page) => page.updatedAt));
   if (!force && latest <= lastAutoBackup) return;
-  try {
-    // files in a vault are already on disk as they are, automatic backups only need the pages
-    const result = await desktop.writeAutoBackup(await backupJson(getSession().location === null));
-    if (result.ok) lastAutoBackup = latest;
-    else toast(t('toasts.autoBackupFailed', { error: result.error }), { tone: 'error' });
-  } catch (error) {
-    toast(t('toasts.autoBackupFailed', { error: message(error) }), { tone: 'error' });
-  }
+  const notify = deps.notify ?? ((text: string) => toast(text, { tone: 'error' }));
+  // set only when the backup itself failed; an intent failure is
+  // already reported by recordedEgress's blocked notice
+  let failure: string | null = null;
+  const saved = await recordedEgress(
+    'automatic backup (.json, faithful vault copy)',
+    async () => {
+      try {
+        // files in a vault are already on disk as they are, automatic backups only need the pages
+        const json = deps.json ? await deps.json() : await backupJson(getSession().location === null);
+        const result = await write(json);
+        if (!result.ok) failure = result.error;
+        return result.ok;
+      } catch (error) {
+        failure = message(error);
+        return false;
+      }
+    },
+    {
+      log: deps.log,
+      notify,
+      failureWord: 'failed',
+      notices: {
+        blocked: (error) =>
+          `Automatic backup blocked: the disclosure intent line could not be recorded (${message(error)}). No backup was written.`,
+        outcomeUnrecorded:
+          'The automatic backup finished, but its outcome could not be recorded — the intent line is in the disclosure log.',
+      },
+    },
+  );
+  if (saved) lastAutoBackup = latest;
+  else if (failure !== null) notify(t('toasts.autoBackupFailed', { error: failure }));
 }

@@ -42,6 +42,10 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     ok: false as const,
     error: error instanceof Error ? error.message : String(error),
   }));
+  // an install started while this check was in flight (the offer toast stays
+  // live beside Settings): its download owns the state now, and offering
+  // again mid-download would only invite a second install
+  if ((state as UpdateState).kind === 'installing') return null;
   if (!result.ok) {
     set({ kind: 'error', message: result.error });
     return null;
@@ -56,8 +60,14 @@ export async function installUpdate(update: UpdateInfo): Promise<void> {
     openHref(update.url);
     return;
   }
+  // Settings disables its button while installing, but the offer toast does
+  // not know that: a second ask must not start a second download racing the
+  // same installer file
+  if (state.kind === 'installing') return;
   set({ kind: 'installing', update, share: 0 });
-  const stop = desktop.updates.onProgress((share) => set({ kind: 'installing', update, share }));
+  const stop = desktop.updates.onProgress((share) => {
+    if (state.kind === 'installing') set({ kind: 'installing', update, share });
+  });
   const result = await desktop.updates.install().catch((error: unknown) => ({
     ok: false as const,
     error: error instanceof Error ? error.message : String(error),

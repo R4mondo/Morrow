@@ -1126,7 +1126,7 @@ export interface ParsedFlatIcon {
 
 export function parseFlatIcon(icon: string): ParsedFlatIcon | null {
   const match = /^icon:([a-z0-9-]+)(:fill)?(?::([a-z]+))?$/.exec(icon);
-  if (!match || !FLAT_ICONS[match[1]!]) return null;
+  if (!match || !Object.hasOwn(FLAT_ICONS, match[1]!)) return null;
   const color = (COLORS as readonly string[]).includes(match[3] ?? '') ? (match[3] as ColorName) : null;
   return { name: match[1]!, filled: Boolean(match[2]), color };
 }
@@ -1146,7 +1146,8 @@ export function FlatIcon({
   color?: ColorName | null;
   className?: string;
 }) {
-  const Icon = FLAT_ICONS[name] ?? File;
+  // prototype keys (constructor…) are not icons (patrol 1132)
+  const Icon = Object.hasOwn(FLAT_ICONS, name) ? FLAT_ICONS[name]! : File;
   return (
     <Icon
       className={`flat-icon${filled ? ' is-filled' : ''}${color ? ` has-colour flat-icon-${color}` : ''}${className ? ` ${className}` : ''}`}

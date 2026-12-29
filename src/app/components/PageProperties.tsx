@@ -115,19 +115,19 @@ export function PageProperties({
               title={key}
               onClick={(event) => setExtraMenu({ key, anchor: event.currentTarget })}
             >
-              <PropIcon type={extraType(page.extra[key], chosenTypes[key])} />
+              <PropIcon type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])} />
               <span>{key}</span>
             </button>
           ) : (
             <span className="row-prop-name" title={key}>
-              <PropIcon type={extraType(page.extra[key], chosenTypes[key])} />
+              <PropIcon type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])} />
               <span>{key}</span>
             </span>
           )}
           <span className="row-prop-value">
             <ExtraValue
               propKey={key}
-              type={extraType(page.extra[key], chosenTypes[key])}
+              type={extraType(page.extra[key], chosenTypes[key.toLowerCase()])}
               label={t('properties.valueOf', { key, title: displayTitle(page) })}
               value={page.extra[key]}
               editable={editable}
@@ -183,6 +183,9 @@ export function PageProperties({
             aria-label={t('page.newPropertyNameAria')}
             autoFocus
             onKeyDown={(event) => {
+              // a composing Escape cancels the composition, not the naming
+              // (isComposing / keyCode 229, as in shell/ime.ts)
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key !== 'Escape') return;
               setNaming(false);
               onAdded();
@@ -225,7 +228,7 @@ export function PageProperties({
           entries={extraMenuEntries(
             extraMenu.key,
             page.extra[extraMenu.key],
-            chosenTypes[extraMenu.key],
+            chosenTypes[extraMenu.key.toLowerCase()],
             (value) => {
               const { key } = extraMenu;
               if (value === undefined) {
@@ -584,6 +587,9 @@ function ExtraOptionPicker({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          // a composing Enter confirms the composition, it must not
+          // create/choose an option (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== 'Enter') return;
           event.preventDefault();
           if (wanted && !exact) choose(wanted);

@@ -15,21 +15,25 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { canvasDoc, canvasFromDoc, CANVAS_COLORS } from '../../core/canvas';
+import { canvasDoc, canvasFromDoc, rebaseCanvas, CANVAS_COLORS } from '../../core/canvas';
 import type { CanvasData, CanvasEdge, CanvasNode, CanvasSide, CanvasStroke } from '../../core/canvas';
-import { docToPlainText } from '../../core/doc';
+import { concealPageLinks, docToPlainText } from '../../core/doc';
 import { displayTitle } from '../../core/model';
 import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle } from '../../core/search';
 import { isImagePath } from '../../core/vault/paths';
-import { fileUrl } from '../platform/attachments';
+import { isEffectivelyTrashed, visibleTitleOf } from '../../core/tree';
+import { fileUrl, useStoredFileName } from '../platform/attachments';
+import { isEncryptedFilePath } from '../../core/crypto';
 import { drawCanvas, takeCanvasImageRequest } from '../canvasImage';
 import { safeFileName } from '../../core/portability';
 import { desktop, openExternal } from '../platform/desktop';
-import { newId, saveFile } from '../platform/files';
+import { newId } from '../platform/files';
+import { recordedEgress, recordedSaveFile } from '../platform/recordedSave';
+import { finalDoc } from '../../shell/trackchanges';
 import { openPage } from '../router';
 import { openDialog, toast } from '../ui';
-import { getState, run, useWorkspace } from '../workspace';
+import { getSession, getState, run, useWorkspace } from '../workspace';
 import { Emoji } from './Emoji';
 import { Popover } from './Popover';
 import { t } from '../i18n';
@@ -152,12 +156,23 @@ export function CanvasView({
   doc,
   editable,
   embedded = false,
+  onSave,
+  onOpenPage,
+  minInitialZoom = 0,
 }: {
   pageId: PageId;
   doc: DocNode | undefined;
   editable: boolean;
   // shown inside a page, where the wheel scrolls the page until the canvas has focus
   embedded?: boolean;
+  // called after a layout change has been written back (Whoop shell disclosure log)
+  onSave?: () => void;
+  // double-clicking a page node; defaults to the Morrow router. The Whoop
+  // shell passes its own so the document opens inside the shell instead.
+  onOpenPage?: (id: PageId) => void;
+  // floor for the opening fit only (Whoop shell: fit-all can open at 41%
+  // and unreadable); the toolbar fit still shows everything
+  minInitialZoom?: number;
 }) {
   // every canvas on screen needs its own arrow head, a shared id breaks once the first one goes away
   const arrowId = `canvas-arrow-${useId().replace(/[^\w-]/g, '')}`;
@@ -177,6 +192,16 @@ export function CanvasView({
   const interaction = useRef<Interaction | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const saved = useRef<DocNode | undefined>(doc);
+  // the canvas data `saved` holds: the three-way base for rebasing local
+  // work onto a doc that changed externally (wave10)
+  const base = useRef<CanvasData>(data);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<CanvasData | null>(null);
   const history = useRef<{ past: CanvasData[]; future: CanvasData[] }>({ past: [], future: [] });
@@ -184,26 +209,63 @@ export function CanvasView({
   useLayoutEffect(() => {
     dataRef.current = data;
   }, [data]);
+  const onSaveRef = useRef(onSave);
+  useLayoutEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
+
+  // wave10: a card added elsewhere (shell one-click-to-card, assistant,
+  // another app) while a save is pending must not be overwritten by the
+  // debounced whole-doc write. Rebase the local canvas — and the undo
+  // stacks, so undo cannot delete the external card either — onto the
+  // external doc against the last saved base.
+  const rebaseOntoExternal = useCallback(
+    (local: CanvasData): CanvasData => {
+      const storeDoc = getState().docs[pageId];
+      if (!storeDoc || storeDoc === saved.current) return local;
+      const external = canvasFromDoc(storeDoc);
+      const merged = rebaseCanvas(base.current, local, external);
+      history.current = {
+        past: history.current.past.map((snap) => rebaseCanvas(base.current, snap, external)),
+        future: history.current.future.map((snap) => rebaseCanvas(base.current, snap, external)),
+      };
+      base.current = external;
+      saved.current = storeDoc;
+      return merged;
+    },
+    [pageId],
+  );
 
   const save = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const next = pending.current;
+    const pendingNext = pending.current;
     pending.current = null;
-    if (!next) return;
+    if (!pendingNext) return;
+    // re-read the store: an external setDoc that landed after the last
+    // render (or during a drag) is rebased in, never clobbered
+    const next = rebaseOntoExternal(pendingNext);
     const nextDoc = canvasDoc(next);
+    base.current = next;
     saved.current = nextDoc;
+    dataRef.current = next;
+    if (mounted.current) setData(next);
     run({ type: 'page.setDoc', id: pageId, doc: nextDoc, now: Date.now() });
-  }, [pageId]);
+    onSaveRef.current?.();
+  }, [pageId, rebaseOntoExternal]);
 
   useEffect(() => () => save(), [save]);
 
-  // the canvas was changed elsewhere, for example in another app, while nothing is waiting to be saved
+  // the canvas was changed elsewhere, for example in another app: absorb
+  // it at once unless a drag is in flight, in which case commit/save
+  // rebase onto it instead of overwriting it
   useEffect(() => {
-    if (doc === saved.current || pending.current || interaction.current) return;
-    saved.current = doc;
-    setData(canvasFromDoc(doc));
-  }, [doc]);
+    if (doc === saved.current || interaction.current) return;
+    const merged = rebaseOntoExternal(dataRef.current);
+    dataRef.current = merged;
+    if (pending.current) pending.current = merged;
+    setData(merged);
+  }, [doc, rebaseOntoExternal]);
 
   const commit = useCallback(
     (next: CanvasData, record = true) => {
@@ -211,12 +273,14 @@ export function CanvasView({
         history.current.past = [...history.current.past.slice(-MAX_HISTORY + 1), dataRef.current];
         history.current.future = [];
       }
-      setData(next);
-      pending.current = next;
+      const merged = rebaseOntoExternal(next);
+      dataRef.current = merged;
+      setData(merged);
+      pending.current = merged;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(save, SAVE_DELAY_MS);
     },
-    [save],
+    [save, rebaseOntoExternal],
   );
 
   // a card growing to fit its text, changed from the newest state: it runs while the card is rendering, before
@@ -310,13 +374,14 @@ export function CanvasView({
     }
     if (selected.size === 0) return;
     commit({
+      ...data,
       nodes: data.nodes.filter((node) => !selected.has(node.id)),
       edges: data.edges.filter((edge) => !selected.has(edge.fromNode) && !selected.has(edge.toNode)),
     });
     setSelected(new Set());
   };
 
-  const fit = () => {
+  const fit = (initial = false) => {
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect || data.nodes.length === 0) {
       setView({ x: 80, y: 80, zoom: 1 });
@@ -326,13 +391,8 @@ export function CanvasView({
     const minY = Math.min(...data.nodes.map((node) => node.y));
     const maxX = Math.max(...data.nodes.map((node) => node.x + node.width));
     const maxY = Math.max(...data.nodes.map((node) => node.y + node.height));
-    const zoom = Math.min(
-      MAX_ZOOM,
-      Math.max(
-        MIN_ZOOM,
-        Math.min((rect.width - 120) / (maxX - minX || 1), (rect.height - 120) / (maxY - minY || 1), 1.2),
-      ),
-    );
+    const fitted = Math.min((rect.width - 120) / (maxX - minX || 1), (rect.height - 120) / (maxY - minY || 1), 1.2);
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, initial ? Math.max(fitted, minInitialZoom) : fitted));
     setView({
       zoom,
       x: rect.width / 2 - ((minX + maxX) / 2) * zoom,
@@ -346,6 +406,13 @@ export function CanvasView({
   const saveImage = async () => {
     const root = rootRef.current;
     if (!root) return;
+    // B1: an encrypted/unreadable/trashed canvas does not leave as a
+    // picture, on either path
+    const self = getState().pages[pageId];
+    if (!self || self.encrypted || getSession().unreadable.has(pageId) || isEffectivelyTrashed(getState().pages, pageId)) {
+      toast(t('canvas.imageConcealed'), { tone: 'error' });
+      return;
+    }
     // a system whose window can't be photographed gets the canvas drawn by morrow instead
     if (!desktop?.exportPng) {
       await drawnImage();
@@ -361,13 +428,20 @@ export function CanvasView({
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const rect = root.getBoundingClientRect();
     const title = displayTitle(getState().pages[pageId]);
-    const result = await desktop
-      .exportPng(title, { x: rect.left, y: rect.top, width: rect.width, height: rect.height })
-      .catch((error: unknown) => ({ ok: false as const, error: String(error) }));
+    // B1: desktop screenshot egress is disclosure-recorded two-phase
+    // like every other save; intent failure means no picture
+    let exportError = '';
+    const saved = await recordedEgress('canvas image (.png)', async () => {
+      const result = await desktop!
+        .exportPng!(title, { x: rect.left, y: rect.top, width: rect.width, height: rect.height })
+        .catch((error: unknown) => ({ ok: false as const, error: String(error) }));
+      if (!result.ok && result.error) exportError = result.error;
+      return result.ok;
+    });
     setCapturing(false);
     setView(before);
-    if (result.ok) toast(t('canvas.savedImage'));
-    else if (result.error) toast(result.error, { tone: 'error' });
+    if (saved) toast(t('canvas.savedImage'));
+    else if (exportError) toast(exportError, { tone: 'error' });
   };
 
   const drawnImage = async () => {
@@ -388,9 +462,19 @@ export function CanvasView({
     }
     const pages = getState().pages;
     const drawn = drawCanvas(data, {
-      pageTitle: (id) => (pages[id] ? displayTitle(pages[id]!) : id),
+      // B1: concealed pages draw as missing — no title, no body text
+      pageTitle: (id) => visibleTitleOf(pages, id, getSession().unreadable) ?? 'Missing page',
       // as much as the card could show, the card's size decides how much is drawn
-      pageText: (id) => docToPlainText(getState().docs[id] ?? { type: 'doc' }).slice(0, PAGE_CARD_CHARS),
+      pageText: (id) =>
+        visibleTitleOf(pages, id, getSession().unreadable) === null
+          ? ''
+          : // D1: the visible page's own text may link a concealed
+            // page; its stored label must not ride the snippet
+            docToPlainText(
+              concealPageLinks(finalDoc(getState().docs[id] ?? { type: 'doc' }), (target) =>
+                visibleTitleOf(pages, target, getSession().unreadable),
+              ),
+            ).slice(0, PAGE_CARD_CHARS),
       picture: (path) => pictures.get(path) ?? null,
       dark: document.documentElement.dataset.theme === 'dark',
     });
@@ -399,7 +483,7 @@ export function CanvasView({
       toast(t('canvas.imageFailed'), { tone: 'error' });
       return;
     }
-    saveFile(`${safeFileName(displayTitle(pages[pageId]))}.png`, await blob.arrayBuffer(), 'image/png');
+    await recordedSaveFile(`${safeFileName(displayTitle(pages[pageId]))}.png`, await blob.arrayBuffer(), 'image/png', { label: 'canvas image (.png)' });
   };
 
   // the page's menu asks for the picture too, taken by the canvas open as its page rather than one
@@ -416,7 +500,7 @@ export function CanvasView({
 
   // start fitted to what is on the canvas
   useEffect(() => {
-    fit();
+    fit(true);
     // only when the canvas first opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId]);
@@ -476,9 +560,15 @@ export function CanvasView({
         box.maxY > node.y - 160 &&
         box.minY < node.y + node.height + 160,
     );
+    const shift = (values: unknown[] | undefined, dx: number, dy: number) =>
+      values?.map((value, index) =>
+        typeof value === 'number' ? value + (index % 2 === 0 ? dx : dy) : value,
+      );
     const absolute = (near?.strokes ?? []).map((stroke) => ({
       ...stroke,
       points: stroke.points.map((value, index) => value + (index % 2 === 0 ? near!.x : near!.y)),
+      // kept points (wave16) move with the drawing they belong to
+      ...(stroke.keptPoints ? { keptPoints: shift(stroke.keptPoints, near!.x, near!.y) } : {}),
     }));
     const stroke: CanvasStroke = {
       points,
@@ -502,7 +592,16 @@ export function CanvasView({
       strokes: all.map((item) => ({
         ...item,
         points: item.points.map((value, index) => Math.round((value - (index % 2 === 0 ? x : y)) * 10) / 10),
+        ...(item.keptPoints
+          ? {
+              keptPoints: item.keptPoints.map((value, index) =>
+                typeof value === 'number' ? Math.round((value - (index % 2 === 0 ? x : y)) * 10) / 10 : value,
+              ),
+            }
+          : {}),
       })),
+      // strokes past the load cap ride along untouched (wave16)
+      ...(near?.keptStrokes?.length ? { keptStrokes: near.keptStrokes } : {}),
     };
     activeDrawing.current = node.id;
     commit({
@@ -537,11 +636,12 @@ export function CanvasView({
       });
       if (strokes.length === node.strokes.length) return [node];
       changed = true;
-      return strokes.length ? [{ ...node, strokes }] : [];
+      return strokes.length || node.keptStrokes?.length ? [{ ...node, strokes }] : [];
     });
     if (!changed) return;
     if (interaction.current?.kind === 'erase') interaction.current.removed = true;
     const next = {
+      ...current,
       nodes,
       edges: current.edges.filter(
         (edge) => nodes.some((n) => n.id === edge.fromNode) && nodes.some((n) => n.id === edge.toNode),
@@ -790,6 +890,7 @@ export function CanvasView({
         const id = newId().replace(/-/g, '').slice(0, 16);
         const node = { ...card, id } as CanvasNode;
         commit({
+          ...data,
           nodes: [...data.nodes, node],
           edges: [
             ...data.edges,
@@ -818,16 +919,26 @@ export function CanvasView({
     }
   };
 
+  const openLivePage = (targetId: PageId) => {
+    const pages = getState().pages;
+    if (!pages[targetId] || getSession().unreadable.has(targetId) || isEffectivelyTrashed(pages, targetId)) return;
+    (onOpenPage ?? openPage)(targetId);
+  };
+
   const onDoubleClick = (event: React.MouseEvent) => {
-    if (!editable) return;
     // the canvas captures the pointer while a card is pressed, so the double click arrives on the canvas itself.
     // what was under the pointer says which card it was meant for
     const target = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement;
     const nodeElement = target.closest<HTMLElement>('[data-node]');
     if (nodeElement) {
       const node = data.nodes.find((item) => item.id === nodeElement.dataset.node);
+      // Opening a linked vault page is read-only navigation, so it works even when editing is disabled.
+      if (node?.type === 'page') {
+        openLivePage(node.pageId);
+        return;
+      }
+      if (!editable) return;
       if (node?.type === 'text') setEditing(node.id);
-      else if (node?.type === 'page') openPage(node.pageId);
       else if (node?.type === 'link') openExternal(node.url);
       else if (node?.type === 'group')
         openDialog({
@@ -839,6 +950,7 @@ export function CanvasView({
         });
       return;
     }
+    if (!editable) return;
     if (target.closest('.canvas-toolbar')) return;
     const point = toWorld(event.clientX, event.clientY);
     addNode(
@@ -895,9 +1007,12 @@ export function CanvasView({
     } else if (event.key === 'Escape') {
       setSelected(new Set());
       setSelectedEdge(null);
-    } else if (event.key === 'Enter' && selected.size === 1 && editable) {
+    } else if (event.key === 'Enter' && selected.size === 1) {
       const node = data.nodes.find((item) => selected.has(item.id));
-      if (node?.type === 'text') {
+      if (node?.type === 'page') {
+        event.preventDefault();
+        openLivePage(node.pageId);
+      } else if (editable && node?.type === 'text') {
         event.preventDefault();
         setEditing(node.id);
       }
@@ -924,6 +1039,21 @@ export function CanvasView({
     [data.nodes],
   );
   const selectedNodes = data.nodes.filter((node) => selected.has(node.id));
+  const selectedLivePage = (() => {
+    if (selectedNodes.length !== 1 || selectedNodes[0]?.type !== 'page') return null;
+    const id = selectedNodes[0].pageId;
+    const pages = getState().pages;
+    const page = pages[id];
+    if (!page || getSession().unreadable.has(id) || isEffectivelyTrashed(pages, id)) return null;
+    return { id, title: displayTitle(page) };
+  })();
+
+  // 1332 G2: the concealment gate lives at this出口, not in each
+  // caller — a locked/unreadable canvas shows the locked hint in
+  // every shell (the Whoop canvas screen rendered it full-display
+  // editable), and its retained cards never paint
+  if (getSession().unreadable.has(pageId))
+    return <p className="muted small">{t('encrypt.lockedHint')}</p>;
 
   return (
     <div
@@ -1052,6 +1182,7 @@ export function CanvasView({
             selected={selected.has(node.id)}
             editing={editing === node.id}
             editable={editable}
+            capturing={capturing}
             onFit={(height) => growNode(node.id, height, true)}
             onGrow={(height) => {
               // grows as the text does, saved together with the text when writing ends
@@ -1208,7 +1339,7 @@ export function CanvasView({
           className="icon-button"
           title={t('canvas.fitEverythingInView')}
           aria-label={t('canvas.fitEverythingInView')}
-          onClick={fit}
+          onClick={() => fit()}
         >
           <Maximize size={16} />
         </button>
@@ -1221,6 +1352,21 @@ export function CanvasView({
         >
           <ImageDown size={16} />
         </button>
+        {selectedLivePage && (
+          <>
+            <span className="toolbar-divider" />
+            <button
+              type="button"
+              className="canvas-open-selected"
+              title={`Open ${selectedLivePage.title}`}
+              aria-label={`Open ${selectedLivePage.title}`}
+              onClick={() => openLivePage(selectedLivePage.id)}
+            >
+              <FileText size={14} aria-hidden />
+              <span>Open {selectedLivePage.title}</span>
+            </button>
+          </>
+        )}
         {editable && (selectedNodes.length > 0 || selectedEdge) && (
           <>
             <span className="toolbar-divider" />
@@ -1257,6 +1403,13 @@ export function CanvasView({
         )}
       </div>
       {data.nodes.length === 0 && <p className="canvas-empty muted">{t('canvas.emptyHint')}</p>}
+      {(data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0) > 0 && (
+        <p className="canvas-kept-note muted" role="status">
+          {t('canvas.keptNote', {
+            count: (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0),
+          })}
+        </p>
+      )}
       {pageAnchor && (
         <PagePicker
           anchor={pageAnchor}
@@ -1287,7 +1440,11 @@ function PagePicker({
   onPick: (id: PageId) => void;
 }) {
   const [query, setQuery] = useState('');
-  const pages = findPagesByTitle(getState(), query, 10).filter((page) => page.id !== exclude);
+  // locked titles are neither listed nor searchable (gate at the
+  // findPagesByTitle出口, 1332 increment P1)
+  const pages = findPagesByTitle(getState(), query, 10, getSession().unreadable).filter(
+    (page) => page.id !== exclude,
+  );
   return (
     <Popover anchor={element} onClose={onClose} label={t('canvas.addAPage')} className="option-picker">
       <input
@@ -1319,6 +1476,7 @@ function CanvasCard({
   selected,
   editing,
   editable,
+  capturing = false,
   onText,
   onGrow,
   onFit,
@@ -1327,6 +1485,7 @@ function CanvasCard({
   selected: boolean;
   editing: boolean;
   editable: boolean;
+  capturing?: boolean;
   onText: (text: string) => void;
   onGrow: (height: number) => void;
   onFit: (height: number) => void;
@@ -1362,7 +1521,7 @@ function CanvasCard({
         ) : (
           <TextCard text={node.text} />
         ))}
-      {node.type === 'page' && <PageCard pageId={node.pageId} />}
+      {node.type === 'page' && <PageCard pageId={node.pageId} capturing={capturing} />}
       {node.type === 'drawing' && <DrawingCard node={node} />}
       {node.type === 'file' && <FileCard path={node.file} />}
       {node.type === 'link' && (
@@ -1504,14 +1663,37 @@ function TextCard({ text }: { text: string }) {
 // as much of the page as a card could ever show, the card's size decides how much of it is seen
 const PAGE_CARD_CHARS = 20_000;
 
-function PageCard({ pageId }: { pageId: PageId }) {
+function PageCard({ pageId, capturing = false }: { pageId: PageId; capturing?: boolean }) {
   const state = useWorkspace();
   const page = state.pages[pageId];
-  const snippet = useMemo(
-    () => docToPlainText(state.docs[pageId] ?? { type: 'doc' }).slice(0, PAGE_CARD_CHARS),
-    [state.docs, pageId],
-  );
-  if (!page) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
+  // S9 (0512 B1): a locked/unreadable or trashed page's card is a
+  // placeholder in-app too, not only in the PNG capture — its retained
+  // title and body snippet must not display behind the lock screen.
+  // R1: while capturing, any concealed page (unlocked encrypted
+  // included) draws as missing — title and body never enter the PNG.
+  const unreadable = getSession().unreadable;
+  const concealed =
+    unreadable.has(pageId) ||
+    isEffectivelyTrashed(state.pages, pageId) ||
+    (capturing && visibleTitleOf(state.pages, pageId, unreadable) === null);
+  const snippet = useMemo(() => {
+    const doc = finalDoc(state.docs[pageId] ?? { type: 'doc' });
+    // D1/S9: concealed link labels are masked in the snippet in-app
+    // (locked/trashed targets) and, while capturing, for every
+    // concealed target (unlocked encrypted included)
+    const shown = concealPageLinks(doc, (target) =>
+      capturing
+        ? visibleTitleOf(state.pages, target, unreadable)
+        : unreadable.has(target) || isEffectivelyTrashed(state.pages, target)
+          ? null
+          : state.pages[target]
+            ? displayTitle(state.pages[target]!)
+            : null,
+    );
+    return docToPlainText(shown).slice(0, PAGE_CARD_CHARS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.docs, state.pages, pageId, capturing]);
+  if (!page || concealed) return <span className="canvas-placeholder">{t('canvas.pageMissing')}</span>;
   return (
     <div className="canvas-page">
       <strong className="canvas-page-title">
@@ -1525,7 +1707,11 @@ function PageCard({ pageId }: { pageId: PageId }) {
 
 function FileCard({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  const image = isImagePath(path);
+  // S5: never the opaque blob name — original name when it
+  // resolves, locked label when the owning page is locked
+  const stored = useStoredFileName(path);
+  const name = stored ?? (isEncryptedFilePath(path) ? t('files.locked') : path.split('/').pop());
+  const image = isImagePath(stored ?? path);
   useEffect(() => {
     let live = true;
     if (image) void fileUrl(path).then((value) => live && setUrl(value));
@@ -1533,6 +1719,6 @@ function FileCard({ path }: { path: string }) {
       live = false;
     };
   }, [path, image]);
-  if (image && url) return <img className="canvas-image" src={url} alt={path} draggable={false} />;
-  return <span className="canvas-file">{path.split('/').pop()}</span>;
+  if (image && url) return <img className="canvas-image" src={url} alt={name} draggable={false} />;
+  return <span className="canvas-file">{name}</span>;
 }

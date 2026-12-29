@@ -1,16 +1,16 @@
-// morrow's native side: the window, the vault on disk, sync, the assistant's network calls and updates.
+// morrow's native side: the window, the vault on disk, sync and updates.
+// the old shell's assistant (ai_turn), the MCP server commands and the
+// calendar fetcher are deliberately not registered in the Whoop build:
+// model egress goes through the shell gateway only, and no external
+// agent gets vault access.
 // the interface reaches it only through the commands below, the same calls the electron versions answered
 // a phone leaves out the window, tray and keychain parts, which leaves a few helpers unused there
 #![cfg_attr(mobile, allow(dead_code, unused_mut))]
 
-#[cfg(desktop)]
-mod acp;
-mod ai;
 mod background;
 mod cloud;
 #[cfg(target_os = "android")]
 mod device;
-mod mcp;
 mod native;
 mod paths;
 mod spell;
@@ -71,90 +71,6 @@ fn bring_forward<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.set_focus();
     }
-}
-
-// the sites shown in a page's frames, websites and youtube videos, which may load in the window
-fn framed_sites() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static SITES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-        std::sync::OnceLock::new();
-    SITES.get_or_init(|| {
-        std::sync::Mutex::new(std::collections::HashSet::from([
-            "https://www.youtube-nocookie.com".to_string(),
-        ]))
-    })
-}
-
-fn site_of(url: &str) -> Option<String> {
-    let parsed = url::Url::parse(url).ok()?;
-    (parsed.scheme() == "https").then(|| parsed.origin().ascii_serialization())
-}
-
-fn framed(url: &str) -> bool {
-    site_of(url).is_some_and(|site| {
-        framed_sites()
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .contains(&site)
-    })
-}
-
-// a website about to be shown in a page's frame. its frames are sandboxed, they can't move the window
-#[tauri::command]
-fn allow_frame(url: String) -> bool {
-    let Some(site) = site_of(&url) else {
-        return false;
-    };
-    framed_sites()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .insert(site);
-    true
-}
-
-// whether a website lets itself be shown inside another page. many say no with x-frame-options or the
-// frame-ancestors of their content security policy, and a frame of one shows only an error, so the page shows
-// a card that opens it in the browser instead. a site that can't be reached is tried in the frame anyway
-#[tauri::command]
-async fn frame_allowed(url: String) -> bool {
-    if site_of(&url).is_none() {
-        return false;
-    }
-    let Ok(client) = reqwest::Client::builder()
-        .user_agent(concat!(
-            "Mozilla/5.0 (compatible; Morrow/",
-            env!("CARGO_PKG_VERSION"),
-            ")"
-        ))
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-    else {
-        return true;
-    };
-    let Ok(response) = client.get(&url).header("accept", "text/html").send().await else {
-        return true;
-    };
-    let headers = response.headers();
-    let refused_by_options = headers
-        .get_all("x-frame-options")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .any(|value| {
-            let value = value.trim().to_ascii_lowercase();
-            value == "deny" || value == "sameorigin"
-        });
-    let refused_by_policy = headers
-        .get_all("content-security-policy")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|directive| {
-            let directive = directive.trim().to_ascii_lowercase();
-            directive
-                .strip_prefix("frame-ancestors")
-                .map(|sources| sources.trim().to_string())
-        })
-        .any(|sources| !sources.split_whitespace().any(|source| source == "*"));
-    !(refused_by_options || refused_by_policy)
 }
 
 // the quick capture box, made the first time and kept hidden between notes. it shows the same app as the
@@ -431,21 +347,32 @@ fn clipboard_files() -> Vec<String> {
         .collect()
 }
 
+// 1352r: metadata size then fs::read was a TOCTOU — a file swapped
+// or grown between the check and the read came back unbounded. The
+// read itself is capped at cap+1 bytes and refused past the cap.
+fn read_capped(path: &Path, cap: usize) -> Res<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > cap {
+        return Err("Too large.".into());
+    }
+    Ok(bytes)
+}
+
 // one of those files, read only while it is still on the clipboard, so the page can't read any other file
 #[tauri::command]
 fn read_clipboard_file(path: String) -> Res<Response> {
     if !clipboard_files().contains(&path) {
         return Err("Not on the clipboard.".into());
     }
-    let size = std::fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > 100 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    Ok(Response::new(
-        std::fs::read(&path).map_err(|error| error.to_string())?,
-    ))
+    Ok(Response::new(read_capped(
+        Path::new(&path),
+        100 * 1024 * 1024,
+    )?))
 }
 
 // text and html together, so pictures copied with the words reach other apps too. this comes just after
@@ -464,44 +391,6 @@ async fn copy_rich<R: Runtime>(app: AppHandle<R>, text: String, html: String) ->
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     }
     false
-}
-
-// a calendar subscribed to by its address, such as the secret .ics link google calendar or outlook give.
-// fetched here rather than in the page, which those servers refuse. webcal:// is the same as https://
-#[tauri::command]
-async fn fetch_calendar(url: String) -> Res<String> {
-    let lower = url.to_ascii_lowercase();
-    let url = if lower.starts_with("webcal://") {
-        format!("https://{}", &url["webcal://".len()..])
-    } else if lower.starts_with("https://") || lower.starts_with("http://") {
-        url
-    } else {
-        return Err("Not allowed.".into());
-    };
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Morrow/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("The calendar answered {}.", response.status()));
-    }
-    if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("Too large.".into());
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    if !text.trim_start().starts_with("BEGIN:VCALENDAR") {
-        return Err("Not a calendar.".into());
-    }
-    Ok(text)
 }
 
 // a picture another app put on the clipboard as a file on this computer, the way word, outlook and
@@ -544,101 +433,7 @@ fn read_pasted_file(src: &str) -> Res<Response> {
     if !picture {
         return Err("Not a picture.".into());
     }
-    let size = std::fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size as usize > MAX_PASTED_IMAGE_BYTES {
-        return Err("Too large.".into());
-    }
-    Ok(Response::new(
-        std::fs::read(&path).map_err(|error| error.to_string())?,
-    ))
-}
-
-// a picture pasted from the web or another app is saved into the vault, so it stays when its link expires.
-// the start of a web page, for the title and description a bookmark or a link mention shows. only asked
-// for when a link is turned into one, opening a page never contacts anyone
-#[tauri::command]
-async fn fetch_page_head(url: String) -> Res<String> {
-    let lower = url.to_ascii_lowercase();
-    if !lower.starts_with("https://") && !lower.starts_with("http://") {
-        return Err("Not allowed.".into());
-    }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!(
-            "Mozilla/5.0 (compatible; Morrow/",
-            env!("CARGO_PKG_VERSION"),
-            ")"
-        ))
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let mut response = client
-        .get(&url)
-        .header("accept", "text/html")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let html = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("html"));
-    if !response.status().is_success() || !html {
-        return Err("Not a page.".into());
-    }
-    // the head is near the top, the rest of a long page is never read
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > 512 * 1024 {
-            break;
-        }
-    }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-// fetched here rather than in the page, which most image hosts would refuse
-#[tauri::command]
-async fn fetch_image(url: String) -> Res<Response> {
-    if !url.to_ascii_lowercase().starts_with("http://")
-        && !url.to_ascii_lowercase().starts_with("https://")
-    {
-        return Err("Not allowed.".into());
-    }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Morrow/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let kind = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    if !response.status().is_success() || !kind.starts_with("image/") {
-        return Err("Not a picture.".into());
-    }
-    if response.content_length().unwrap_or(0) as usize > MAX_PASTED_IMAGE_BYTES {
-        return Err("Too large.".into());
-    }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_PASTED_IMAGE_BYTES {
-        return Err("Too large.".into());
-    }
-    // the type goes first, on a line of its own, then the bytes
-    let mut body = format!("{kind}\n").into_bytes();
-    body.extend_from_slice(&bytes);
-    Ok(Response::new(body))
+    Ok(Response::new(read_capped(&path, MAX_PASTED_IMAGE_BYTES)?))
 }
 
 #[tauri::command]
@@ -884,11 +679,11 @@ async fn vault_choose<R: Runtime>(app: AppHandle<R>, start: Option<String>) -> O
     dialog.pick_folder(move |path| {
         let _ = send.send(path.and_then(|path| path.into_path().ok()));
     });
-    receive
-        .await
-        .ok()
-        .flatten()
-        .map(|path| path.to_string_lossy().into_owned())
+    let picked = receive.await.ok().flatten();
+    // arm the one-shot slot: only this folder may be selected/copied into
+    // next, whatever path script in the webview asks for afterwards
+    vault::note_choose(picked.clone());
+    picked.map(|path| path.to_string_lossy().into_owned())
 }
 
 // what another app shared with morrow on android, nothing anywhere else
@@ -935,7 +730,11 @@ async fn vault_choose<R: Runtime>(app: AppHandle<R>, start: Option<String>) -> R
     if !device::storage_access(&app, true).await? {
         return Err("Morrow needs access to all files to open a folder on this phone.".into());
     }
-    device::pick_folder(&app).await
+    let picked = device::pick_folder(&app).await;
+    if let Ok(path) = &picked {
+        vault::note_choose(path.clone().map(PathBuf::from));
+    }
+    picked
 }
 
 #[cfg(all(mobile, not(target_os = "android")))]
@@ -961,11 +760,20 @@ async fn vault_create_default<R: Runtime>(app: AppHandle<R>) -> Res<String> {
     #[cfg(target_os = "android")]
     if device::storage_access(&app, true).await.unwrap_or(false) {
         if let Some(documents) = device::documents_folder(&app).await {
-            return blocking(move || vault::create_default_in(&documents)).await?;
+            let created = blocking(move || vault::create_default_in(&documents)).await?;
+            // the app made this folder itself, so it may be selected next
+            if let Ok(path) = &created {
+                vault::note_choose(Some(PathBuf::from(path)));
+            }
+            return created;
         }
     }
     let _ = &app;
-    blocking(vault::create_default).await?
+    let created = blocking(vault::create_default).await?;
+    if let Ok(path) = &created {
+        vault::note_choose(Some(PathBuf::from(path)));
+    }
+    created
 }
 
 #[tauri::command]
@@ -1022,6 +830,14 @@ async fn vault_read_text(path: String) -> Res<Option<String>> {
 #[tauri::command]
 async fn vault_read_bytes(path: String) -> Res<Response> {
     blocking(move || vault::read_bytes(&path))
+        .await?
+        .map(Response::new)
+        .ok_or_else(|| "missing".into())
+}
+
+#[tauri::command]
+async fn vault_read_bytes_prefix(path: String, max_bytes: usize) -> Res<Response> {
+    blocking(move || vault::read_bytes_prefix(&path, max_bytes))
         .await?
         .map(Response::new)
         .ok_or_else(|| "missing".into())
@@ -1221,7 +1037,7 @@ async fn sync_mark(peer_id: String) -> Res<()> {
     blocking(move || sync::mark(&peer_id)).await
 }
 
-// ---- updates, the assistant and mcp
+// ---- updates
 
 #[tauri::command]
 async fn update_check() -> Value {
@@ -1243,282 +1059,6 @@ async fn update_install<R: Runtime>(app: AppHandle<R>) -> Value {
         Err(error) => json!({ "ok": false, "error": error }),
     }
 }
-
-#[tauri::command]
-async fn ai_settings() -> Res<Value> {
-    blocking(ai::settings).await
-}
-
-#[tauri::command]
-async fn ai_configure(patch: Value) -> Res<Value> {
-    blocking(move || ai::configure(patch)).await?
-}
-
-#[tauri::command]
-async fn ai_models() -> Value {
-    ai::models().await
-}
-
-#[tauri::command]
-async fn ai_turn(request: Value) -> Value {
-    ai::turn(request).await
-}
-
-#[tauri::command]
-fn ai_cancel(id: String) {
-    ai::cancel(&id);
-}
-
-#[tauri::command]
-fn mcp_launch<R: Runtime>(app: AppHandle<R>) -> Value {
-    mcp::launch(&app)
-}
-
-#[tauri::command]
-fn mcp_set_enabled(enabled: bool) -> bool {
-    mcp::set_enabled(enabled)
-}
-
-#[tauri::command]
-fn mcp_is_enabled() -> bool {
-    mcp::is_enabled()
-}
-
-// ---- agent client protocol (acp) local cli agents
-
-#[cfg(desktop)]
-fn acp_hooks<R: Runtime>(app: &AppHandle<R>) -> std::sync::Arc<acp::HostHooks> {
-    let emit_handle = app.clone();
-    let notify_handle = app.clone();
-    let mcp_info = mcp::launch(app);
-    let mcp_command = if mcp_info["available"].as_bool() == Some(true) {
-        Some((
-            mcp_info["command"].as_str().unwrap_or("node").to_string(),
-            mcp_info["script"].as_str().unwrap_or("").to_string(),
-        ))
-    } else {
-        None
-    };
-    std::sync::Arc::new(acp::HostHooks {
-        emit: Box::new(move |payload| to_window(&emit_handle, "acp:event", payload)),
-        notify_if_unfocused: Box::new(move |title, body| {
-            let focused = main_window(&notify_handle)
-                .and_then(|w| w.is_focused().ok())
-                .unwrap_or(false);
-            if !focused {
-                let t: String = title.chars().take(200).collect();
-                let b: String = body.chars().take(500).collect();
-                let _ = notify_handle
-                    .notification()
-                    .builder()
-                    .title(t)
-                    .body(b)
-                    .show();
-            }
-        }),
-        mcp_command,
-    })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_settings() -> Res<Value> {
-    blocking(acp::settings).await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_settings() -> Res<Value> {
-    Err("ACP agents are only supported on desktop.".into())
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_configure(patch: Value) -> Res<Value> {
-    blocking(move || acp::configure(patch)).await?
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_configure(_patch: Value) -> Res<Value> {
-    Err("ACP agents are only supported on desktop.".into())
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_detect_node() -> Res<Option<String>> {
-    blocking(acp::detect_node).await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_detect_node() -> Option<String> {
-    None
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_pick_directory<R: Runtime>(
-    app: AppHandle<R>,
-    start: Option<String>,
-) -> Option<String> {
-    let initial = start
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-        .or_else(vault::current)
-        .unwrap_or_else(paths::documents_dir);
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_title("Choose working directory for agent")
-        .set_directory(initial);
-    if let Some(window) = main_window(&app) {
-        dialog = dialog.set_parent(&window);
-    }
-    let (send, receive) = tokio::sync::oneshot::channel();
-    dialog.pick_folder(move |path| {
-        let _ = send.send(path.and_then(|p| p.into_path().ok()));
-    });
-    receive
-        .await
-        .ok()
-        .flatten()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_pick_directory(_start: Option<String>) -> Option<String> {
-    None
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_start_session<R: Runtime>(app: AppHandle<R>, request: Value) -> Value {
-    acp::start_or_load_session(
-        acp::StartSessionParams {
-            client_session_id: request["clientSessionId"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
-            agent_id: request["agentId"].as_str().unwrap_or("").to_string(),
-            existing_agent_session_id: None,
-            cwd_override: request["cwd"].as_str().map(String::from),
-            mcp_enabled: request["mcpEnabled"].as_bool().unwrap_or(false),
-            auto_allow: request["autoAllowPermissions"].as_bool().unwrap_or(false),
-            system_notifications: request["systemNotifications"].as_bool().unwrap_or(true),
-        },
-        acp_hooks(&app),
-    )
-    .await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_start_session(_request: Value) -> Value {
-    json!({ "ok": false, "error": "ACP agents are only supported on desktop." })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_load_session<R: Runtime>(app: AppHandle<R>, request: Value) -> Value {
-    acp::start_or_load_session(
-        acp::StartSessionParams {
-            client_session_id: request["clientSessionId"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
-            agent_id: request["agentId"].as_str().unwrap_or("").to_string(),
-            existing_agent_session_id: request["agentSessionId"].as_str().map(String::from),
-            cwd_override: request["cwd"].as_str().map(String::from),
-            mcp_enabled: request["mcpEnabled"].as_bool().unwrap_or(false),
-            auto_allow: request["autoAllowPermissions"].as_bool().unwrap_or(false),
-            system_notifications: request["systemNotifications"].as_bool().unwrap_or(true),
-        },
-        acp_hooks(&app),
-    )
-    .await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_load_session(_request: Value) -> Value {
-    json!({ "ok": false, "error": "ACP agents are only supported on desktop." })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_close_session(client_session_id: String) {
-    acp::close_session(&client_session_id).await;
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_close_session(_client_session_id: String) {}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_prompt(request: Value) -> Value {
-    let client_session_id = request["clientSessionId"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    let prompt = request["prompt"].as_array().cloned().unwrap_or_default();
-    let auto_allow = request["autoAllowPermissions"].as_bool().unwrap_or(false);
-    let system_notifications = request["systemNotifications"].as_bool().unwrap_or(true);
-    acp::prompt(client_session_id, prompt, auto_allow, system_notifications).await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_prompt(_request: Value) -> Value {
-    json!({ "ok": false, "error": "ACP agents are only supported on desktop." })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_cancel(client_session_id: String) {
-    acp::cancel(&client_session_id).await;
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_cancel(_client_session_id: String) {}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_set_mode(client_session_id: String, mode_id: String) -> Value {
-    acp::set_mode(&client_session_id, &mode_id).await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_set_mode(_client_session_id: String, _mode_id: String) -> Value {
-    json!({ "ok": false, "error": "ACP agents are only supported on desktop." })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-async fn acp_set_model(client_session_id: String, model_id: String) -> Value {
-    acp::set_model(&client_session_id, &model_id).await
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-async fn acp_set_model(_client_session_id: String, _model_id: String) -> Value {
-    json!({ "ok": false, "error": "ACP agents are only supported on desktop." })
-}
-
-#[cfg(desktop)]
-#[tauri::command]
-fn acp_respond_permission(request_id: String, option_id: Option<String>) {
-    acp::respond_permission(&request_id, option_id);
-}
-
-#[cfg(not(desktop))]
-#[tauri::command]
-fn acp_respond_permission(_request_id: String, _option_id: Option<String>) {}
 
 // ---- files in the vault and on the computer, for pictures, sound and video in pages
 
@@ -1577,11 +1117,12 @@ fn serve_file(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<
     let mime = mime_guess::from_path(&file)
         .first_or_octet_stream()
         .to_string();
+    // no Access-Control-Allow-Origin: vault files are for this app's own
+    // webview, not readable cross-origin by any page that asks
     let mut builder = tauri::http::Response::builder()
         .header("Content-Type", &mime)
         .header("Accept-Ranges", "bytes")
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Access-Control-Allow-Origin", "*");
+        .header("X-Content-Type-Options", "nosniff");
     // svg images can carry scripts, they are only ever shown as images, pdfs open in the built in viewer
     if mime != "application/pdf" {
         builder = builder.header(
@@ -1653,16 +1194,12 @@ fn create_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .visible(false)
         .initialization_script(info_script())
         .disable_drag_drop_handler()
-        // links to the web open in the browser, the window only ever shows morrow itself. the web view also
-        // asks here for the frames of websites shown in a page, those the page asked for are let through
+        // links to the web open in the browser, the window only ever shows morrow itself
         .on_navigation(move |url| {
             let internal = matches!(url.scheme(), "tauri" | "morrow-file")
                 || url
                     .host_str()
                     .is_some_and(|host| host.ends_with(".localhost") || host == "localhost");
-            if !internal && framed(url.as_str()) {
-                return true;
-            }
             if !internal && is_web_url(url.as_str()) {
                 let _ = handle.opener().open_url(url.as_str(), None::<&str>);
             }
@@ -1808,11 +1345,6 @@ pub fn run() {
             clipboard_files,
             read_clipboard_file,
             read_pasted_picture,
-            fetch_calendar,
-            fetch_image,
-            fetch_page_head,
-            allow_frame,
-            frame_allowed,
             capture_submit,
             capture_open,
             capture_hide,
@@ -1841,6 +1373,7 @@ pub fn run() {
             vault_apply,
             vault_read_text,
             vault_read_bytes,
+            vault_read_bytes_prefix,
             vault_create_file,
             vault_replace_file,
             vault_exists,
@@ -1869,33 +1402,11 @@ pub fn run() {
             sync_mark,
             update_check,
             update_install,
-            ai_settings,
-            ai_configure,
-            ai_models,
-            ai_turn,
-            ai_cancel,
-            mcp_launch,
-            mcp_set_enabled,
-            mcp_is_enabled,
-            acp_settings,
-            acp_configure,
-            acp_detect_node,
-            acp_pick_directory,
-            acp_start_session,
-            acp_load_session,
-            acp_close_session,
-            acp_prompt,
-            acp_cancel,
-            acp_set_mode,
-            acp_set_model,
-            acp_respond_permission,
         ])
         .build(tauri::generate_context!())
         .expect("Morrow could not start")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
-                #[cfg(desktop)]
-                acp::kill_all();
                 sync::close();
                 vault::close();
             }
@@ -1905,6 +1416,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_capped_refuses_past_the_cap() {
+        let dir = std::env::temp_dir().join(format!("morrow-capped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("picture.png");
+        std::fs::write(&file, vec![7u8; 64]).unwrap();
+        assert_eq!(read_capped(&file, 64).unwrap().len(), 64);
+        assert!(read_capped(&file, 63).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_file_bytes_android_sends_as_json() {

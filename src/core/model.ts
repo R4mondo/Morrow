@@ -1,10 +1,17 @@
 import type { Automation } from './automations';
+import { isReservedRef } from './vault/paths';
 // workspace data model, plain json shared by storage, search, export and the editor
 
 // bump when the persisted shape changes and add a migration in migrations.ts
 export const SCHEMA_VERSION = 3;
 
 export const MAX_TITLE_LENGTH = 500;
+
+// ids that would be swallowed by plain-object records (pages[id] = page
+// sets the prototype instead of storing the page, hiding the document)
+export const RESERVED_IDS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+export const isUsableId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && !RESERVED_IDS.has(id);
 // an emoji, or a longer name of an icon: emoji:name for a picture of your own, icon:name:fill:colour for a
 // flat one
 export const MAX_ICON_LENGTH = 64;
@@ -228,12 +235,21 @@ export interface PageMeta {
 
 export const COVER_GRADIENTS = 12;
 
+// wave27: a gradient cover is exactly gradient-1..12. Classifying by
+// the 'gradient-' prefix read a picture literally named
+// gradient-3.png (or a folder/file gradient-13) as a CSS gradient:
+// it was never backed up, never resolved on import, never rewritten
+// on rename, and rendered as a class that does not exist.
+export function isGradientCover(cover: string | null | undefined): boolean {
+  return cover !== null && cover !== undefined && /^gradient-([1-9]|1[0-2])$/.test(cover);
+}
+
 export function validCover(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const cover = value.trim();
-  if (/^gradient-([1-9]|1[0-2])$/.test(cover)) return cover;
+  if (isGradientCover(cover)) return cover;
   // images are vault paths, never web addresses, so a cover never loads anything from elsewhere
-  if (cover.length <= 500 && !/^[a-z][a-z0-9+.-]*:/i.test(cover) && !cover.includes('..')) return cover;
+  if (cover.length <= 500 && !/^[a-z][a-z0-9+.-]*:/i.test(cover) && !isReservedRef(cover)) return cover;
   return null;
 }
 
@@ -382,6 +398,23 @@ export interface Snapshot {
   // the page's database values and other frontmatter, missing from versions kept before they were
   properties?: Record<string, PropValue>;
   extra?: Record<string, unknown>;
+  // the page's cover when the version was kept, missing from versions
+  // kept before covers were part of history (wave28: without it the old
+  // cover file had no version reference keeping it alive or travelling
+  // with a backup, and restoring a version could never bring it back)
+  cover?: string | null;
+  // which of the recorded properties were files properties when the
+  // version was kept (wave29: the values alone do not say — the parent
+  // database may since have retyped or dropped the property, and then
+  // nothing kept the file a version names alive). Missing from versions
+  // kept before this was recorded; those fall back to the parent
+  // database's current definition.
+  fileProperties?: string[];
+  // the page's tags when the version was kept (patrol 1152 P1: the
+  // carrier judged a version by extra/properties alone, so an L1
+  // stamp beside a #l3 tag quoted deleted wording at L1). Missing
+  // from versions kept before this was recorded; those fail closed.
+  tags?: string[];
 }
 
 export const CALLOUT_TONES = ['note', 'tip', 'warning', 'danger'] as const;

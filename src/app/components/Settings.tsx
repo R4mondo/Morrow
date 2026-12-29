@@ -3,7 +3,6 @@ import {
   Info,
   MessageSquareText,
   Palette,
-  Puzzle,
   RefreshCw,
   SlidersHorizontal,
   Languages,
@@ -17,7 +16,14 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatShortcut } from '../actions';
 import { AssistantSettings } from '../assistant/AssistantSettings';
-import { previewCustomCss, saveCustomCss, useCustomCss } from '../customCss';
+import {
+  customCssTrusted,
+  previewCustomCss,
+  saveCustomCss,
+  trustCustomCss,
+  untrustCustomCss,
+  useCustomCss,
+} from '../customCss';
 import { openHref } from '../editor/EditorMenus';
 import { commitEditors } from '../editor/commits';
 import { useTranslation } from '../i18n';
@@ -69,7 +75,6 @@ import {
 import { checkForUpdate, installUpdate, useUpdateState } from '../updates';
 import { getSession } from '../workspace';
 import { Dialog, Logo, Switch } from './primitives';
-import { PluginSettings } from './PluginSettings';
 import { Select } from './Select';
 import { Segmented, SettingRow, SettingsGroup } from './SettingsRows';
 import { LanguageSettings } from './LanguageSettings';
@@ -89,7 +94,6 @@ const SECTIONS: SectionDef[] = [
   { id: 'assistant', key: 'settings.sections.assistant', icon: MessageSquareText },
   { id: 'sync', key: 'settings.sections.sync', icon: RefreshCw },
   { id: 'vault', key: 'settings.sections.vault', icon: HardDrive },
-  { id: 'plugins', key: 'settings.sections.plugins', icon: Puzzle },
   { id: 'about', key: 'settings.sections.about', icon: Info },
 ];
 
@@ -146,7 +150,6 @@ export function SettingsDialog({ section }: { section?: SettingsSection }) {
           </>
         )}
         {current === 'vault' && <VaultSettings />}
-        {current === 'plugins' && <PluginSettings />}
         {current === 'about' && <AboutSettings />}
       </div>
     </Dialog>
@@ -166,7 +169,12 @@ function GeneralSettings() {
           maxLength={60}
           defaultValue={prefs.name}
           onBlur={(event) => setPreferences({ name: event.target.value.trim() })}
-          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+          onKeyDown={(event) => {
+            // composing keys belong to the IME, not blur-save
+            // (isComposing / keyCode 229, as in shell/ime.ts)
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
         />
       </SettingRow>
       <SettingRow
@@ -489,13 +497,6 @@ function PageParts() {
           onChange={(mentionsButton) => setPreferences({ mentionsButton })}
         />
       </SettingRow>
-      <SettingRow label={t('settings.pageParts.webContent')} help={t('settings.pageParts.webContentHelp')}>
-        <Switch
-          label={t('settings.pageParts.webContent')}
-          checked={prefs.webContent}
-          onChange={(webContent) => setPreferences({ webContent })}
-        />
-      </SettingRow>
     </SettingsGroup>
   );
 }
@@ -730,11 +731,26 @@ function CustomCss() {
   const saved = useCustomCss();
   const [draft, setDraft] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // 1332 G3: trust is explicit and revocable — opening the editor
+  // to review foreign CSS trusts nothing, and the draft previews
+  // live only for a vault already trusted
+  const [trusted, setTrusted] = useState(() => {
+    try {
+      return customCssTrusted(localStorage, getSession().location);
+    } catch {
+      return false;
+    }
+  });
   const text = draft ?? saved;
   return (
     <SettingsGroup>
       <SettingRow label={t('settings.appearance.customCss')} help={t('settings.appearance.customCssHelp')}>
-        <button type="button" className="button small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="button small"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
           {open
             ? t('settings.appearance.customCssClose')
             : saved.trim()
@@ -752,17 +768,43 @@ function CustomCss() {
             value={text}
             onChange={(event) => {
               setDraft(event.target.value);
-              previewCustomCss(event.target.value);
+              if (trusted) previewCustomCss(event.target.value);
             }}
           />
           <div className="settings-actions">
+            {text.trim() &&
+              (trusted ? (
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    untrustCustomCss(localStorage, getSession().location);
+                    setTrusted(false);
+                  }}
+                >
+                  {t('settings.appearance.customCssUntrust')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    if (!window.confirm(t('settings.appearance.customCssTrustConfirm'))) return;
+                    trustCustomCss(localStorage, getSession().location);
+                    setTrusted(true);
+                    previewCustomCss(text);
+                  }}
+                >
+                  {t('settings.appearance.customCssTrust')}
+                </button>
+              ))}
             <button
               type="button"
               className="button small"
               disabled={draft === null}
               onClick={() => {
                 setDraft(null);
-                previewCustomCss(saved);
+                if (trusted) previewCustomCss(saved);
               }}
             >
               {t('settings.appearance.customCssDiscard')}
@@ -1043,7 +1085,15 @@ function VaultSettings() {
             type="button"
             className="button small"
             disabled={!files?.unused}
-            onClick={() => void deleteUnusedFiles().then(countFiles)}
+            onClick={() =>
+              confirmAction({
+                title: t('settings.vault.cleanUnusedTitle', { count: files?.unused ?? 0 }),
+                body: t('settings.vault.cleanUnusedBody'),
+                confirmLabel: t('settings.vault.cleanUnused', { count: files?.unused ?? 0 }),
+                danger: true,
+                onConfirm: () => void deleteUnusedFiles().then(countFiles),
+              })
+            }
           >
             {files?.unused
               ? t('settings.vault.cleanUnused', { count: files.unused })

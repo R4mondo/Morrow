@@ -21,7 +21,11 @@ import {
   isImagePath,
   isInTrash,
   isPageFile,
+  isReservedRef,
+  MORROW_DIR,
+  pathKey,
   resolveRelative,
+  strandedMoveIdPrefix,
   stripExtension,
   TRASH_DIR,
 } from './paths';
@@ -29,6 +33,9 @@ import {
 export interface ScannedFile {
   path: string;
   text: string;
+  // wave23: the bytes were not valid UTF-8; text is lossy and the page
+  // must open read only rather than overwrite the original bytes
+  invalidUtf8?: boolean;
   mtime: number;
   birthtime: number;
 }
@@ -49,6 +56,11 @@ export interface VaultScan {
   // parsed contents of .morrow/workspace.json and .morrow/recent.json, or null
   registry: unknown;
   recent: unknown;
+  // wave23: the scan hit its file/depth cap, so pages may be missing;
+  // surfaced as a problem instead of silently dropping them
+  truncated?: boolean;
+  // page-shaped symlinks the scanner skipped, reported not vanished
+  symlinks?: string[];
 }
 
 export interface RegistryEntry {
@@ -84,6 +96,8 @@ export interface LoadedVault {
 // files this large are opened read only rather than risk cutting them short
 export const MAX_PAGE_BYTES = 4_000_000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const RESERVED_ID = /^(?:__proto__|constructor|prototype)$/;
+const usableId = (id: string) => ID_PATTERN.test(id) && !RESERVED_ID.test(id);
 const DATE_NAME = /^\d{4}-\d{2}-\d{2}$/;
 
 export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
@@ -91,7 +105,7 @@ export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
   const pages = isRecord(raw) && isRecord(raw.pages) ? raw.pages : {};
   const seen = new Set<string>();
   for (const [path, value] of Object.entries(pages)) {
-    if (!isRecord(value) || typeof value.id !== 'string' || !ID_PATTERN.test(value.id) || seen.has(value.id))
+    if (!isRecord(value) || typeof value.id !== 'string' || !usableId(value.id) || seen.has(value.id))
       continue;
     seen.add(value.id);
     const num = (field: unknown) => (typeof field === 'number' && Number.isFinite(field) ? field : undefined);
@@ -102,7 +116,7 @@ export function readRegistry(raw: unknown): Map<string, RegistryEntry> {
     if (num(value.archived) !== undefined) entry.archived = num(value.archived)!;
     if (value.hideTasks === true) entry.hideTasks = true;
     if (num(value.trashed) !== undefined) entry.trashed = num(value.trashed)!;
-    if (typeof value.parent === 'string' && ID_PATTERN.test(value.parent)) entry.parent = value.parent;
+    if (typeof value.parent === 'string' && usableId(value.parent)) entry.parent = value.parent;
     if (typeof value.icon === 'string' && [...value.icon].length <= MAX_ICON_LENGTH) entry.icon = value.icon;
     result.set(path, entry);
   }
@@ -113,7 +127,7 @@ export function readRecent(raw: unknown): Map<PageId, number> {
   const result = new Map<PageId, number>();
   const opened = isRecord(raw) && isRecord(raw.opened) ? raw.opened : {};
   for (const [id, value] of Object.entries(opened)) {
-    if (ID_PATTERN.test(id) && typeof value === 'number' && Number.isFinite(value)) result.set(id, value);
+    if (usableId(id) && typeof value === 'number' && Number.isFinite(value)) result.set(id, value);
   }
   return result;
 }
@@ -144,14 +158,17 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
     for (let dir = dirname(folder); dir && dir !== TRASH_DIR; dir = dirname(dir)) pageFolders.add(dir);
   }
   // folders holding pages without a note of their own, and empty folders, become pages too
-  const filed = new Set(candidates.map((candidate) => candidate.folder.toLowerCase()));
+  const filed = new Set(candidates.map((candidate) => pathKey(candidate.folder)));
   for (const folder of scan.folders) {
     if (folder.path === TRASH_DIR || isHiddenPath(folder.path)) continue;
+    // wave24: a stranded mid-swap folder is a page whatever it holds —
+    // attachments only, empty, or a whole subtree; hiding it loses it
+    const stranded = strandedMoveIdPrefix(folder.path) !== null;
     // an attachments folder holds files, even emptied, it only becomes a page if someone keeps notes in it
-    if (isAttachmentFolder(folder.path) && !pageFolders.has(folder.path)) continue;
-    if (!pageFolders.has(folder.path) && !folder.empty) continue;
-    if (filed.has(folder.path.toLowerCase())) continue;
-    filed.add(folder.path.toLowerCase());
+    if (!stranded && isAttachmentFolder(folder.path) && !pageFolders.has(folder.path)) continue;
+    if (!stranded && !pageFolders.has(folder.path) && !folder.empty) continue;
+    if (filed.has(pathKey(folder.path))) continue;
+    filed.add(pathKey(folder.path));
     candidates.push({
       key: folder.path,
       folder: folder.path,
@@ -162,8 +179,8 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   }
   // a folder that holds pages but was not listed still needs a page
   for (const dir of pageFolders) {
-    if (filed.has(dir.toLowerCase())) continue;
-    filed.add(dir.toLowerCase());
+    if (filed.has(pathKey(dir))) continue;
+    filed.add(pathKey(dir));
     candidates.push({ key: dir, folder: dir, file: null, mtime: now, birthtime: now });
   }
   candidates.sort((a, b) => a.key.localeCompare(b.key));
@@ -176,6 +193,25 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
       usedIds.add(known);
       idOf.set(candidate.key, known);
     }
+  }
+  // wave24: a stranded temp name carries the first 8 chars of its
+  // page id; when exactly one registry entry matches and its old path
+  // is gone, the page keeps its id (links, order, favourite) instead
+  // of coming back as a stranger. Ambiguous or still-present: new id.
+  const recovered = new Map<string, RegistryEntry>();
+  const candidateKeys = new Set(candidates.map((candidate) => candidate.key));
+  for (const candidate of candidates) {
+    if (idOf.has(candidate.key)) continue;
+    const prefix = strandedMoveIdPrefix(candidate.folder);
+    if (!prefix) continue;
+    const matches = [...registry.entries()].filter(
+      ([key, entry]) => entry.id.startsWith(prefix) && !candidateKeys.has(key) && !usedIds.has(entry.id),
+    );
+    if (matches.length !== 1) continue;
+    usedIds.add(matches[0]![1].id);
+    idOf.set(candidate.key, matches[0]![1].id);
+    recovered.set(candidate.key, matches[0]![1]);
+    registryChanged = true;
   }
   for (const candidate of candidates) {
     if (idOf.has(candidate.key)) continue;
@@ -190,7 +226,7 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const owner = new Map<string, PageId>();
   const rank = (candidate: Candidate) => (candidate.file ? (candidate.file.path.endsWith('.md') ? 0 : 1) : 2);
   for (const candidate of [...candidates].sort((a, b) => rank(a) - rank(b))) {
-    const lower = candidate.folder.toLowerCase();
+    const lower = pathKey(candidate.folder);
     if (!owner.has(lower)) owner.set(lower, idOf.get(candidate.key)!);
   }
 
@@ -202,14 +238,21 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const bodies = new Map<PageId, { body: string; file: string }>();
   const canvases = new Map<PageId, unknown>();
 
+  const strandedReported = new Set<string>();
   for (const candidate of candidates) {
     const id = idOf.get(candidate.key)!;
-    const entry = registry.get(candidate.key);
+    const entry = registry.get(candidate.key) ?? recovered.get(candidate.key);
+    if (strandedMoveIdPrefix(candidate.folder) !== null && !strandedReported.has(candidate.folder)) {
+      strandedReported.add(candidate.folder);
+      problems.push(
+        `“${candidate.folder}” was left mid-rename by an interrupted save, so it is shown here and will be renamed to its title on the next save. Nothing was deleted.`,
+      );
+    }
     const parentFolder = dirname(candidate.folder);
     const trashRoot = parentFolder === TRASH_DIR;
     let parentId: PageId | null = null;
     if (trashRoot) parentId = entry?.parent && entry.parent !== id ? entry.parent : null;
-    else if (parentFolder) parentId = owner.get(parentFolder.toLowerCase()) ?? null;
+    else if (parentFolder) parentId = owner.get(pathKey(parentFolder)) ?? null;
     if (parentId === id) parentId = null;
 
     const page = newPageMeta({
@@ -234,6 +277,12 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
     }
     texts.set(id, candidate.file.text);
     const label = candidate.file.path;
+    if (candidate.file.invalidUtf8) {
+      unreadable.push(id);
+      problems.push(`“${label}” is not valid UTF-8 text, so it is shown read only and left untouched.`);
+      pages.set(id, page);
+      continue;
+    }
     if (candidate.file.text.length > MAX_PAGE_BYTES) {
       unreadable.push(id);
       problems.push(`“${label}” is too large to edit in Morrow, so it is shown read only.`);
@@ -316,8 +365,8 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const otherNames = new Map<string, string[]>();
   for (const path of scan.others) {
     if (isHiddenPath(path)) continue;
-    otherIndex.set(path.toLowerCase(), path);
-    const name = basename(path).toLowerCase();
+    otherIndex.set(pathKey(path), path);
+    const name = pathKey(basename(path));
     otherNames.set(name, [...(otherNames.get(name) ?? []), path]);
   }
   const resolver = makeResolver(state, layout, sources);
@@ -338,16 +387,37 @@ export function loadVault(scan: VaultScan, newId: () => string, now = Date.now()
   const pageAtPath = (path: string) => resolver.byPath(stripExtension(path));
   for (const [id, raw] of canvases) {
     const data = readCanvas(raw, pageAtPath);
-    if (data) docs[id] = canvasDoc(data);
-    else {
+    if (data) {
+      docs[id] = canvasDoc(data);
+      // S9: the canvas file's synthetic stamp is the page's stamp
+      const owner = pages.get(id);
+      if (owner && data.synthetic) owner.extra = { ...owner.extra, synthetic: true };
+      // wave16: cards past the load cap are kept verbatim but unshown;
+      // say so instead of letting the canvas look smaller than it is
+      const kept = (data.keptNodes?.length ?? 0) + (data.keptEdges?.length ?? 0);
+      if (kept > 0)
+        problems.push(
+          `The canvas “${layout.get(id)?.file}” has ${kept} cards or links Morrow does not show (past its load limit or not understood); they are kept untouched when the canvas is saved.`,
+        );
+    } else {
       unreadable.push(id);
       problems.push(`The canvas “${layout.get(id)?.file}” could not be read and was left untouched.`);
     }
   }
 
-  const reserved = new Set<string>();
+  // wave23: reserved covers non-page files too (an oversized Foo.md in
+  // others must block a new Foo page from overwriting it), keyed by
+  // pathKey so NFD folders block their NFC spelling
+  const reserved = new Set<string>([pathKey(MORROW_DIR), pathKey(TRASH_DIR)]);
   for (const folder of scan.folders)
-    if (!filed.has(folder.path.toLowerCase())) reserved.add(folder.path.toLowerCase());
+    if (!filed.has(pathKey(folder.path))) reserved.add(pathKey(folder.path));
+  for (const other of scan.others) reserved.add(pathKey(other));
+  for (const link of scan.symlinks ?? []) {
+    reserved.add(pathKey(link));
+    problems.push(`“${link}” is a link to a file elsewhere, so Morrow left it untouched.`);
+  }
+  if (scan.truncated)
+    problems.push('This folder has more files than Morrow can scan at once, so some pages may be missing.');
 
   return {
     pages: [...pages.values()],
@@ -392,15 +462,17 @@ export function resolveFile(
   if (!decoded) return null;
   const relative = resolveRelative(dir, decoded);
   const hit =
-    (relative !== null ? index.get(relative.toLowerCase()) : undefined) ??
-    index.get(decoded.replace(/^\/+/, '').toLowerCase()) ??
+    (relative !== null ? index.get(pathKey(relative)) : undefined) ??
+    index.get(pathKey(decoded.replace(/^\/+/, ''))) ??
     (decoded.includes('/')
       ? undefined
       : names
-          .get(decoded.toLowerCase())
+          .get(pathKey(decoded))
           ?.slice()
           .sort((a, b) => a.length - b.length)[0]);
-  return hit ? { fileId: hit, name: basename(hit), image: isImagePath(hit) } : null;
+  // wave23: a markdown reference never resolves into .trash/.morrow
+  if (!hit || isReservedRef(hit)) return null;
+  return { fileId: hit, name: basename(hit), image: isImagePath(hit) };
 }
 
 function safeDecode(text: string): string {
@@ -429,7 +501,7 @@ export function makeResolver(
     map.set(key, [...(map.get(key) ?? []), id]);
   for (const [id, placement] of layout) {
     if (!state.pages[id]) continue;
-    const lower = placement.folder.toLowerCase();
+    const lower = pathKey(placement.folder);
     if (!paths.has(lower) || placement.file?.endsWith('.md')) paths.set(lower, id);
     add(names, foldText(basename(placement.folder)), id);
   }
@@ -450,7 +522,7 @@ export function makeResolver(
       );
     })[0]!;
   };
-  const byPath = (path: string) => paths.get(path.replace(/^\/+/, '').toLowerCase()) ?? null;
+  const byPath = (path: string) => paths.get(pathKey(path.replace(/^\/+/, ''))) ?? null;
   return {
     byPath,
     resolve(target, fromDir) {
@@ -464,7 +536,7 @@ export function makeResolver(
         const exact = byPath(clean);
         if (exact) return exact;
         // obsidian also accepts a path that ends with the folders it names
-        const suffix = `/${clean.toLowerCase()}`;
+        const suffix = `/${pathKey(clean)}`;
         const tail = [...paths.entries()].filter(([path]) => path.endsWith(suffix)).map(([, id]) => id);
         if (tail.length) return best(tail);
       }

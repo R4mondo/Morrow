@@ -14,9 +14,6 @@
     "url": "https://github.com/Aarav2709/Morrow.git"
   },
   "type": "module",
-  "bin": {
-    "morrow-mcp": "./dist-mcp/index.js"
-  },
   "engines": {
     "node": ">=20.19"
   },
@@ -24,8 +21,10 @@
     "dev": "tauri dev",
     "dev:web": "vite",
     "build": "tauri build",
-    "build:web": "tsc -p tsconfig.json && vite build && npm run build:mcp",
-    "build:mcp": "vite build --config vite.config.mcp.ts",
+    "build:web": "tsc -p tsconfig.json && vite build",
+    "build:whoop-web": "VITE_WHOOP_SHELL=1 npm run build:web",
+    "seed:aldermere": "node scripts/seed-aldermere.mjs",
+    "eval:local-ai": "node scripts/ai-harness.mjs",
     "android:init": "tauri android init",
     "android:dev": "tauri android dev",
     "android:build": "tauri android build",
@@ -67,6 +66,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "d3-force": "^3.0.0",
     "emojibase-data": "^17.0.0",
+    "entities": "^8.0.0",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fake-indexeddb": "^6.2.5",

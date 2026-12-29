@@ -21,7 +21,7 @@ function read(raw: unknown): SidebarSection[] {
   if (!raw || typeof raw !== 'object') return [];
   const list = (raw as { sections?: unknown }).sections;
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 50).flatMap((item: Partial<SidebarSection>) =>
+  return list.flatMap((item: Partial<SidebarSection>) =>
     item && typeof item.id === 'string' && typeof item.name === 'string'
       ? [
           {
@@ -29,7 +29,7 @@ function read(raw: unknown): SidebarSection[] {
             name: item.name.slice(0, 60),
             hidden: item.hidden === true,
             pages: Array.isArray(item.pages)
-              ? item.pages.filter((id): id is string => typeof id === 'string').slice(0, 500)
+              ? item.pages.filter((id): id is string => typeof id === 'string')
               : [],
           },
         ]
@@ -74,6 +74,16 @@ async function save(next: SidebarSection[]): Promise<void> {
   ]);
 }
 
+// a page is in one section at a time: every way in takes it out of
+// the others, and toggling it out leaves it in none (wave80)
+function withoutPage(list: SidebarSection[], pageId: PageId, keepId?: string): SidebarSection[] {
+  return list.map((section) =>
+    section.id === keepId || !section.pages.includes(pageId)
+      ? section
+      : { ...section, pages: section.pages.filter((page) => page !== pageId) },
+  );
+}
+
 export function addSection(name: string, pageId?: PageId): Promise<void> {
   const section: SidebarSection = {
     id: newId(),
@@ -81,11 +91,28 @@ export function addSection(name: string, pageId?: PageId): Promise<void> {
     hidden: false,
     pages: pageId ? [pageId] : [],
   };
-  return save([...sections, section]);
+  return save([...(pageId ? withoutPage(sections, pageId) : sections), section]);
 }
 
-export function updateSection(id: string, change: Partial<Omit<SidebarSection, 'id'>>): Promise<void> {
-  return save(sections.map((section) => (section.id === id ? { ...section, ...change } : section)));
+// renaming or showing/hiding a section from Settings. only those two
+// fields move here — pages go through the ways in above, which keep a
+// page in one section at a time — and a name is kept the way addSection
+// and read keep it, so it does not change on the next load (wave81)
+export function updateSection(
+  id: string,
+  change: Partial<Pick<SidebarSection, 'name' | 'hidden'>>,
+): Promise<void> {
+  return save(
+    sections.map((section) =>
+      section.id === id
+        ? {
+            ...section,
+            ...(change.name === undefined ? {} : { name: change.name.trim().slice(0, 60) || 'Section' }),
+            ...(change.hidden === undefined ? {} : { hidden: change.hidden }),
+          }
+        : section,
+    ),
+  );
 }
 
 export function removeSection(id: string): Promise<void> {
@@ -107,15 +134,13 @@ export function moveSection(id: string, by: -1 | 1): Promise<void> {
 export function togglePageInSection(id: string, pageId: PageId): Promise<void> {
   const adding = !sections.find((section) => section.id === id)?.pages.includes(pageId);
   return save(
-    sections.map((section) =>
+    withoutPage(sections, pageId, id).map((section) =>
       section.id === id
         ? {
             ...section,
             pages: adding ? [...section.pages, pageId] : section.pages.filter((page) => page !== pageId),
           }
-        : adding
-          ? { ...section, pages: section.pages.filter((page) => page !== pageId) }
-          : section,
+        : section,
     ),
   );
 }
@@ -133,12 +158,19 @@ export function placeInSection(
   const at = pages.indexOf(target);
   if (at === -1) return Promise.resolve();
   pages.splice(zone === 'after' ? at + 1 : at, 0, pageId);
-  return updateSection(id, { pages });
+  return save(
+    withoutPage(sections, pageId, id).map((section) => (section.id === id ? { ...section, pages } : section)),
+  );
 }
 
 // a page dropped on a section from the page tree goes in at the end, a page already there stays put
 export function addPageToSection(id: string, pageId: PageId): Promise<void> {
   const section = sections.find((item) => item.id === id);
-  if (!section || section.pages.includes(pageId)) return Promise.resolve();
+  if (!section) return Promise.resolve();
+  if (section.pages.includes(pageId)) {
+    // already here: stays put, but a copy left in another section goes
+    const next = withoutPage(sections, pageId, id);
+    return next.some((item, index) => item !== sections[index]) ? save(next) : Promise.resolve();
+  }
   return togglePageInSection(id, pageId);
 }

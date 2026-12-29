@@ -17,7 +17,13 @@ export { MANAGED_KEYS };
 const FILE_KINDS = new Set<PageKind>(['journal', 'templates', 'database']);
 // a database property can not use a name morrow already gives a meaning to
 export function reservedPropertyName(name: string): boolean {
-  return MANAGED_KEYS.has(name.trim()) || name.trim() === 'aliases';
+  const key = name.trim().toLowerCase();
+  // wave5: classification/synthetic are Whoop security stamps — a
+  // database column with either name swallowed the row's L3 stamp
+  // into properties[uuid] where explicitLevel never looks by name
+  return (
+    MANAGED_KEYS.has(name.trim()) || key === 'aliases' || key === 'classification' || key === 'synthetic'
+  );
 }
 
 export interface PageSource {
@@ -60,7 +66,18 @@ export function readPageText(text: string): ReadPage {
     typeof data.icon === 'string' && data.icon && [...data.icon].length <= MAX_ICON_LENGTH ? data.icon : null;
   const kind = FILE_KINDS.has(data.kind as PageKind) ? (data.kind as PageKind) : null;
   const extra: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) if (!MANAGED_KEYS.has(key)) extra[key] = value;
+  for (const [key, value] of Object.entries(data))
+    // patrol 1232 P2: tag/tags case variants union into tags above;
+    // leaving TAG in extra wrote it back beside managed tags and
+    // resurrected a deleted l3 tag on reopen
+    if (
+      !MANAGED_KEYS.has(key) &&
+      !['tag', 'tags'].includes(key.toLowerCase()) &&
+      key !== '__proto__' &&
+      key !== 'constructor' &&
+      key !== 'prototype'
+    )
+      extra[key] = value;
   const aliases = (
     Array.isArray(data.aliases) ? data.aliases : typeof data.aliases === 'string' ? [data.aliases] : []
   )
@@ -71,7 +88,16 @@ export function readPageText(text: string): ReadPage {
     icon,
     cover: validCover(data.cover),
     kind,
-    tags: readTags(data.tags ?? data.tag),
+    // patrol 1152 B5: tag/tags (and case variants) union — picking
+    // one dropped an l3 tag sitting in the other and the page read
+    // back at the lower level on a fresh open
+    tags: [
+      ...new Set(
+        Object.entries(data)
+          .filter(([key]) => ['tags', 'tag'].includes(key.toLowerCase()))
+          .flatMap(([, value]) => readTags(value)),
+      ),
+    ],
     database: kind === 'database' ? normalizeDatabase(data.database) : null,
     data,
     extra,
@@ -107,6 +133,9 @@ export function managedFrontmatter(
   if (FILE_KINDS.has(page.kind)) out.set('kind', page.kind);
   if (page.tags.length > 0) out.set('tags', [...page.tags]);
   for (const prop of parentDatabase?.properties ?? []) {
+    // 0612 P0-1 defence in depth: a reserved column never writes back
+    // over the row's own classification/synthetic stamp
+    if (reservedPropertyName(prop.name)) continue;
     const value = writeProperty(prop, page.properties[prop.id]);
     if (value !== undefined) out.set(prop.name, value);
   }
@@ -202,7 +231,8 @@ export function readProperty(
     if (known) return known.id;
     const option: SelectOption = {
       id: newOptionId(),
-      name: name.slice(0, 200),
+      // wave18: whole name, or the written value never matches this option again
+      name,
       color: AUTO_COLORS[(prop.options.length + added.length) % AUTO_COLORS.length]!,
     };
     added.push(option);
@@ -244,7 +274,9 @@ export function readProperty(
             .trim(),
         )
         .filter(Boolean);
-      return { value: targets.length ? [...new Set(targets)].slice(0, 500) : null, added };
+      // wave19: no cap — takeProperties deletes the extra key once a
+      // value is read, so slicing here persisted the loss on save
+      return { value: targets.length ? [...new Set(targets)] : null, added };
     }
     case 'date': {
       const text = raw instanceof Date ? raw.toISOString() : scalarText(raw);
@@ -267,7 +299,7 @@ export function takeProperties(
   newOptionId: () => string,
 ): void {
   for (const prop of database.properties) {
-    if (prop.type === 'formula') continue;
+    if (prop.type === 'formula' || reservedPropertyName(prop.name)) continue;
     const key = findKey(extra, prop.name);
     if (key === undefined) continue;
     const raw = extra[key];

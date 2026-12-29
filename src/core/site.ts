@@ -1,12 +1,13 @@
 // turns pages into a small static website: plain html files, one stylesheet, no scripts and nothing loaded from elsewhere
 import { canvasFromDoc } from './canvas';
+import type { CanvasNode } from './canvas';
 import { formatValue, rowsOf, valueOf } from './database';
-import { docToPlainText, inlineText } from './doc';
+import { concealPageLinks, docToPlainText, inlineText } from './doc';
 import { linksInDoc } from './links';
 import { displayTitle } from './model';
 import type { DocMark, DocNode, FileId, PageId, PageMeta, WorkspaceState } from './model';
-import { childrenOf, descendantsOf, livePages } from './tree';
-import { safeFileName } from './vault/paths';
+import { childrenOf, descendantsOf, livePages, visibleTitleOf } from './tree';
+import { isReservedRef, isWindowsReservedStem, pathKey, safeFileName } from './vault/paths';
 
 // the writing font picked in settings, which the page is shown in
 export type SiteFont = 'serif' | 'sans' | 'mono';
@@ -18,6 +19,9 @@ export interface SiteOptions {
   // formulas as html, the app renders them with katex
   renderMath?: (latex: string, display: boolean) => string;
   font?: SiteFont;
+  // wave45: pages the session cannot read are never published,
+  // same as encrypted ones (retained doc/tags/row values included)
+  unreadable?: ReadonlySet<PageId>;
 }
 
 export interface SiteFile {
@@ -38,42 +42,71 @@ const SAFE_HREF = /^(https?:|mailto:)/i;
 
 export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const root = options.rootId ? state.pages[options.rootId] : undefined;
+  const live = new Set(livePages(state.pages).map((page) => page.id));
+  // slice 1 (2026-12-21 audit P0-2): a named root that is itself not
+  // publishable — missing, encrypted, unreadable or trashed — refuses
+  // the whole site. Excluding only the root published its live
+  // children, rendered the root title in every nav, and linked it as
+  // href="undefined"; a missing root fell through to the whole vault.
+  if (
+    options.rootId &&
+    (!root || root.encrypted || options.unreadable?.has(root.id) || !live.has(root.id))
+  )
+    return { files: [], assets: new Map() };
   const pages = root
     ? [root, ...descendantsOf(state.pages, root.id).filter((page) => page.trashedAt === null)]
     : livePages(state.pages);
-  const live = new Set(livePages(state.pages).map((page) => page.id));
   // encrypted pages are never published
-  const included = pages.filter((page) => live.has(page.id) && !page.encrypted);
+  const included = pages.filter(
+    (page) => live.has(page.id) && !page.encrypted && !options.unreadable?.has(page.id),
+  );
   const ids = new Set(included.map((page) => page.id));
 
   // short readable file names, the published root is the home page
   const names = new Map<PageId, string>();
-  const used = new Set<string>(['index']);
+  const used = new Set<string>([pathKey('index')]);
   for (const page of included) {
     if (root && page.id === root.id) {
       names.set(page.id, 'index.html');
       continue;
     }
-    const base =
+    const scrubbed =
       safeFileName(displayTitle(page), 60)
         .toLowerCase()
         .replace(/\s+/g, '-')
         .replace(/[^\p{L}\p{N}_-]/gu, '') || 'page';
+    // wave26: the scrub runs after safeFileName's reserved guard and
+    // can reassemble a device name from a title it passed ('C.O.N'
+    // -> con.html, uncreatable on Windows); the href needs no
+    // percent-encoding precisely because this charset is all that
+    // survives, so the name itself is what must stay creatable
+    const base = isWindowsReservedStem(scrubbed) ? `${scrubbed}-page` : scrubbed;
     let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
-    used.add(name);
+    for (let n = 2; used.has(pathKey(name)); n++) name = `${base}-${n}`;
+    used.add(pathKey(name));
     names.set(page.id, `${name}.html`);
   }
 
   const assets = new Map<FileId, string>();
+  // wave24: asset names use the vault's one safeFileName rule (the old
+  // [^\w.-] scrub mangled every non-ASCII name to underscores, let a
+  // 300-char name overflow the 255-byte component cap so the zip
+  // would not extract, and kept dot-only names Windows strips). The
+  // map holds the path the file is copied to; the returned href is
+  // percent-encoded so spaces and % in the name still point at it.
+  // A reserved-folder reference is never registered or linked.
   const assetPath = (fileId: FileId) => {
+    if (isReservedRef(fileId)) return '';
     let path = assets.get(fileId);
     if (!path) {
-      const name = fileId.split('/').pop() ?? 'file';
-      path = `files/${assets.size + 1}-${name.replace(/[^\w.-]/g, '_')}`;
+      const raw = fileId.split('/').pop() ?? '';
+      const dot = raw.lastIndexOf('.');
+      const ext = dot > 0 && /^[A-Za-z0-9]{1,16}$/.test(raw.slice(dot + 1)) ? raw.slice(dot) : '';
+      const stem = safeFileName(ext ? raw.slice(0, dot) : raw, 48);
+      path = `files/${assets.size + 1}-${stem}${ext}`;
       assets.set(fileId, path);
     }
-    return path;
+    return path.split('/').map(encodeURIComponent).join('/');
   };
   const href = (id: PageId) => (ids.has(id) ? names.get(id)! : null);
 
@@ -110,8 +143,10 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
   const context: RenderContext = {
     href,
     assetPath,
-    titleOf: (id) => (state.pages[id] ? displayTitle(state.pages[id]) : null),
+    // B2: only included, visible pages lend their title to the site
+    titleOf: (id) => (ids.has(id) ? visibleTitleOf(state.pages, id, options.unreadable) : null),
     renderMath: options.renderMath,
+    unreadable: options.unreadable,
   };
   const files: SiteFile[] = [{ path: 'style.css', content: SITE_CSS }];
   for (const page of included) {
@@ -133,7 +168,9 @@ export function buildSite(state: WorkspaceState, options: SiteOptions): Site {
       ? `<p class="tags">${page.tags.map((tag) => `<span>#${escape(tag)}</span>`).join(' ')}</p>`
       : '';
     const description = escape(
-      docToPlainText(doc ?? { type: 'doc' })
+      // B2: the meta description is plain text of the doc, whose
+      // pageLink labels may name concealed pages
+      docToPlainText(concealPageLinks(doc ?? { type: 'doc' }, context.titleOf))
         .slice(0, 160)
         .replace(/\s+/g, ' '),
     );
@@ -216,6 +253,7 @@ export interface RenderContext {
   assetPath: (fileId: FileId) => string;
   titleOf: (id: PageId) => string | null;
   renderMath: ((latex: string, display: boolean) => string) | undefined;
+  unreadable?: ReadonlySet<PageId>;
 }
 
 const MARK_TAGS: Record<string, [string, string]> = {
@@ -300,13 +338,13 @@ function inline(nodes: DocNode[] = [], context: RenderContext): string {
           return `<time class="date-mention" datetime="${escape(String(node.attrs?.date ?? ''))}">${escape(formatDate(String(node.attrs?.date ?? '')))}</time>`;
         case 'pageLink': {
           const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
+          // B2: a concealed target does not fall back to the stored
+          // label/target, which may be its old title; an alias the
+          // author wrote in this page is this page's own text
           const label = escape(
             String(
               node.attrs?.alias ??
-                (id ? context.titleOf(id) : null) ??
-                node.attrs?.label ??
-                node.attrs?.target ??
-                '',
+                (id ? (context.titleOf(id) ?? 'Missing page') : (node.attrs?.label ?? '')),
             ),
           );
           const target = id ? context.href(id) : null;
@@ -399,7 +437,11 @@ const CALLOUT_COLORS: Record<string, string> = {
   danger: 'red',
 };
 
-export function docToHtml(doc: DocNode, context: RenderContext): string {
+export function docToHtml(rawDoc: DocNode, context: RenderContext): string {
+  // D2: heading ids and TOC text derive from inlineText, which reads
+  // stored pageLink labels — conceal once at the door so every
+  // derivation (slug, TOC, body) sees the same masked doc
+  const doc = concealPageLinks(rawDoc, context.titleOf);
   const ids = headingIds(doc);
   const block = (node: DocNode): string => {
     const children = () => (node.content ?? []).map(block).join('\n');
@@ -517,6 +559,7 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
         const alt = escape(String(node.attrs?.alt ?? ''));
         if (typeof node.attrs?.fileId === 'string') {
           const src = context.assetPath(node.attrs.fileId);
+          if (!src) return '';
           const width = Number(node.attrs?.width);
           const style = width > 0 ? ` style="width:${Math.round(width)}px"` : '';
           const align =
@@ -545,7 +588,9 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
       }
       case 'fileAttachment': {
         const fileId = String(node.attrs?.fileId ?? '');
-        return `<p class="file"><a href="${context.assetPath(fileId)}" download>${escape(String(node.attrs?.name ?? 'file'))}</a></p>`;
+        const href = context.assetPath(fileId);
+        const label = escape(String(node.attrs?.name ?? 'file'));
+        return href ? `<p class="file"><a href="${href}" download>${label}</a></p>` : `<p class="file">${label}</p>`;
       }
       default:
         return children();
@@ -556,7 +601,14 @@ export function docToHtml(doc: DocNode, context: RenderContext): string {
 
 export function databaseHtml(state: WorkspaceState, page: PageMeta, context: RenderContext): string {
   const database = page.database!;
-  const rows = rowsOf(state, page.id);
+  // wave45: an unreadable row's retained values stay unpublished
+  // even though its (readable) database table is. wave55: an
+  // unlocked encrypted row is not unreadable, so it slipped past
+  // that filter — encrypted pages are never published (buildSite's
+  // included set), and their row values are no exception
+  const rows = rowsOf(state, page.id).filter(
+    (row) => !row.encrypted && !context.unreadable?.has(row.id),
+  );
   const head = `<tr><th>Name</th>${database.properties.map((prop) => `<th>${escape(prop.name)}</th>`).join('')}</tr>`;
   const body = rows
     .map((row) => {
@@ -573,7 +625,29 @@ export function databaseHtml(state: WorkspaceState, page: PageMeta, context: Ren
 
 function canvasHtml(doc: DocNode | undefined, context: RenderContext): string {
   const data = canvasFromDoc(doc);
-  const cards = data.nodes
+  // kept cards (wave16, past the load cap or not understood) still
+  // export when they carry readable text, a link, a page or a file
+  const keptCards: CanvasNode[] = (data.keptNodes ?? []).flatMap((item): CanvasNode[] => {
+    if (item === null || typeof item !== 'object') return [];
+    const card = item as Record<string, unknown>;
+    const base = {
+      id: typeof card.id === 'string' ? card.id : '',
+      x: typeof card.x === 'number' ? card.x : 0,
+      y: typeof card.y === 'number' ? card.y : 0,
+      width: 200,
+      height: 100,
+    };
+    if (card.type === 'text' && typeof card.text === 'string')
+      return [{ ...base, type: 'text' as const, text: card.text }];
+    if (card.type === 'link' && typeof card.url === 'string')
+      return [{ ...base, type: 'link' as const, url: card.url }];
+    if (card.type === 'page' && typeof card.pageId === 'string')
+      return [{ ...base, type: 'page' as const, pageId: card.pageId }];
+    if (card.type === 'file' && typeof card.file === 'string')
+      return [{ ...base, type: 'file' as const, file: card.file }];
+    return [];
+  });
+  const cards = [...data.nodes, ...keptCards]
     .filter((node) => node.type !== 'group')
     .sort((a, b) => a.y - b.y || a.x - b.x)
     .map((node) => {
@@ -591,8 +665,14 @@ function canvasHtml(doc: DocNode | undefined, context: RenderContext): string {
         return SAFE_HREF.test(node.url)
           ? `<div class="card"><a href="${escape(node.url)}" rel="noopener noreferrer">${escape(node.url)}</a></div>`
           : '';
-      if (node.type === 'file')
-        return `<div class="card"><a href="${context.assetPath(node.file)}">${escape(node.file.split('/').pop() ?? '')}</a></div>`;
+      if (node.type === 'file') {
+        const href = context.assetPath(node.file);
+        // no href (reserved or missing): the name alone would leak a
+        // reserved path into the published page, so show nothing
+        return href
+          ? `<div class="card"><a href="${href}">${escape(node.file.split('/').pop() ?? '')}</a></div>`
+          : '';
+      }
       return '';
     })
     .join('');

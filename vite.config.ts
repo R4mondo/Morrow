@@ -86,9 +86,28 @@ function pdfjsData(): Plugin {
   };
 }
 
+// When building the Whoop Whoop shell (VITE_WHOOP_SHELL=1), replace the
+// shared Morrow title and meta description in index.html without touching
+// the default Morrow desktop build.
+function whoopHtmlMeta(): Plugin {
+  return {
+    name: 'whoop-html-meta',
+    transformIndexHtml(html) {
+      if (process.env.VITE_WHOOP_SHELL !== '1') return html;
+      return html
+        .replace(/<title>Morrow<\/title>/, '<title>Whoop Whoop — Aldermere Demo</title>')
+        .replace(
+          /content="Morrow is a free, open source, local first workspace for notes and ideas\."/,
+          'content="Whoop Whoop read-only web demo over the synthetic Aldermere arbitration case."',
+        );
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    whoopHtmlMeta(),
     // the emoji images are copied as files rather than imported, so their package is named here
     thirdPartyLicenses(['@lobehub/fluent-emoji-3d']),
     emojiImages(),

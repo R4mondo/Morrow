@@ -100,8 +100,9 @@ export class MemoryVault implements VaultBridge {
         const isDir = this.dirs.has(op.from);
         if (!isFile && !isDir)
           return op.optional ? { ok: true } : { ok: false, code: 'error', message: `${op.from} is missing` };
-        const caseOnly = op.from.toLowerCase() === op.to.toLowerCase();
-        if (!caseOnly && (this.files.has(op.to) || this.dirs.has(op.to)))
+        // wave23: mirror the shell — a different file at the target is
+        // never overwritten, even for a case-only rename
+        if (op.from !== op.to && (this.files.has(op.to) || this.dirs.has(op.to)))
           return { ok: false, code: 'exists', message: `${op.to} exists` };
         if (isFile) {
           const data = this.files.get(op.from)!;
@@ -137,7 +138,21 @@ export class MemoryVault implements VaultBridge {
     }
   }
 
+  // patrol 1452 B2: mirror the desktop bridge contract — only a
+  // genuinely missing path is null/empty; a path through (or at) a
+  // plain file where a directory is expected, or a directory read
+  // as text, is an error the caller must not read as "no history"
+  private assertNotThroughFile(path: string): void {
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const ancestor = parts.slice(0, i).join('/');
+      if (this.files.has(ancestor)) throw new Error(`${ancestor} is not a directory`);
+    }
+  }
+
   async readText(path: string): Promise<string | null> {
+    this.assertNotThroughFile(path);
+    if (this.dirs.has(path) && !this.files.has(path)) throw new Error(`${path} is a directory`);
     return this.text(path) ?? null;
   }
 
@@ -145,6 +160,14 @@ export class MemoryVault implements VaultBridge {
     const value = this.files.get(path);
     if (value === undefined) return null;
     return typeof value === 'string' ? (new TextEncoder().encode(value).buffer as ArrayBuffer) : value;
+  }
+
+  async readBytesPrefix(path: string, maxBytes: number): Promise<ArrayBuffer | null> {
+    const value = this.files.get(path);
+    if (value === undefined) return null;
+    const bytes =
+      typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
+    return bytes.slice(0, maxBytes).buffer as ArrayBuffer;
   }
 
   async createFile(path: string, data: ArrayBuffer): Promise<void> {
@@ -162,6 +185,8 @@ export class MemoryVault implements VaultBridge {
   }
 
   async listFiles(dir: string): Promise<VaultFileInfo[]> {
+    this.assertNotThroughFile(dir);
+    if (this.files.has(dir)) throw new Error(`${dir} is not a directory`);
     return [...this.files]
       .filter(([path]) => path.startsWith(`${dir}/`))
       .map(([path, data]) => ({

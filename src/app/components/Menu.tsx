@@ -73,7 +73,16 @@ export function Menu({ anchor, entries, onClose, placement = 'bottom-start', lab
     const close = () => closeRef.current();
     openMenus.push(close);
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || openMenus[openMenus.length - 1] !== close) return;
+      // an Escape cancelling an IME composition wherever focus is belongs
+      // to the IME (isComposing / keyCode 229, as in shell/ime.ts)
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        openMenus[openMenus.length - 1] !== close
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -124,7 +133,10 @@ export function Menu({ anchor, entries, onClose, placement = 'bottom-start', lab
       event.preventDefault();
       event.stopPropagation();
       onClose();
-    } else if (event.key === 'Escape' || event.key === 'Tab') {
+    } else if (
+      (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) ||
+      event.key === 'Tab'
+    ) {
       event.preventDefault();
       event.stopPropagation();
       onClose();

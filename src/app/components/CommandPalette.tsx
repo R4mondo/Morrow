@@ -11,7 +11,7 @@ import { useTranslation } from '../i18n';
 import { createPage } from '../operations';
 import { navigate, openPage } from '../router';
 import { getUi, setUi } from '../ui';
-import { useWorkspace } from '../workspace';
+import { getSession, useWorkspace } from '../workspace';
 import { pageIcon } from './Sidebar';
 
 interface Entry {
@@ -97,7 +97,10 @@ export function CommandPalette() {
         : [...recent, ...actions];
     }
 
-    const pages = searchWorkspace(state, searched, 30).map<Entry>((result) => ({
+    // S7 (0432 D1): unreadable retained docs never answer UI search
+    const pages = searchWorkspace(state, searched, 30, 1, {
+      exclude: (page) => getSession().unreadable.has(page.id),
+    }).map<Entry>((result) => ({
       key: `page:${result.page.id}`,
       group: t('actions.groups.pages'),
       title: displayTitle(result.page),
@@ -148,6 +151,10 @@ export function CommandPalette() {
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    // keys that belong to an IME composition (confirming with Enter,
+    // cancelling with Escape, picking a candidate with the arrows) are
+    // not palette keys; keyCode 229 is the same signal shell/ime.ts uses
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActive((index) => Math.min(entries.length - 1, index + 1));

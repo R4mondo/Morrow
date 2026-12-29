@@ -5,7 +5,7 @@ import type { DatabaseDef, PageId, PageMeta, PropDef, PropValue } from '../../..
 import { displayTitle } from '../../../core/model';
 import { findPagesByTitle } from '../../../core/search';
 import { t } from '../../i18n';
-import { useWorkspace } from '../../workspace';
+import { getSession, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { PageIcon } from '../Sidebar';
 import { ensureOption, setValues } from './data';
@@ -292,6 +292,9 @@ function BulkEditPopover({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
+            // a composing Enter confirms the IME candidate, it must not
+            // create/toggle an option (isComposing / keyCode 229, as in shell/ime.ts)
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key !== 'Enter') return;
             event.preventDefault();
             if (query.trim() && !exact && mode !== 'remove') create();
@@ -332,7 +335,9 @@ function BulkEditPopover({
   const renderRelationEditor = () => {
     const soleSelectedId = selectedRows.length === 1 ? selectedRows[0]!.id : null;
     const chosen = new Set(items.map((item) => item.toLowerCase()));
-    const found = findPagesByTitle(state, query, 12).filter((page) => page.id !== soleSelectedId);
+    const found = findPagesByTitle(state, query, 12, getSession().unreadable).filter(
+      (page) => page.id !== soleSelectedId,
+    );
     const toggle = (title: string) => {
       const lower = title.toLowerCase();
       setItems((current) =>
@@ -428,6 +433,9 @@ function BulkEditPopover({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
+              // a composing Enter confirms the IME candidate, it must not
+              // bulk-apply (isComposing / keyCode 229, as in shell/ime.ts)
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key !== 'Enter') return;
               event.preventDefault();
               applyCurrent();

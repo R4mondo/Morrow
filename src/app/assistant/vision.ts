@@ -2,8 +2,10 @@
 // only look at about 1568 pixels on the long side, and a smaller file is quicker to send
 import { fileIdsInDoc } from '../../core/doc';
 import type { PageId } from '../../core/model';
+import { isEffectivelyTrashed } from '../../core/tree';
 import type { AssistantImage } from '../platform/desktop';
 import { getSession, getState } from '../workspace';
+import { pageVisibleToModel } from './egress';
 
 const MAX_SIDE = 1568;
 // pictures from one page, past that the rest are left for the assistant to ask about
@@ -15,12 +17,26 @@ export interface PagePictures {
   images: AssistantImage[];
 }
 
-// the pictures on a page not sent before, in the order they are on it
-export async function picturesOn(pageId: PageId, sent: ReadonlySet<string>): Promise<PagePictures> {
-  const page = getState().pages[pageId];
-  const doc = getState().docs[pageId];
+// the pictures on a page not sent before, in the order they are on it.
+// P0-1: pictures are the page's material at the page's level —
+// encrypted/unreadable/trashed pages never yield any, and remotely
+// neither do above-level pages (default remote: fail closed).
+export async function picturesOn(
+  pageId: PageId,
+  sent: ReadonlySet<string>,
+  remote = true,
+): Promise<PagePictures> {
+  const state = getState();
+  const page = state.pages[pageId];
+  const doc = state.docs[pageId];
   const found: PagePictures = { ids: [], images: [] };
-  if (!page || page.encrypted || !doc || getSession().unreadable.has(pageId)) return found;
+  if (
+    !page ||
+    !doc ||
+    isEffectivelyTrashed(state.pages, pageId) ||
+    !pageVisibleToModel(page, state, getSession().unreadable, remote)
+  )
+    return found;
   for (const id of fileIdsInDoc(doc)) {
     if (found.images.length >= MAX_PICTURES) break;
     if (sent.has(id)) continue;

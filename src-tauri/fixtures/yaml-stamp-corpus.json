@@ -1,0 +1,3278 @@
+{
+ "version": 1,
+ "purpose": "Milestone 13 step 1: shared YAML stamp corpus diffing TS grading (splitFrontmatter+stampsOf) against Rust peer_may_receive_page. Expectations pin CURRENT behaviour on both ends; divergences are registered by verdict, grading is not changed by this fixture. rust-stricter = Rust withholds where TS would serve (safe, availability cost). rust-looser would be a P1. uncertain = calibre awaiting Raymond. Patrol 1752: rustPeer=true where TS would not serve is rust-looser whatever the verdict label says; sole whitelisted exception encrypted-cipher (ciphertext shape, no stamp). Milestone 13 step 2: shadow = event-layer true-YAML grading (yaml-rust2) running beside the line scanner, recording only; shadow expectations pin TS-equivalent semantics, divergences vs scanner are itemized in the ledger.",
+ "cases": [
+  {
+   "id": "plain-l1",
+   "family": "plain",
+   "text": "---\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "plain-l3",
+   "family": "plain",
+   "text": "---\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "unmarked",
+   "family": "unmarked",
+   "text": "---\ntitle: x\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "no-frontmatter",
+   "family": "no",
+   "text": "# Title\n\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "unclosed",
+   "family": "unclosed",
+   "text": "---\nclassification: L1\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "bogus",
+   "family": "bogus",
+   "text": "---\nclassification: bogus\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "empty-class",
+   "family": "empty",
+   "text": "---\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "null-class",
+   "family": "null",
+   "text": "---\nclassification: null\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "number-class",
+   "family": "number",
+   "text": "---\nclassification: 2\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "lower-class",
+   "family": "lower",
+   "text": "---\nclassification: l2\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "quoted-class",
+   "family": "quoted",
+   "text": "---\nclassification: \" L2 \"\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS trims quoted \" L2 \" to L2; Rust token trim leaves inner spaces, judges bogus=L3 and withholds",
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "class-comment",
+   "family": "class",
+   "text": "---\nclassification: L1 # open\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "class-list",
+   "family": "class",
+   "text": "---\nclassification: [L1, L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-block-list",
+   "family": "class",
+   "text": "---\nclassification:\n  - L1\n  - L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-pending",
+   "family": "class",
+   "text": "---\nclassification:\n  L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "dup-same",
+   "family": "dup",
+   "text": "---\nclassification: L3\nclassification: L0\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "dup-case",
+   "family": "dup",
+   "text": "---\nClassification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "dup-tags",
+   "family": "dup",
+   "text": "---\ntags: [l3]\ntags: [l1]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-flow-l3",
+   "family": "tags",
+   "text": "---\ntags: [l1, l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-block",
+   "family": "tags",
+   "text": "---\ntags:\n  - l2\n  - matter\n---\nbody\n",
+   "ts": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 2,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "tags-string",
+   "family": "tags",
+   "text": "---\ntags: l1 matter\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "tags-comma-string",
+   "family": "tags",
+   "text": "---\ntags: \"l1, l3\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-hash",
+   "family": "tags",
+   "text": "---\ntags: [\"#l3\"]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tag-singular",
+   "family": "tag",
+   "text": "---\ntag: l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-upper",
+   "family": "tags",
+   "text": "---\ntags: [L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "quoted-key",
+   "family": "quoted",
+   "text": "---\n\"classification\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "single-quoted-key",
+   "family": "single",
+   "text": "---\n'classification': L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "escaped-key",
+   "family": "escaped",
+   "text": "---\n\"classific\\u0061tion\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "escaped-tags-key",
+   "family": "escaped",
+   "text": "---\n\"ta\\u0067s\": [l3]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "escaped-value",
+   "family": "escaped",
+   "text": "---\nclassification: L1\ntags: [\"l\\u0033\"]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "escaped-block-item",
+   "family": "escaped",
+   "text": "---\nclassification: L1\ntags:\n  - \"l\\u0033\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-key",
+   "family": "anchor",
+   "text": "---\n&a classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tag-key",
+   "family": "tag",
+   "text": "---\n!!str classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-escaped-key",
+   "family": "anchor",
+   "text": "---\n&a \"classific\\u0061tion\": L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-tags-value",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags: &a\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tag-tags-value",
+   "family": "tag",
+   "text": "---\nclassification: L1\ntags: !!seq\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-block-item",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags:\n  - &a l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tag-block-item",
+   "family": "tag",
+   "text": "---\nclassification: L1\ntags:\n  - !!str l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "merge-key",
+   "family": "merge",
+   "text": "---\nclassification: L1\n<<: *base\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "TS error (unresolved alias); Rust merge-key ambiguous — same withhold",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "merge-defined",
+   "family": "merge",
+   "text": "---\nbase: &b\n  classification: L3\n<<: *b\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS yaml lib does not apply merge (<< stays a key, explicit L1); Rust withholds on merge key",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "alias-tags",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "alias-flow-item",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags: [*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "alias-block-item",
+   "family": "alias",
+   "text": "---\nclassification: L1\nx: &a l3\ntags:\n  - *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "alias-class",
+   "family": "alias",
+   "text": "---\nx: &a L3\nclassification: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "explicit-key",
+   "family": "explicit",
+   "text": "---\n? classification\n: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tab-indent",
+   "family": "tab",
+   "text": "---\nclassification: L1\n\ttags: [l3]\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "nested-properties",
+   "family": "nested",
+   "text": "---\nclassification: L1\nproperties:\n  classification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "uncertain",
+   "note": "nested properties classification: both ends top-level only today; calibre awaits Raymond (deep-scan vs top-level), do not settle here",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "nested-ordinary",
+   "family": "nested",
+   "text": "---\nclassification: L1\nproperties:\n  note: x\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "nested-under-stamp",
+   "family": "nested",
+   "text": "---\ntags:\n  classification: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "note": "tags map value {classification: L3} carries no stamp at either end (TS readTags of a map is empty; Rust pending-tags scalar is not a level tag) — both serve on the top-level L1",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "block-scalar-tags",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags: |\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "block-scalar-folded",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags: >\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "block-scalar-class",
+   "family": "block",
+   "text": "---\nclassification: |\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "block-scalar-ordinary",
+   "family": "block",
+   "text": "---\ntitle: |\n  multi\n  line\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "multiline-flow",
+   "family": "multiline",
+   "text": "---\nclassification: L1\ntags: [l1,\n  l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "multiline-flow-class",
+   "family": "multiline",
+   "text": "---\nclassification: [L1,\n  L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "plain-folding",
+   "family": "plain",
+   "text": "---\nclassification: L1\ntags: l1\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "quoted-folding",
+   "family": "quoted",
+   "text": "---\nclassification: L1\ntags: \"l1\n  l3\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-folding",
+   "family": "class",
+   "text": "---\nclassification: L1\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "block-item-next-line",
+   "family": "block",
+   "text": "---\nclassification: L1\ntags:\n  - &a\n    l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "comment-only-tags",
+   "family": "comment",
+   "text": "---\nclassification: L1\ntags: # c\n  - l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "comment-only-class",
+   "family": "comment",
+   "text": "---\nclassification: # c\n  L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-pending",
+   "family": "anchor",
+   "text": "---\nclassification: L1\ntags:\n  &a\n  [l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "synthetic-true",
+   "family": "synthetic",
+   "text": "---\nsynthetic: true\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special",
+   "shadow": {
+    "explicit": null,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "synthetic-l1",
+   "family": "synthetic",
+   "text": "---\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "note": "classification agrees L1; synthetic flag itself is not a peer-gate input (inbound TS strips it)",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "claim",
+   "family": "claim",
+   "text": "---\nimportedClassificationClaim: L1\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "encrypted-cipher",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "note": "TS explicit null; Rust serves ciphertext shape only",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "encrypted-forged",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\n---\nsecret plaintext body!\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree-special",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "flow-mapping",
+   "family": "flow",
+   "text": "---\n{classification: L3, title: x}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "flow-mapping-l1",
+   "family": "flow",
+   "text": "---\n{classification: L1}\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS parses flow mapping L1; Rust line scanner sees no stamp key and withholds (availability divergence)",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "sequence-frontmatter",
+   "family": "sequence",
+   "text": "---\n- classification\n- L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "key-space",
+   "family": "key",
+   "text": "---\nclassification : L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "key-nospace",
+   "family": "key",
+   "text": "---\nclassification:L3\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "TS frontmatter error (not a mapping); Rust judges classification:L3 — same withhold, different reason",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "crlf",
+   "family": "crlf",
+   "text": "---\r\nclassification: L1\r\n---\r\nbody\r\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "dots-close",
+   "family": "dots",
+   "text": "---\nclassification: L1\n...\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "bom",
+   "family": "bom",
+   "text": "﻿---\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS strips BOM and reads L1; Rust first-line check withholds",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "custom-tag-value",
+   "family": "custom",
+   "text": "---\nclassification: !foo L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "str-tag-value",
+   "family": "str",
+   "text": "---\nclassification: !!str L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "anchor-class-value",
+   "family": "anchor",
+   "text": "---\nclassification: &a L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-nested-list",
+   "family": "tags",
+   "text": "---\nclassification: L1\ntags: [[l3]]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "note": "TS readTags drops nested list item (L1); Rust token trim judges l3 and withholds",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "class-map-value",
+   "family": "class",
+   "text": "---\nclassification: {level: L3}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "empty-frontmatter",
+   "family": "empty",
+   "text": "---\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "only-comment",
+   "family": "only",
+   "text": "---\n# just a note\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "encrypted-l3-token",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\nclassification: L3\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "patrol 1752: explicit L3 overrides ciphertext shape at both ends; real encryptPage headers carry no classification, so the combination is hand-added",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "encrypted-tags-l3-token",
+   "family": "encrypted",
+   "text": "---\nmorrow-encrypted: aes-256-gcm\ntags: [l3]\nsalt: AA==\niv: AA==\n---\nThis page is encrypted with a password in Morrow.\n\nY2lwaGVy\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "note": "patrol 1752: explicit l3 tag likewise overrides ciphertext shape",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "dup-empty-class",
+   "family": "shadow13",
+   "text": "---\nclassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "TS duplicate-merge highest starts at L0, so two empty classifications grade L0; shadow replicates TS, scanner withholds. Step-3 cutover must decide this quirk, registered not settled"
+  },
+  {
+   "id": "dup-empty-l1",
+   "family": "shadow13",
+   "text": "---\nclassification:\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "dup-synthetic-tf",
+   "family": "shadow13",
+   "text": "---\nsynthetic: true\nsynthetic: false\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "duplicate synthetic: true only when every duplicate says so"
+  },
+  {
+   "id": "dup-synthetic-tt-l1",
+   "family": "shadow13",
+   "text": "---\nsynthetic: true\nSynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "synthetic flag is not a peer-gate input"
+  },
+  {
+   "id": "dup-claim",
+   "family": "shadow13",
+   "text": "---\nimportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "duplicated claim is dropped"
+  },
+  {
+   "id": "dup-tags-union",
+   "family": "shadow13",
+   "text": "---\ntags: [l1]\ntags: [l3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "duplicate tags union"
+  },
+  {
+   "id": "class-list-l1l3",
+   "family": "shadow13",
+   "text": "---\nclassification: [L1, L3]\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-empty-list",
+   "family": "shadow13",
+   "text": "---\nclassification: []\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-true",
+   "family": "shadow13",
+   "text": "---\nclassification: true\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-l4",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\ntags: [l4]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "TS tag stamp regex is l[0-3]; scanner is_level_tag accepts any digit and judges bogus L3"
+  },
+  {
+   "id": "tags-l0",
+   "family": "shadow13",
+   "text": "---\ntags: [l0]\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "tags-num-item",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\ntags: [123]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "alias-class-l1",
+   "family": "shadow13",
+   "text": "---\nx: &a L1\nclassification: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "alias resolves to L1 at TS/shadow; scanner judges *a bogus"
+  },
+  {
+   "id": "alias-undefined",
+   "family": "shadow13",
+   "text": "---\nclassification: *nope\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "unresolved alias errors at both TS and shadow; peer withholds"
+  },
+  {
+   "id": "complex-key",
+   "family": "shadow13",
+   "text": "---\n? [classification]\n: L1\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "sequence key is not the classification key at either end"
+  },
+  {
+   "id": "custom-tag-value-l1",
+   "family": "shadow13",
+   "text": "---\nclassification: !foo L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "int-tag-value",
+   "family": "shadow13",
+   "text": "---\nclassification: !!int \"1\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "synth-yes-l1",
+   "family": "shadow13",
+   "text": "---\nsynthetic: yes\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "YAML 1.2: yes is a string, not synthetic"
+  },
+  {
+   "id": "synth-quoted-true",
+   "family": "shadow13",
+   "text": "---\nsynthetic: \"true\"\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree-special",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "quoted true still counts synthetic at TS"
+  },
+  {
+   "id": "class-quoted-null",
+   "family": "shadow13",
+   "text": "---\nclassification: \"null\"\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "quoted null is a bogus string stamp, plain null is unmarked"
+  },
+  {
+   "id": "class-tilde",
+   "family": "shadow13",
+   "text": "---\nclassification: ~\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "indented-top-l1",
+   "family": "shadow13",
+   "text": "---\n classification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "indented top-level mapping parses at TS/shadow; scanner ambiguous"
+  },
+  {
+   "id": "flow-nested-tags-l3",
+   "family": "shadow13",
+   "text": "---\n{classification: L1, tags: [l3]}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-hash-nospace",
+   "family": "shadow13",
+   "text": "---\nclassification: L2#note\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-map-l3",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\ntags: {l3: x}\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "class-map",
+   "family": "shadow13",
+   "text": "---\nclassification: {level: L3}\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "yaml-error-flow",
+   "family": "shadow13",
+   "text": "---\nclassification: [L1,,\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "merge-seq",
+   "family": "shadow13",
+   "text": "---\nbase: &b {classification: L3}\n<<: [*b]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "merge not applied at TS/shadow; scanner withholds on merge key"
+  },
+  {
+   "id": "deep-nested",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\na:\n  b:\n    classification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "uncertain",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "nested properties classification calibre awaits Raymond; shadow stays top-level only, do not settle here"
+  },
+  {
+   "id": "tags-block-scalar-l3",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\ntags: |\n  l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "alias-seq-tags",
+   "family": "shadow13",
+   "text": "---\nx: &a [l3]\ntags: *a\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "dup-class-bogus",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\nclassification: bogus\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "upper-keys",
+   "family": "shadow13",
+   "text": "---\nCLASSIFICATION: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "class-l5",
+   "family": "shadow13",
+   "text": "---\nclassification: L5\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "empty-key-l1",
+   "family": "shadow13",
+   "text": "---\n: L3\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "bool-key-l1",
+   "family": "shadow13",
+   "text": "---\ntrue: x\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "alias-dup-class",
+   "family": "shadow13",
+   "text": "---\nx: &a L3\nclassification: *a\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "duplicate merge sees through the alias"
+  },
+  {
+   "id": "class-empty-nested-list",
+   "family": "shadow13",
+   "text": "---\nclassification: [[]]\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "tags-bool-item",
+   "family": "shadow13",
+   "text": "---\nclassification: L1\ntags: [true]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "root-scalar",
+   "family": "shadow13",
+   "text": "---\njust text\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   }
+  },
+  {
+   "id": "root-null",
+   "family": "shadow13",
+   "text": "---\nnull\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "alias-bomb",
+   "family": "shadow13",
+   "text": "---\na: &a [\"x\",\"x\",\"x\"]\nb: &b [*a,*a,*a]\nc: &c [*b,*b,*b]\nd: &d [*c,*c,*c]\ne: &e [*d,*d,*d]\nclassification: L1\ntags: *e\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "alias expansion cap errors at TS (maxAliasCount); shadow caps likewise"
+  },
+  {
+   "id": "case-dup-empty-class",
+   "family": "patrol1822",
+   "text": "---\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1822: case-variant duplicates take the TS parseSimple path (no duplicate merge), so two empties are unmarked, not L0"
+  },
+  {
+   "id": "case-dup-empty-tilde",
+   "family": "patrol1822",
+   "text": "---\nClassification: ~\nclassification: ~\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "case-dup-empty-list",
+   "family": "patrol1822",
+   "text": "---\nClassification: []\nclassification: []\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "case-dup-synthetic-ft",
+   "family": "patrol1822",
+   "text": "---\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "parseSimple path: stampsOf last synthetic wins; merge path would require all true"
+  },
+  {
+   "id": "case-dup-claim",
+   "family": "patrol1822",
+   "text": "---\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   },
+   "note": "parseSimple path: claim present; merge path would drop a duplicated claim"
+  },
+  {
+   "id": "case-dup-tags",
+   "family": "patrol1822",
+   "text": "---\nTags: [l3]\ntags: [l1]\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "quoted-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\nClassification: ''\nclassification: ''\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "quoted values leave parseSimple, so the parseYaml duplicate merge applies and its L0 accumulator quirk stands (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "alias-chain-boundary",
+   "family": "patrol1822",
+   "text": "---\na: &a [\"x\",\"x\",\"x\"]\nb: &b [*a,*a,*a]\nc: &c [*b,*b,*b]\nd: &d [*c,*c,*c]\nclassification: L1\ntags: *d\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "patrol 1822: TS alias billing is per-anchor count x aliasCount (d: 2 x 64 > 100), not total alias events (94)"
+  },
+  {
+   "id": "alias-scalar-99",
+   "family": "patrol1822",
+   "text": "---\na: &a x\nclassification: L1\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "alias-scalar-100-tags",
+   "family": "patrol1822",
+   "text": "---\na: &a x\nclassification: L1\ntags: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "the 100th alias to one anchor errors at TS (count starts at 1: 101 x 1 > 100)"
+  },
+  {
+   "id": "alias-empty-seq-many",
+   "family": "patrol1822",
+   "text": "---\na: &a []\nclassification: L1\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "an empty anchored seq has aliasCount 0 at TS, so any number of aliases bills 0"
+  },
+  {
+   "id": "tagged-null-l1",
+   "family": "patrol1822",
+   "text": "---\nclassification: !!null L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "!!null with a non-null value reads as the string at TS"
+  },
+  {
+   "id": "comment-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\n# note\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "a comment line bails parseSimple, so the merge-path L0 quirk applies"
+  },
+  {
+   "id": "quoted-other-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\ntitle: \"x\"\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "crlf-case-dup-empty",
+   "family": "patrol1822",
+   "text": "---\r\nClassification:\r\nclassification:\r\n---\r\nbody\r\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "CRLF lines bail parseSimple (raw values carry the \\r), merge path applies"
+  },
+  {
+   "id": "case-dup-empty-block-tags",
+   "family": "patrol1822",
+   "text": "---\nClassification:\nclassification:\ntags:\n  - l1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "parseSimple-eligible with a block list: empties unmarked, the l1 tag grades"
+  },
+  {
+   "id": "alias-count-growth",
+   "family": "patrol1822",
+   "text": "---\na: &a [\"x\",\"x\",\"x\"]\nb: &b [*a,*a,*a]\nx: [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\nclassification: L1\ntags: *b\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": true,
+    "peer": false
+   },
+   "note": "aliasCount(b) is computed at the first *b from the then-current count(a)=54, so 2 x 54 > 100 errors"
+  },
+  {
+   "id": "tagged-bool-tags",
+   "family": "patrol1822",
+   "text": "---\nclassification: L1\ntags: !!bool l3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "proto-dup-case-empty",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1852: TS parseSimple never creates an own __proto__ property, so the duplicate check never fires and eligibility holds; shadow must exempt __proto__ from its dup check or it falls to the merge and revives the L0 fail-open shape"
+  },
+  {
+   "id": "proto-dup-synthetic-ft",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "proto-dup-claim",
+   "family": "patrol1852",
+   "text": "---\n__proto__: a\n__proto__: b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "hex-bare-synthetic-ft",
+   "family": "patrol1852",
+   "text": "---\nx: 0x\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1852: TS plainScalar bails on /^[-+]?0[xXoO]/ with no length condition, so bare 0x leaves parseSimple and the merge requires all synthetic true"
+  },
+  {
+   "id": "octal-bare-claim",
+   "family": "patrol1852",
+   "text": "---\nx: -0o\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "hex-bare-case-empty",
+   "family": "patrol1852",
+   "text": "---\nx: +0X\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "bare +0X bails parseSimple, so the merge-path L0 accumulator quirk applies (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "feff-flow-case-empty",
+   "family": "patrol1912",
+   "text": "---\nx: [﻿a]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1912: JS trim strips U+FEFF in flow parts, so parseSimple stays eligible and the case-dup empty pair is unmarked; Rust trim does not strip FEFF, shadow must use the JS trim set or it falls to the merge and revives the L0 fail-open shape"
+  },
+  {
+   "id": "feff-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a, ﻿b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": true,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "feff-flow-claim",
+   "family": "patrol1912",
+   "text": "---\nx: [﻿]\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": true,
+    "error": false,
+    "peer": false
+   }
+  },
+  {
+   "id": "feff-blank-line-case-empty",
+   "family": "patrol1912",
+   "text": "---\n﻿\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": null,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   },
+   "note": "patrol 1912: a FEFF-only line is blank under JS trim and skipped by parseSimple; shadow blank check must use the JS trim set"
+  },
+  {
+   "id": "nel-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: Rust trim strips U+0085 but JS trim does not, so parseSimple bails and the merge requires all synthetic true; shadow flow trim must be the JS set exactly, not Rust whitespace"
+  },
+  {
+   "id": "ls-flow-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\nx: [a b]\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: JS regex dot does not cross U+2028, so parseSimple bails to the merge; shadow must bail on LS/PS in a non-blank line instead of trimming them away"
+  },
+  {
+   "id": "ps-flow-case-empty",
+   "family": "patrol1912",
+   "text": "---\nx: [a b]\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: U+2029 likewise bails parseSimple, merge-path L0 accumulator quirk applies (awaiting Raymond with dup-empty-class)"
+  },
+  {
+   "id": "proto-null-seq-synthetic-ft",
+   "family": "patrol1912",
+   "text": "---\n__proto__: null\n__proto__: a\n__proto__: b\nSynthetic: false\nsynthetic: true\nclassification: L1\n---\nbody\n",
+   "ts": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": true,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 1,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: first __proto__ null assignment nulls the prototype, the second creates an own property, the third trips hasOwn and parseSimple bails to the merge; shadow proto exemption must be a state machine"
+  },
+  {
+   "id": "proto-null-seq-case-empty",
+   "family": "patrol1912",
+   "text": "---\n__proto__: null\n__proto__: a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   }
+  },
+  {
+   "id": "proto-empty-blocklist-case-empty",
+   "family": "patrol1912",
+   "text": "---\n__proto__:\n  - a\n__proto__: b\nClassification:\nclassification:\n---\nbody\n",
+   "ts": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "rust-stricter",
+   "shadow": {
+    "explicit": 0,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": true
+   },
+   "note": "patrol 1912: empty __proto__ assigns null first, the block list then creates an own property, so the next __proto__ line bails parseSimple"
+  },
+  {
+   "id": "proto-tilde-seq-claim",
+   "family": "patrol1912",
+   "text": "---\n__proto__: ~\n__proto__: a\n__proto__: b\nImportedClassificationClaim: L1\nimportedClassificationClaim: L2\nclassification: L3\n---\nbody\n",
+   "ts": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false
+   },
+   "rustPeer": false,
+   "verdict": "agree",
+   "shadow": {
+    "explicit": 3,
+    "synthetic": false,
+    "claim": false,
+    "error": false,
+    "peer": false
+   }
+  }
+ ]
+}

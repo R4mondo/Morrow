@@ -49,7 +49,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
 
   useEffect(() => {
     if (seed.text) {
-      setFindQuery(editor.state, editor.view.dispatch, seed.text);
+      setFindQuery(editor.state, editor.view.dispatch, seed.text, undefined, undefined, editor.isEditable);
       requestAnimationFrame(() =>
         editor.view.dom.querySelector('.find-match.is-current')?.scrollIntoView({ block: 'center' }),
       );
@@ -71,31 +71,34 @@ export function FindBar({ editor, seed, onClose }: Props) {
     setRange(next);
     const count = getFindState(editor.state).matches.length;
     if (!next.from.trim() && !next.to.trim()) {
-      setFindRange(editor.state, editor.view.dispatch, null);
+      setFindRange(editor.state, editor.view.dispatch, null, editor.isEditable);
       return;
     }
     const first = Math.max(1, Math.floor(Number(next.from) || 1));
     const last = Math.min(count, Math.floor(Number(next.to) || count));
     if (last < first) return;
-    setFindRange(editor.state, editor.view.dispatch, { first, last });
+    setFindRange(editor.state, editor.view.dispatch, { first, last }, editor.isEditable);
     reveal();
   };
   const update = (value: string, regex = find.regex, caseSensitive = find.caseSensitive) => {
     setQuery(value);
     setRange({ from: '', to: '' });
-    setFindQuery(editor.state, editor.view.dispatch, value, regex, caseSensitive);
+    setFindQuery(editor.state, editor.view.dispatch, value, regex, caseSensitive, editor.isEditable);
     reveal();
   };
   const step = (direction: 1 | -1) => {
-    stepFind(editor.state, editor.view.dispatch, direction);
+    stepFind(editor.state, editor.view.dispatch, direction, editor.isEditable);
     reveal();
   };
   const close = () => {
     onClose();
-    editor.commands.focus();
+    if (editor.isEditable) editor.commands.focus();
   };
 
   const keys = (event: React.KeyboardEvent) => {
+    // keys confirming or cancelling an IME composition in the bar's own
+    // inputs belong to the IME, not to closing or stepping (shell/ime.ts)
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       close();
@@ -166,15 +169,17 @@ export function FindBar({ editor, seed, onClose }: Props) {
         >
           <ChevronDown size={15} />
         </button>
-        <button
-          type="button"
-          className={`icon-button small${replacing ? ' is-active' : ''}`}
-          aria-label={t('editor.replace')}
-          aria-pressed={replacing}
-          onClick={() => setReplacing((value) => !value)}
-        >
-          <Replace size={15} />
-        </button>
+        {editor.isEditable && (
+          <button
+            type="button"
+            className={`icon-button small${replacing ? ' is-active' : ''}`}
+            aria-label={t('editor.replace')}
+            aria-pressed={replacing}
+            onClick={() => setReplacing((value) => !value)}
+          >
+            <Replace size={15} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-button small"
@@ -184,7 +189,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
           <X size={15} />
         </button>
       </div>
-      {replacing && (
+      {replacing && editor.isEditable && (
         <div className="find-row">
           <input
             className="find-input"
@@ -193,25 +198,33 @@ export function FindBar({ editor, seed, onClose }: Props) {
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
             onKeyDown={(event) => {
+              // an Enter picking an IME candidate must not replace the match
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === 'Enter') {
                 event.preventDefault();
-                replaceCurrent(editor.state, editor.view.dispatch, replacement);
+                // S12: dispatch ignores editable=false — a read-only
+                // or trashed page must not be rewritten from here
+                if (editor.isEditable)
+                  replaceCurrent(editor.state, editor.view.dispatch, replacement);
               }
             }}
           />
           <button
             type="button"
             className="button small"
-            disabled={!find.count}
-            onClick={() => replaceCurrent(editor.state, editor.view.dispatch, replacement)}
+            disabled={!find.count || !editor.isEditable}
+            onClick={() => {
+              if (editor.isEditable) replaceCurrent(editor.state, editor.view.dispatch, replacement);
+            }}
           >
             {t('editor.replace')}
           </button>
           <button
             type="button"
             className="button small"
-            disabled={!find.count}
+            disabled={!find.count || !editor.isEditable}
             onClick={() => {
+              if (!editor.isEditable) return;
               // with a range, only the matches in it, the way they are lit
               const count = replaceAll(editor.state, editor.view.dispatch, replacement);
               setRange({ from: '', to: '' });
@@ -227,7 +240,7 @@ export function FindBar({ editor, seed, onClose }: Props) {
           </button>
         </div>
       )}
-      {replacing && find.count > 1 && (
+      {replacing && editor.isEditable && find.count > 1 && (
         <div className="find-row find-range">
           <span className="find-range-label">{t('editor.replaceMatches')}</span>
           <input

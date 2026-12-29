@@ -1,5 +1,4 @@
 import { Editor, Extension } from '@tiptap/core';
-import type { JSONContent } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import type { Node as ProseNode, Slice } from '@tiptap/pm/model';
@@ -16,7 +15,7 @@ import { newId } from '../platform/files';
 import { updateDatabase } from '../components/database/data';
 import type { DocNode, PageId } from '../../core/model';
 import { findPagesByTitle, foldText, pageIdByTitle, resolveLinkTarget } from '../../core/search';
-import { ancestorsOf, isEffectivelyTrashed } from '../../core/tree';
+import { ancestorsOf, isEffectivelyTrashed, visibleTitleOf } from '../../core/tree';
 import { dateKey, parseDateKey } from '../../core/daily';
 import {
   Bell,
@@ -35,6 +34,7 @@ import { CODE_LANGUAGES, codeLanguageName, setCodeLanguage } from './Extras';
 import { Lightbox, picturesIn } from './Lightbox';
 import type { LightboxPicture } from './Lightbox';
 import { SyncedBlock } from './SyncedBlock';
+import { mergeExternalDoc, syncExternalContent } from './externalSync';
 import { forgetSpelling, misspelledAt, ownSpelling } from './Spelling';
 import { desktop } from '../platform/desktop';
 import { Menu } from '../components/Menu';
@@ -49,7 +49,7 @@ import { setUi } from '../ui';
 import { targetPane, usePane } from '../tabs';
 import { getSession, getState, run } from '../workspace';
 import type { BlockMenuRequest } from './BlockHandle';
-import { registerCommit, setFocusedEditor } from './commits';
+import { registerCommit, registerPageEditor, setFocusedEditor } from './commits';
 import { revealAt } from './Blocks';
 import { linkedBlockIds, pageIdFromHref } from '../../core/links';
 import { openTab } from '../tabs';
@@ -77,6 +77,13 @@ interface Props {
   onExitTop: (text?: string) => void;
   onDirty: (dirty: boolean) => void;
   onReady?: (editor: Editor) => void;
+  // optional host navigation hook (Whoop shell routes inline [[links]]
+  // inside its own screens instead of Morrow's hash router)
+  onOpenPage?: (id: PageId, anchor?: string | null) => void;
+  // called after an edit has been committed to the page (Whoop shell
+  // disclosure log + typing revisions): prev is the doc before this
+  // commit, next the doc just written
+  onCommit?: (prev: DocNode, next: DocNode) => void;
 }
 
 const COMMIT_DELAY_MS = 250;
@@ -158,9 +165,11 @@ function embedHtml(id: PageId, hostId: PageId, anchor: string | null): string | 
   const html = docToHtml(doc, {
     href: (target) => (state.pages[target] ? `#/page/${target}` : null),
     assetPath: (fileId) => getSession().fileUrl(fileId) ?? '',
-    titleOf: (target) => (state.pages[target] ? displayTitle(state.pages[target]) : null),
+    // patrol 1652: embed html prints with the host page — concealed
+    // targets mask here as in exports, alias stays author text
+    titleOf: (target) => visibleTitleOf(state.pages, target, getSession().unreadable),
     renderMath: (latex, display) =>
-      katex.renderToString(latex, { throwOnError: false, displayMode: display }),
+      katex.renderToString(latex, { throwOnError: false, displayMode: display, trust: false }),
   });
   byAnchor.set(anchor ?? '', html);
   return html;
@@ -449,7 +458,7 @@ function dropUnlinkedBlockIds(editor: Editor, pageId: PageId): void {
   doc.descendants((node, pos) => {
     const id = node.attrs.blockId;
     if (typeof id !== 'string' || !id) return true;
-    linked ??= linkedBlockIds(getState(), pageId);
+    linked ??= linkedBlockIds(getState(), pageId, getSession().unreadable);
     if (!linked.has(id) && !isCopiedBlockId(id))
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, blockId: null });
     return true;
@@ -509,7 +518,7 @@ function holdInView(locate: () => HTMLElement | null, onShown?: (dom: HTMLElemen
   step();
 }
 
-export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady }: Props) {
+export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onDirty, onReady, onOpenPage, onCommit }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [blockMenu, setBlockMenu] = useState<BlockMenuRequest | null>(null);
   // the blocks a menu was opened for can be deleted from the keyboard while it is open, then it closes
@@ -553,11 +562,17 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   const [finding, setFinding] = useState<{ text: string; n: number } | null>(null);
   const pane = usePane();
   const committed = useRef<DocNode>(doc);
+  // wave12: lets the external-sync effect see (and re-arm) a pending
+  // 250ms commit, so an outside change merges with uncommitted typing
+  // instead of replacing it
+  const pendingCommit = useRef<{ dirty: () => boolean; schedule: () => void } | null>(null);
   // the editor that already holds its page
   const filled = useRef<Editor | null>(null);
-  const callbacks = useRef({ onExitTop, onDirty, onReady });
+  const callbacks = useRef({ onExitTop, onDirty, onReady, onOpenPage, onCommit });
+  const editableRef = useRef(editable);
   useEffect(() => {
-    callbacks.current = { onExitTop, onDirty, onReady };
+    callbacks.current = { onExitTop, onDirty, onReady, onOpenPage, onCommit };
+    editableRef.current = editable;
   });
 
   useEffect(() => {
@@ -576,9 +591,11 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       dirty = false;
       callbacks.current.onDirty(false);
       if (sameContent(instance, committed.current)) return;
+      const prev = committed.current;
       const next = instance.getJSON() as DocNode;
       committed.current = next;
       run({ type: 'page.setDoc', id: pageId, doc: next, now: Date.now() });
+      callbacks.current.onCommit?.(prev, next);
     };
 
     const shortcuts = Extension.create({
@@ -647,12 +664,14 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
     const instance = new Editor({
       extensions: [
         ...createExtensions({
+          pageId,
           getTitle: titleOf,
           getIcon: (id) => getState().pages[id]?.icon ?? null,
           subscribe: (listener) => getSession().subscribe(listener),
-          open: (id, target) => openPage(id, null, target),
+          open: (id, target) =>
+            callbacks.current.onOpenPage ? callbacks.current.onOpenPage(id, target) : openPage(id, null, target),
           findPages: (query) =>
-            findPagesByTitle(getState(), query, 8)
+            findPagesByTitle(getState(), query, 8, getSession().unreadable)
               .filter((page) => page.id !== pageId)
               .map((page) => ({
                 id: page.id,
@@ -672,8 +691,10 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
             }),
           createsSubpage: () => !getState().pages[pageId]?.dailyDate,
           resolveTarget: (target) => resolveLinkTarget(getState(), target),
-          // obsidian makes a missing linked page at the top of the vault, so does morrow
-          createFromTarget: (target) => createPage({ title: target.split('/').pop() || target, open: false }),
+          // obsidian makes a missing linked page at the top of the vault, so does morrow;
+          // read-only views never mutate the vault when a missing link is clicked
+          createFromTarget: (target) =>
+            editableRef.current ? createPage({ title: target.split('/').pop() || target, open: false }) : null,
           openTag: (tag) => navigate({ name: 'tag', tag }),
           renderEmbed: (id, target) => embedHtml(id, pageId, target),
           mountEmbed: (id, element, canEdit, anchor, setAnchor) =>
@@ -758,15 +779,27 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       },
     });
 
+    pendingCommit.current = {
+      dirty: () => dirty,
+      schedule: () => {
+        if (!dirty) callbacks.current.onDirty(true);
+        dirty = true;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(commit, COMMIT_DELAY_MS);
+      },
+    };
     instance.on('focus', () => setFocusedEditor(instance));
     const unregister = registerCommit(commit);
+    const unregisterPageEditor = registerPageEditor(pageId, instance);
     setEditor(instance);
     callbacks.current.onReady?.(instance);
 
     return () => {
       commit();
+      pendingCommit.current = null;
       unregister();
-      setFocusedEditor(null);
+      unregisterPageEditor();
+      setFocusedEditor(null, instance);
       setEditor(null);
       setBlockMenu(null);
       // menus unregister their plugins during the same unmount, destroy once they are done
@@ -789,15 +822,26 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
       );
     } catch {
       // content the schema does not take as it is goes through tiptap, which mends what it can
-      editor.commands.setContent(content as JSONContent, { emitUpdate: false });
+      syncExternalContent(editor, content);
     }
   }, [editor]);
 
-  // content changed outside this editor, for example a task ticked in the tasks view
+  // content changed outside this editor, for example a task ticked in the tasks view.
+  // wave12: while typing is still inside its 250ms commit window, replacing
+  // wholesale ate the keystrokes — merge base/local/external instead and
+  // re-arm the commit so the merged doc is what persists
   useEffect(() => {
     if (!editor || editor.isDestroyed || doc === committed.current) return;
+    const pending = pendingCommit.current;
+    if (pending?.dirty()) {
+      const merged = mergeExternalDoc(committed.current, editor.getJSON() as DocNode, doc);
+      committed.current = doc;
+      syncExternalContent(editor, merged);
+      pending.schedule();
+      return;
+    }
     committed.current = doc;
-    editor.commands.setContent(doc as JSONContent, { emitUpdate: false });
+    syncExternalContent(editor, doc);
   }, [doc, editor]);
 
   useEffect(() => {
@@ -943,7 +987,9 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
   if (!editor) return <div className="editor-loading" aria-hidden="true" />;
 
   // the find bar sits in the view's top corner, under the top bar and clear of the page's text
-  const findHost = finding ? (editor.view.dom.closest('.view') as HTMLElement | null) : null;
+  const findHost = finding
+    ? (editor.view.dom.closest('.view, .whoop-doc-wrap') as HTMLElement | null)
+    : null;
   return (
     <div className="editor-host">
       {finding &&
@@ -979,7 +1025,7 @@ export function PageEditor({ pageId, doc, editable, find, anchor, onExitTop, onD
           )}
         />
       )}
-      {cropping !== null && <CropDialog editor={editor} pos={cropping} onClose={() => setCropping(null)} />}
+      {cropping !== null && <CropDialog editor={editor} pos={cropping} pageId={pageId} onClose={() => setCropping(null)} />}
       {selected && (
         <div className="selection-count" role="status">
           {tp('editor.selectedWords', selected.words, { count: selected.words.toLocaleString(getLocale()) })}

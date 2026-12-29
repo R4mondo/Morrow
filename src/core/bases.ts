@@ -12,6 +12,10 @@ export interface BaseContext {
   // the page's file in the vault, like Reading/Dune.md, null when it has none yet
   pathOf(id: PageId): string | null;
   now?: number;
+  // wave49: unreadable pages stay out like encrypted ones — a retained
+  // doc's properties/tags otherwise aggregate into rows in-session
+  // while the same page at load is an empty shell
+  unreadable?: ReadonlySet<PageId>;
 }
 
 export interface BaseColumn {
@@ -717,7 +721,11 @@ export function runBase(source: string, state: WorkspaceState, context: BaseCont
   const findPage = (reference: string) => byTitle.get(reference.toLowerCase()) ?? null;
   const notes = Object.values(state.pages)
     .filter(
-      (page) => page.kind !== 'database' && !page.encrypted && !isEffectivelyTrashed(state.pages, page.id),
+      (page) =>
+        page.kind !== 'database' &&
+        !page.encrypted &&
+        !context.unreadable?.has(page.id) &&
+        !isEffectivelyTrashed(state.pages, page.id),
     )
     .map(
       (page) =>

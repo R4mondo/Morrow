@@ -55,14 +55,6 @@ const AssistantPanel = lazy(() =>
   import('./assistant/AssistantPanel').then((module) => ({ default: module.AssistantPanel })),
 );
 
-const AgentClientView = lazy(() =>
-  import('./assistant/AgentClientView').then((module) => ({ default: module.AgentClientView })),
-);
-
-const FloatingAgentChat = lazy(() =>
-  import('./assistant/FloatingAgentChat').then((module) => ({ default: module.FloatingAgentChat })),
-);
-
 // the graph pulls in a physics library, it is only loaded when opened
 const GraphView = lazy(() =>
   import('./components/GraphView').then((module) => ({ default: module.GraphView })),
@@ -251,7 +243,8 @@ function useLifecycle() {
 
     const unsubscribe = desktop?.onCommand(async (id) => {
       if (id === 'app.prepareToClose') {
-        commitEditors();
+        // awaited: a pdf highlight commit finishes writing asynchronously
+        await commitEditors();
         flushPlaces();
         await session.flush();
         await writeAutoBackup();
@@ -330,15 +323,6 @@ function viewFor(route: Route) {
       return <GraphView key={route.focus ?? 'all'} focus={route.focus} />;
     case 'search':
       return <SearchView query={route.query} />;
-    case 'agent':
-      return (
-        <AgentClientView
-          sessionId={route.sessionId ?? undefined}
-          origin="tab"
-          onOpenSessionManager={() => openDialog({ kind: 'sessionManager' })}
-          onOpenSettings={() => openDialog({ kind: 'settings', section: 'assistant' })}
-        />
-      );
     default:
       return <HomeView />;
   }
@@ -597,14 +581,9 @@ export function App() {
           )}
         </div>
       </main>
-      {prefs.assistant && prefs.assistantOpen && (desktop?.assistant || desktop?.acp) && (
+      {prefs.assistant && prefs.assistantOpen && desktop?.assistant && (
         <Suspense fallback={null}>
           <AssistantPanel />
-        </Suspense>
-      )}
-      {prefs.assistant && prefs.acpFloatingEnabled && desktop?.acp && (
-        <Suspense fallback={null}>
-          <FloatingAgentChat />
         </Suspense>
       )}
       {ui.palette && <CommandPalette key={ui.paletteForSide ? 'side' : 'main'} />}

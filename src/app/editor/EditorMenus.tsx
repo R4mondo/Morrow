@@ -66,6 +66,7 @@ import type { TextAlign } from './extensions';
 import { columnAt, moveColumn } from './ColumnGrip';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isEncryptedFilePath } from '../../core/crypto';
 import { pageIdFromHref } from '../../core/links';
 import { COLORS } from '../../core/model';
 import type { ColorName } from '../../core/model';
@@ -75,6 +76,7 @@ import { colourSwatch } from '../components/TagColorMenu';
 import { t } from '../i18n';
 import type { MenuEntry } from '../components/Menu';
 import { copyImageFile, downloadFile } from '../platform/attachments';
+import { recordedCopy } from '../platform/recordedSave';
 import { copyText, desktop, openExternal } from '../platform/desktop';
 import { attachSelection } from '../assistant/selection';
 import { setPreferences, usePreferences } from '../platform/preferences';
@@ -589,11 +591,11 @@ export function FormattingMenu({
               onClick={() => editor.chain().focus().unsetAllMarks().run()}
             />
             {/* the assistant and more options sit together at the end, past one divider */}
-            {((assistant && (desktop?.assistant || desktop?.acp) && pageId) || onBlockMenu) && (
+            {((assistant && desktop?.assistant && pageId) || onBlockMenu) && (
               <span className="toolbar-divider" />
             )}
             {/* only while the assistant is turned on, a workspace without it shows no trace of it */}
-            {assistant && (desktop?.assistant || desktop?.acp) && pageId && (
+            {assistant && desktop?.assistant && pageId && (
               <ToolButton
                 label={t('editor.askAssistant')}
                 icon={Sparkles}
@@ -735,7 +737,7 @@ export function LinkMenu({ editor }: { editor: Editor }) {
               icon={Copy}
               onClick={() => {
                 dismissLink(editor);
-                void copyText(href).then((copied) =>
+                void recordedCopy('link to clipboard', () => copyText(href)).then((copied) =>
                   copied
                     ? toast(t('editor.linkCopied'), { durationMs: 2000 })
                     : toast(t('editor.couldNotCopy'), { tone: 'error' }),
@@ -901,7 +903,7 @@ function copyBlockLink(editor: Editor, pos: number, pageTitle: string, synced = 
   }
   // a synced block is the same link shown in full, ![[Page#^id]], which obsidian also shows
   const link = `${synced ? '!' : ''}[[${pageTitle.replace(/[[\]|#^]/g, ' ').trim()}#${anchor}]]`;
-  void copyText(link).then((copied) =>
+  void recordedCopy('block link to clipboard', () => copyText(link)).then((copied) =>
     copied
       ? toast(synced ? t('editor.synced.copied') : t('editor.blockLinkCopied'))
       : toast(t('editor.couldNotCopy'), { tone: 'error' }),
@@ -1662,7 +1664,10 @@ export function BlockMenu({
             {
               label: t('editor.openInDefaultApp'),
               icon: ExternalLink,
-              onSelect: () => void vault.openFile(fileId),
+              // S5: encrypted attachments open as a decrypted copy,
+              // never as the ciphertext blob on disk
+              onSelect: () =>
+                void (isEncryptedFilePath(fileId) ? downloadFile(fileId) : vault.openFile(fileId)),
             },
             {
               label: t('pageMenu.showInFolder'),

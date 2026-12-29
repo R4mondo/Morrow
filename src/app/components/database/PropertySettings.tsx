@@ -1,18 +1,17 @@
 import { EyeOff, GripVertical, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Command } from '../../../core/commands';
-import { convertValue, formatValue, formulaResult, optionsFromValues, rowsOf } from '../../../core/database';
+import { formatValue, formulaResult, rowsOf } from '../../../core/database';
 import { FORMULA_NAMES } from '../../../core/formula';
 import { COLORS, displayTitle, PROP_TYPES } from '../../../core/model';
 import type { ColorName, DatabaseDef, PageId, PropDef, PropType, ViewDef } from '../../../core/model';
 import { reservedPropertyName } from '../../../core/vault/pageFile';
 import { newId } from '../../platform/files';
 import { toast } from '../../ui';
-import { getState, runAll, useWorkspace } from '../../workspace';
+import { getSession, getState, useWorkspace } from '../../workspace';
 import { Popover } from '../Popover';
 import { Select } from '../Select';
 import { Switch } from '../primitives';
-import { setValues, updateDatabase, updateProp, updateView } from './data';
+import { changePropType, deleteProp, setValues, updateDatabase, updateProp, updateView } from './data';
 import { fillBackRelation } from '../../../core/backRelations';
 import { DraftInput } from './PropertyValue';
 import { t } from '../../i18n';
@@ -36,7 +35,7 @@ export function PropertySettings({
   anchor: HTMLElement;
   onClose: () => void;
 }) {
-  const state = useWorkspace();
+  useWorkspace();
   // the panel stays open while the property changes, so it reads the latest version of it
   const prop = database.properties.find((item) => item.id === opened.id) ?? opened;
   // an option dragged by its handle, or moved with the arrow keys, to where it shows in menus and on boards
@@ -51,39 +50,7 @@ export function PropertySettings({
       options.splice(to, 0, moved!);
       return { ...current, options };
     });
-  const changeType = (type: PropType) => {
-    if (type === prop.type) return;
-    const rows = rowsOf(state, dbId);
-    const options =
-      type === 'select' || type === 'multiSelect'
-        ? prop.type === 'select' || prop.type === 'multiSelect'
-          ? prop.options
-          : optionsFromValues(
-              prop,
-              rows.map((row) => row.properties[prop.id] ?? null),
-              newId,
-            )
-        : [];
-    const next: PropDef = { ...prop, type, options };
-    const commands: Command[] = [
-      {
-        type: 'database.set',
-        id: dbId,
-        now: Date.now(),
-        database: {
-          ...database,
-          properties: database.properties.map((item) => (item.id === prop.id ? next : item)),
-        },
-      },
-      ...rows.map<Command>((row) => ({
-        type: 'page.setProperties',
-        id: row.id,
-        now: Date.now(),
-        values: { [prop.id]: convertValue(prop, next, row.properties[prop.id] ?? null) },
-      })),
-    ];
-    runAll(commands);
-  };
+  const changeType = (type: PropType) => changePropType(dbId, prop.id, type);
   return (
     <Popover
       anchor={anchor}
@@ -351,17 +318,7 @@ export function PropertySettings({
           type="button"
           className="button small danger"
           onClick={() => {
-            updateDatabase(dbId, (current) => ({
-              properties: current.properties.filter((item) => item.id !== prop.id),
-              views: current.views.map((item) => ({
-                ...item,
-                filters: item.filters.filter((rule) => rule.prop !== prop.id),
-                sorts: item.sorts.filter((sort) => sort.prop !== prop.id),
-                hidden: item.hidden.filter((id) => id !== prop.id),
-                groupBy: item.groupBy === prop.id ? null : item.groupBy,
-                dateProp: item.dateProp === prop.id ? null : item.dateProp,
-              })),
-            }));
+            deleteProp(dbId, prop.id);
             onClose();
           }}
         >
@@ -440,11 +397,13 @@ function TwoWay({ dbId, prop }: { dbId: PageId; prop: PropDef }) {
     if (target.id === dbId) {
       updateProp(dbId, prop.id, (current) => ({ ...current, backProp: current.id }));
       setValues(
-        fillBackRelation(getState(), dbId, prop, dbId, prop.id).map(({ id, values }) => ({
-          rowId: id,
-          propId: prop.id,
-          value: values[prop.id] ?? null,
-        })),
+        fillBackRelation(getState(), dbId, prop, dbId, prop.id, getSession().unreadable).map(
+          ({ id, values }) => ({
+            rowId: id,
+            propId: prop.id,
+            value: values[prop.id] ?? null,
+          }),
+        ),
       );
       return;
     }
@@ -465,11 +424,13 @@ function TwoWay({ dbId, prop }: { dbId: PageId; prop: PropDef }) {
       return;
     updateProp(dbId, prop.id, (current) => ({ ...current, backProp: backId }));
     setValues(
-      fillBackRelation(getState(), dbId, prop, target.id, backId).map(({ id, values }) => ({
-        rowId: id,
-        propId: backId,
-        value: values[backId] ?? null,
-      })),
+      fillBackRelation(getState(), dbId, prop, target.id, backId, getSession().unreadable).map(
+        ({ id, values }) => ({
+          rowId: id,
+          propId: backId,
+          value: values[backId] ?? null,
+        }),
+      ),
     );
   };
   return (
@@ -502,7 +463,10 @@ const FORMULA_EXAMPLES = [
 function FormulaField({ dbId, prop, database }: { dbId: PageId; prop: PropDef; database: DatabaseDef }) {
   const [draft, setDraft] = useState(prop.formula ?? '');
   const state = useWorkspace();
-  const sample = rowsOf(state, dbId)[0];
+  // 1312 P1 + 1332 P2: the sample is the first readable row; a
+  // locked first row must not oracle its retained values, and a
+  // masked row previews on empty properties instead of real ones
+  const sample = rowsOf(state, dbId).find((row) => !getSession().unreadable.has(row.id));
   const preview = sample ? formulaResult(sample, { ...prop, formula: draft }, database) : null;
   const save = () => {
     if (draft !== (prop.formula ?? ''))
@@ -520,6 +484,9 @@ function FormulaField({ dbId, prop, database }: { dbId: PageId; prop: PropDef; d
         onChange={(event) => setDraft(event.target.value)}
         onBlur={save}
         onKeyDown={(event) => {
+          // composing keys belong to the IME, not save
+          // (isComposing / keyCode 229, as in shell/ime.ts)
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             save();

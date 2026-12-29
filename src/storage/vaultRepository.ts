@@ -1,13 +1,30 @@
 // stores the workspace as a folder of markdown files, one file per page with metadata in frontmatter
 import { canvasDoc, canvasFromDoc, readCanvas, writeCanvas } from '../core/canvas';
-import { decryptPage, encryptPage, isEncryptedText, newPageKey } from '../core/crypto';
+import { fileIdsInProperties, mapPropertyFileIds } from '../core/database';
+import {
+  decryptFileBytes,
+  decryptFileHeader,
+  decryptPage,
+  encryptFileBytes,
+  encryptPage,
+  ENCRYPTED_FILE_SUFFIX,
+  hasSealedFileHeader,
+  isEncryptedFileBytes,
+  isEncryptedFilePath,
+  isEncryptedFileV3,
+  plainFileHeader,
+  isEncryptedText,
+  newPageKey,
+  unwrapPlainFileBytes,
+  wrapPlainFileBytes,
+} from '../core/crypto';
 import type { PageKey } from '../core/crypto';
-import { fileIdsInDoc, isDocEmpty, isRecord, validateDoc, walk } from '../core/doc';
-import { snapshotsToPrune } from '../core/history';
+import { fileIdsInDoc, isDocEmpty, isRecord, mapFileIdsInDoc, validateDoc, walk } from '../core/doc';
+import { boundedSnapshotTags, snapshotsToPrune } from '../core/history';
 import { parseWikiLink } from '../core/markdown/parse';
 import { docToMarkdown } from '../core/markdown/serialize';
 import { markdownToDoc } from '../core/markdown/parse';
-import { displayTitle, emptyDoc, newPageMeta } from '../core/model';
+import { displayTitle, emptyDoc, isGradientCover, newPageMeta, validCover } from '../core/model';
 import type {
   DocNode,
   FileId,
@@ -47,12 +64,15 @@ import {
   basename,
   dirname,
   extension,
+  hasStrandedMoveSegment,
   isHiddenPath,
   isAttachmentFolder,
   isImagePath,
   isInTrash,
   isPageFile,
+  isReservedRef,
   joinPath,
+  pathKey,
   MORROW_DIR,
   relativePath,
   safeFileName,
@@ -110,7 +130,14 @@ export class VaultRepository implements WorkspaceRepository {
   // saves per day, for the activity chart on the home page
   private readonly days = new Map<string, number>();
   private registryDirty = false;
-  private readonly history = new Map<PageId, Snapshot[]>();
+  // wave23: registry entries for pages the scan could not see (truncated
+  // scan, oversized file) survive a registry rewrite instead of losing
+  // their ids, favorites and trash parents
+  private oldRegistry = new Map<string, RegistryEntry>();
+  private scanTruncated = false;
+  // keyed by history file path, so a gone.JSON beside gone.json is
+  // its own entry and neither shadows the other (patrol 1452 P2)
+  private readonly history = new Map<string, Snapshot[]>();
   private readonly listeners = new Set<(patch: ExternalPatch) => PageId[]>();
   private readonly fileListeners = new Set<() => void>();
   private stopWatching: (() => void) | null = null;
@@ -142,6 +169,8 @@ export class VaultRepository implements WorkspaceRepository {
       const loaded = loadVault(scan, this.newId);
       this.adopt(loaded);
       this.others = new Set(scan.others);
+      this.oldRegistry = readRegistry(scan.registry);
+      this.scanTruncated = scan.truncated === true;
       this.registryText = scan.registry === null ? null : JSON.stringify(scan.registry);
       this.recentText = scan.recent === null ? null : JSON.stringify(scan.recent);
       const activity = (scan.recent as { activity?: unknown } | null)?.activity;
@@ -191,6 +220,23 @@ export class VaultRepository implements WorkspaceRepository {
     const state = batch.state ?? this.lastState;
     if (!state) throw new Error('Nothing to write yet.');
     this.lastState = state;
+    // second layer behind the session guard: a locked page's file is never rewritten from a plain
+    // doc, an encrypted page without its key in memory has no way to be written safely, and a
+    // version of an encrypted page is never kept as plain text. an unlocked encrypted page is
+    // fine, its doc is encrypted below before it reaches disk
+    for (const record of batch.docs) {
+      if (this.locked.has(record.id)) {
+        throw new Error(`Refusing to write plain content for locked page ${record.id}.`);
+      }
+      if (state.pages[record.id]?.encrypted && !this.keys.has(record.id)) {
+        throw new Error(`Refusing to write plain content for encrypted page ${record.id} without its key.`);
+      }
+    }
+    for (const snapshot of batch.snapshots ?? []) {
+      if (this.locked.has(snapshot.pageId) || state.pages[snapshot.pageId]?.encrypted) {
+        throw new Error(`Refusing to keep a plain version of encrypted page ${snapshot.pageId}.`);
+      }
+    }
     const docChanged = new Set(batch.docs.map((record) => record.id));
     const metaChanged = new Set(batch.pages.map((page) => page.id));
     const removed = new Set(batch.removed.filter((id) => !state.pages[id]));
@@ -211,7 +257,7 @@ export class VaultRepository implements WorkspaceRepository {
       // files in the attachments folder for ever
       if (before) {
         ops.push({ op: 'delete', path: this.historyPath(id) });
-        this.history.delete(id);
+        this.history.delete(this.historyPath(id));
       }
     }
     ops.push(...planMoves(previous, next));
@@ -252,7 +298,14 @@ export class VaultRepository implements WorkspaceRepository {
     // pages anywhere that show a file which moves in this save are written again with its new place
     if (planned !== this.fileMoves)
       for (const [id, page] of Object.entries(state.pages)) {
-        const refs = fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas');
+        // wave29: a row naming the moved file in a files property is
+        // rewritten too — it was the one reference rename never saw
+        const parent = page.parentId ? state.pages[page.parentId] : undefined;
+        const propertyFiles =
+          parent?.kind === 'database' && parent.database
+            ? fileIdsInProperties(parent.database, page.properties)
+            : [];
+        const refs = fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas', propertyFiles);
         if (refs.some((fileId) => fileAt(fileId) !== fileWas(fileId))) candidates.add(id);
       }
 
@@ -283,6 +336,24 @@ export class VaultRepository implements WorkspaceRepository {
         written = await encryptPage(text, pageKey);
         this.pendingPlain.set(id, text);
       } else if (text === this.texts.get(id)) continue;
+      // wave20: never write a page file Morrow would refuse to reopen.
+      // Past MAX_PAGE_BYTES the loader marks the page unreadable and the
+      // session guard then blocks editing, trashing and deleting it, so
+      // writing it would freeze the page with no in-app recovery. The
+      // check is on the exact text headed for disk (ciphertext for an
+      // encrypted page, whose base64 expansion crosses sooner), before
+      // any op runs: the old file stays, the save queue surfaces this
+      // error and keeps the change dirty, and shortening the page lets
+      // the retry land. Command-layer caps are not a substitute —
+      // wave19 showed they freeze values a file legitimately holds.
+      if (written.length > MAX_PAGE_BYTES) {
+        throw new Error(
+          `“${state.pages[id]!.title || placement.file}” is too large to save: ` +
+            `${written.length.toLocaleString('en-US')} characters, past the ` +
+            `${MAX_PAGE_BYTES.toLocaleString('en-US')} limit Morrow can reopen. ` +
+            'Nothing was written; shorten the page and it will save.',
+        );
+      }
       ops.push({
         op: 'write',
         path: placement.file,
@@ -296,7 +367,7 @@ export class VaultRepository implements WorkspaceRepository {
       if (
         state.pages[id]?.encrypted &&
         this.layout.has(id) &&
-        !this.history.get(id)?.length &&
+        !this.history.get(this.historyPath(id))?.length &&
         !this.historyCleared.has(id)
       ) {
         ops.push({ op: 'delete', path: this.historyPath(id) });
@@ -379,7 +450,31 @@ export class VaultRepository implements WorkspaceRepository {
       const nodes = canvas.nodes.map((node) =>
         node.type === 'file' ? { ...node, file: fileAt(node.file) } : node,
       );
-      return writeCanvas({ ...canvas, nodes }, (pageId) => layout.get(pageId)?.file ?? null);
+      // kept cards (wave16) are raw, but a file card among them still
+      // has to follow the file when the canvas or the file moves
+      const keptNodes = canvas.keptNodes?.map((item) =>
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+          ? { ...(item as Record<string, unknown>), file: fileAt((item as { file: string }).file) }
+          : item,
+      );
+      return writeCanvas(
+        {
+          ...canvas,
+          nodes,
+          ...(keptNodes ? { keptNodes } : {}),
+          // S9: the stamp written back is the page's, not the doc's —
+          // an edit cleared extra.synthetic, so the file loses it too
+          synthetic:
+            page.extra?.synthetic === true ||
+            String(page.extra?.synthetic ?? '').trim().toLowerCase() === 'true'
+              ? true
+              : undefined,
+        },
+        (pageId) => layout.get(pageId)?.file ?? null,
+      );
     }
     // a folder that just got a note of its own, for its tags, properties or kind, has no text yet
     const doc = state.docs[id] ?? emptyDoc();
@@ -417,9 +512,16 @@ export class VaultRepository implements WorkspaceRepository {
       });
     }
     const parent = page.parentId ? state.pages[page.parentId] : undefined;
-    const cover = page.cover && !page.cover.startsWith('gradient-') ? fileAt(page.cover) : page.cover;
+    const cover = page.cover && !isGradientCover(page.cover) ? fileAt(page.cover) : page.cover;
+    // wave29: files values are written where the file will be after
+    // this save, like the cover — a folder rename used to leave the
+    // row naming the file's old place
+    const properties =
+      parent?.kind === 'database' && parent.database
+        ? mapPropertyFileIds(parent.database, page.properties, (fileId) => fileAt(fileId)).properties
+        : page.properties;
     const managed = managedFrontmatter(
-      cover === page.cover ? page : { ...page, cover },
+      cover === page.cover && properties === page.properties ? page : { ...page, cover, properties },
       basename(placement.folder),
       parent?.kind === 'database' ? parent.database : null,
     );
@@ -553,6 +655,11 @@ export class VaultRepository implements WorkspaceRepository {
       pages[placement.file ?? placement.folder] = entry;
       if (page.lastOpenedAt !== null) opened.push([id, page.lastOpenedAt]);
     }
+    if (this.scanTruncated) {
+      const knownIds = new Set(Object.values(pages).map((entry) => entry.id));
+      for (const [key, entry] of this.oldRegistry)
+        if (!(key in pages) && !knownIds.has(entry.id)) pages[key] = entry;
+    }
     opened.sort((a, b) => b[1] - a[1]);
     const activity = Object.fromEntries(
       [...this.days].sort(([a], [b]) => b.localeCompare(a)).slice(0, MAX_ACTIVITY_DAYS),
@@ -564,12 +671,12 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async readMeta(name: string): Promise<string | null> {
-    if (!/^[\w-]+\.(json|css)$/.test(name)) return null;
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return null;
     return this.bridge.readText(`${MORROW_DIR}/${name}`);
   }
 
   async writeMeta(name: string, text: string): Promise<void> {
-    if (!/^[\w-]+\.(json|css)$/.test(name)) return;
+    if (!/^[\w-]+\.(json|jsonl|css)$/.test(name)) return;
     const [result] = await this.bridge.apply([{ op: 'write', path: `${MORROW_DIR}/${name}`, text }]);
     if (result && !result.ok) throw new Error(result.message);
   }
@@ -584,24 +691,41 @@ export class VaultRepository implements WorkspaceRepository {
     return `${HISTORY_DIR}/${pageId}.json`;
   }
 
-  private async historyOf(pageId: PageId): Promise<Snapshot[]> {
-    const cached = this.history.get(pageId);
+  private async historyOf(pageId: PageId, path = this.historyPath(pageId)): Promise<Snapshot[]> {
+    const cached = this.history.get(path);
     if (cached) return cached;
-    let list: Snapshot[];
-    try {
-      const text = await this.bridge.readText(this.historyPath(pageId));
-      const raw: unknown = text ? JSON.parse(text) : null;
-      const items =
-        raw && typeof raw === 'object' && Array.isArray((raw as { snapshots?: unknown }).snapshots)
-          ? (raw as { snapshots: unknown[] }).snapshots
-          : [];
-      list = items.flatMap((item) => {
-        if (!item || typeof item !== 'object') return [];
+    // patrol 1412 B2: a missing history file is an empty history;
+    // a present-but-unreadable one (corrupt JSON, wrong shape,
+    // malformed snapshot) throws, so carrier callers fail closed
+    // instead of scanning an empty set. Not cached on failure.
+    // patrol 1452 B2: null is missing, "" is present-but-empty (a
+    // sync placeholder / external truncation) — the empty string
+    // threw nowhere and cached as an empty history
+    const text = await this.bridge.readText(path);
+    if (text === null) {
+      this.history.set(path, []);
+      return [];
+    }
+    if (text === '') throw new Error(`Page history for ${pageId} is unreadable.`);
+    const raw: unknown = JSON.parse(text);
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      !Array.isArray((raw as { snapshots?: unknown }).snapshots)
+    ) {
+      throw new Error(`Page history for ${pageId} is unreadable.`);
+    }
+    const items = (raw as { snapshots: unknown[] }).snapshots;
+    const list: Snapshot[] = items.map((item) => {
+        if (!item || typeof item !== 'object') {
+          throw new Error(`Page history for ${pageId} is unreadable.`);
+        }
         const snapshot = item as Partial<Snapshot>;
         const doc = validateDoc(snapshot.doc);
-        if (typeof snapshot.id !== 'string' || typeof snapshot.createdAt !== 'number' || !doc.ok) return [];
-        return [
-          {
+        if (typeof snapshot.id !== 'string' || typeof snapshot.createdAt !== 'number' || !doc.ok) {
+          throw new Error(`Page history for ${pageId} is unreadable.`);
+        }
+        return {
             id: snapshot.id,
             pageId,
             title: String(snapshot.title ?? ''),
@@ -614,13 +738,29 @@ export class VaultRepository implements WorkspaceRepository {
               ? { properties: snapshot.properties as Record<string, PropValue> }
               : {}),
             ...(isRecord(snapshot.extra) ? { extra: snapshot.extra } : {}),
-          },
-        ];
+            // wave28: a recorded cover is read back only if it is a
+            // cover morrow would accept; anything else (a scheme, a
+            // reserved path, a non-string) leaves the field off, so
+            // restoring that version leaves the cover as it is
+            ...(snapshot.cover === null || validCover(snapshot.cover) !== null
+              ? { cover: validCover(snapshot.cover) }
+              : {}),
+            // wave29: which recorded properties were files, kept only
+            // as a bounded list of property ids; anything else leaves
+            // the field off and the parent definition decides
+            ...(Array.isArray(snapshot.fileProperties) &&
+            snapshot.fileProperties.every((id) => typeof id === 'string' && id.length <= 128)
+              ? { fileProperties: snapshot.fileProperties.slice(0, 512) }
+              : {}),
+            // patrol 1152 P1: the version's tag stamp, bounded like
+            // fileProperties; absent stays absent (carrier fails closed)
+            ...(Array.isArray(snapshot.tags) &&
+            snapshot.tags.every((tag) => typeof tag === 'string' && tag.length <= 128)
+              ? { tags: boundedSnapshotTags(snapshot.tags) }
+              : {}),
+        };
       });
-    } catch {
-      list = [];
-    }
-    this.history.set(pageId, list);
+    this.history.set(path, list);
     return list;
   }
 
@@ -631,16 +771,210 @@ export class VaultRepository implements WorkspaceRepository {
     this.locked.add(id);
   }
 
-  // a new password for a page, its next save is encrypted
-  async protectPage(id: PageId, password: string): Promise<void> {
-    this.keys.set(id, await newPageKey(password));
-    this.history.set(id, []);
+  // a new password for a page, its next save is encrypted. S5: the
+  // page's existing plaintext attachments are migrated to encrypted
+  // blobs first — protecting only the page file left the exhibit
+  // bytes and their original names readable in the vault. The
+  // session rewrites the references from the returned map and,
+  // once the encrypted page is on disk, the unshared originals are
+  // removed. Any failure removes the blobs and the key again, so a
+  // refused protect changes nothing.
+  async protectPage(
+    id: PageId,
+    password: string,
+    state?: WorkspaceState,
+  ): Promise<Record<string, string>> {
+    const key = await newPageKey(password);
+    this.keys.set(id, key);
+    this.history.set(this.historyPath(id), []);
     this.historyCleared.delete(id);
+    const live = state ?? this.currentState() ?? this.lastState;
+    if (!live?.pages[id]) return {};
+    try {
+      return await this.migratePlainAttachments(id, live, key);
+    } catch (error) {
+      this.keys.delete(id);
+      throw error;
+    }
   }
 
-  unprotectPage(id: PageId): void {
+  async migrateAttachments(
+    id: PageId,
+    state: WorkspaceState,
+  ): Promise<Record<string, string>> {
+    const key = this.keys.get(id);
+    if (!key) throw new Error('Unlock the page before encrypting its attachments.');
+    return this.migratePlainAttachments(id, state, key);
+  }
+
+  // encrypts every plaintext file the page references (doc, cover,
+  // files property) into an opaque-named blob beside the original.
+  // Already-encrypted blobs and dangling references are left alone.
+  // Originals stay until deleteMigratedOriginals, after the
+  // rewritten page has been saved.
+  private async migratePlainAttachments(
+    id: PageId,
+    state: WorkspaceState,
+    key: PageKey,
+  ): Promise<Record<string, string>> {
+    const mapping: Record<string, string> = {};
+    const created: string[] = [];
+    try {
+      for (const ref of new Set(this.pageFileRefs(state, id))) {
+        const path = this.currentFileId(ref);
+        if (isReservedRef(path) || mapping[path]) continue;
+        const data = await this.bridge.readBytes(path);
+        if (!data) continue;
+        const bytes = new Uint8Array(data);
+        if (isEncryptedFileBytes(bytes)) {
+          // patrol 1752 P2: a legacy blob this key opens — v1 (name
+          // listing decrypted it whole) or unbound v2 (a transplanted
+          // header forged its display name) — is re-sealed v3 in
+          // place, same path/name/bytes, bound to its basename.
+          // Best-effort: a blob under another page's key, a vault
+          // that cannot replace in place, or a failed rewrite leaves
+          // the legacy blob readable as before; a format upgrade
+          // must never keep the page locked.
+          if (!isEncryptedFileV3(bytes) && this.bridge.replaceFile) {
+            try {
+              const opened = await decryptFileBytes(bytes, key, basename(path));
+              if (opened) {
+                const blob = await encryptFileBytes(
+                  opened.data,
+                  opened.name,
+                  opened.type,
+                  key,
+                  basename(path),
+                );
+                await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+              }
+            } catch {
+              // legacy blob stays; the next unlock retries
+            }
+          }
+          continue;
+        }
+        const plain = unwrapPlainFileBytes(bytes);
+        const folder = dirname(path) || ATTACHMENTS_DIR;
+        let target = '';
+        for (let attempt = 0; attempt < 8 && !target; attempt++) {
+          const random = [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
+          const candidate = joinPath(folder, `${random}${ENCRYPTED_FILE_SUFFIX}`);
+          if (!this.others.has(candidate) && !(await this.bridge.exists(candidate)))
+            target = candidate;
+        }
+        if (!target) throw new Error('Could not find a free name for the encrypted file.');
+        // the target name is chosen first: the v3 header binds it
+        const blob = await encryptFileBytes(
+          plain ? plain.data : data,
+          plain ? plain.name : basename(path),
+          plain ? plain.type : mimeOf(path),
+          key,
+          basename(target),
+        );
+        await this.bridge.createFile(target, blob.buffer as ArrayBuffer);
+        created.push(target);
+        this.others.add(target);
+        this.reserved.add(pathKey(target));
+        mapping[path] = target;
+      }
+    } catch (error) {
+      // Astra R4+R5: same reconciliation as putFiles — a blob that
+      // could not be rolled back stays indexed and is named, and the
+      // original migration error is preserved
+      if (created.length) {
+        const failed = await this.removeAndReconcile(created);
+        if (failed.length)
+          throw VaultRepository.cleanupError(
+            `${errorMessage(error)} Cleanup also failed; these files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+            failed,
+            error,
+          );
+      }
+      throw error;
+    }
+    return mapping;
+  }
+
+  // S5: after the rewritten page is saved, a migrated original is
+  // removed unless another page — or a kept history snapshot of
+  // one — still references it, where it is that page's plaintext
+  // attachment and stays.
+  async deleteMigratedOriginals(
+    mapping: Record<string, string>,
+    state: WorkspaceState,
+  ): Promise<void> {
+    const used = new Set<string>();
+    for (const page of Object.values(state.pages))
+      for (const ref of this.pageFileRefs(state, page.id)) used.add(this.currentFileId(ref));
+    for (const snapshot of await this.allSnapshots()) {
+      for (const ref of fileIdsInDoc(snapshot.doc)) used.add(this.currentFileId(ref));
+      if (snapshot.cover && !isGradientCover(snapshot.cover))
+        used.add(this.currentFileId(snapshot.cover));
+      for (const propId of snapshot.fileProperties ?? []) {
+        const value = snapshot.properties?.[propId];
+        for (const item of Array.isArray(value) ? value : [value])
+          if (typeof item === 'string' && item) used.add(this.currentFileId(item));
+      }
+    }
+    const doomed = Object.keys(mapping).filter(
+      (path) => !used.has(path) && !isReservedRef(path),
+    );
+    if (doomed.length === 0) return;
+    // Astra R4: a plaintext original that could not be removed stays
+    // indexed and is named in the error, never silently unindexed
+    const failed = await this.removeAndReconcile(doomed);
+    if (failed.length)
+      throw VaultRepository.cleanupError(
+        `The page is encrypted, but a plaintext attachment could not be removed: ${VaultRepository.cleanupDetail(failed)}`,
+        failed,
+      );
+  }
+
+  // S5: removing encryption also decrypts the page's encrypted
+  // attachments in place (plain container, same opaque path), or
+  // dropping the key would strand them as unreadable ciphertext.
+  // A blob another encrypted page also references stays encrypted —
+  // decrypting it would leak that page's attachment. Idempotent: a
+  // half-finished run leaves readable files either way and a retry
+  // resumes; any failure keeps the key so nothing is stranded.
+  async unprotectPage(id: PageId): Promise<void> {
+    const key = this.keys.get(id);
+    const state = this.currentState() ?? this.lastState;
+    if (key && state?.pages[id]) {
+      const shared = new Set<string>();
+      for (const page of Object.values(state.pages))
+        if (page.id !== id && page.encrypted)
+          for (const ref of this.pageFileRefs(state, page.id)) shared.add(this.currentFileId(ref));
+      for (const ref of this.pageFileRefs(state, id)) {
+        const path = this.currentFileId(ref);
+        if (isReservedRef(path) || shared.has(path)) continue;
+        const data = await this.bridge.readBytes(path);
+        if (!data || !isEncryptedFileBytes(new Uint8Array(data))) continue;
+        const opened = await decryptFileBytes(new Uint8Array(data), key, basename(path));
+        if (!opened)
+          throw new Error('An encrypted attachment could not be decrypted; encryption kept.');
+        if (!this.bridge.replaceFile)
+          throw new Error('This vault cannot decrypt attachments in place; encryption kept.');
+        const plain = wrapPlainFileBytes(opened.data, opened.name, opened.type);
+        await this.bridge.replaceFile(path, plain.buffer as ArrayBuffer);
+      }
+    }
     this.keys.delete(id);
     this.plainTexts.delete(id);
+  }
+
+  private pageFileRefs(state: WorkspaceState, id: PageId): string[] {
+    const page = state.pages[id];
+    if (!page) return [];
+    const parent = page.parentId ? state.pages[page.parentId] : undefined;
+    const propertyFiles =
+      parent?.kind === 'database' && parent.database
+        ? fileIdsInProperties(parent.database, page.properties)
+        : [];
+    return fileRefsOf(state.docs[id], page.cover, page.kind === 'canvas', propertyFiles);
   }
 
   // decrypts a locked page and reads it as if it had just been loaded
@@ -648,7 +982,14 @@ export class VaultRepository implements WorkspaceRepository {
     id: PageId,
     password: string,
     state: WorkspaceState,
-  ): Promise<Result<{ page: PageMeta; doc: DocNode }>> {
+  ): Promise<
+    Result<{
+      page: PageMeta;
+      doc: DocNode;
+      database?: PageMeta;
+      migrated?: Record<string, string>;
+    }>
+  > {
     const text = this.texts.get(id);
     const placement = this.layout.get(id);
     const base = state.pages[id];
@@ -657,18 +998,63 @@ export class VaultRepository implements WorkspaceRepository {
     if (!opened) return fail('That password is not right.');
     const read = this.readFile(placement.file, opened.plain, base, state, this.layout);
     if (!read.ok) return fail('The page was decrypted but could not be read.');
+    // S5: a page protected before attachment encryption (or one
+    // that picked an existing plaintext file as cover/attachment)
+    // still references plaintext bytes. Migrate them now the key
+    // is in hand; a failure keeps the page locked rather than
+    // unlocking it over plaintext it claims is encrypted.
+    const page = { ...read.page, encrypted: true };
+    const live: WorkspaceState = {
+      pages: { ...state.pages, [id]: page },
+      docs: { ...state.docs, [id]: read.doc },
+    };
+    let migrated: Record<string, string>;
+    try {
+      migrated = await this.migratePlainAttachments(id, live, opened.pageKey);
+    } catch (error) {
+      return fail(
+        `The page was decrypted, but its plaintext attachments could not be encrypted: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    let doc = read.doc;
+    if (Object.keys(migrated).length > 0) {
+      const map = (fileId: string) => migrated[this.currentFileId(fileId)];
+      doc = mapFileIdsInDoc(doc, map);
+      if (page.cover && map(page.cover)) page.cover = map(page.cover)!;
+      const parent = page.parentId ? live.pages[page.parentId] : undefined;
+      if (parent?.kind === 'database' && parent.database)
+        page.properties = mapPropertyFileIds(parent.database, page.properties, map).properties;
+    }
     this.keys.set(id, opened.pageKey);
     this.plainTexts.set(id, opened.plain);
     if (read.source) this.sources.set(id, read.source);
     this.locked.delete(id);
-    return ok({ page: { ...read.page, encrypted: true }, doc: read.doc });
+    // wave43: read.database carries select options the row's values
+    // taught the schema; dropping it left a dangling option id whose
+    // frontmatter key was already deleted, so the next save lost the
+    // value. Load and external change both keep it — unlock must too
+    return ok({
+      page,
+      doc,
+      ...(read.database ? { database: read.database } : {}),
+      ...(Object.keys(migrated).length > 0 ? { migrated } : {}),
+    });
   }
 
   // null when the page's newest version already holds exactly this
   private async historyOp(snapshot: Snapshot): Promise<VaultOp | null> {
     const existing = await this.historyOf(snapshot.pageId);
     const content = (item: Snapshot) =>
-      JSON.stringify([item.title, item.doc, item.properties ?? {}, item.extra ?? {}]);
+      JSON.stringify([
+        item.title,
+        item.doc,
+        item.properties ?? {},
+        item.extra ?? {},
+        item.cover ?? null,
+        item.fileProperties ?? null,
+      ]);
     const newest = existing.reduce<Snapshot | null>(
       (latest, item) => (!latest || item.createdAt > latest.createdAt ? item : latest),
       null,
@@ -681,8 +1067,22 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   private writeHistory(pageId: PageId, kept: Snapshot[]): VaultOp {
-    this.history.set(pageId, kept);
-    const text = JSON.stringify({ version: 1, snapshots: kept.map(({ pageId: _pageId, ...rest }) => rest) });
+    // patrol 1452 P2: bound tags on the write side too — read-back
+    // already drops filler past 512 and any tag past 128 chars
+    // (losing the stamp with it), so writing unbounded only bloats
+    // the history file toward the MCP size cap. The stamp survives
+    // boundedSnapshotTags; truncating a long tag preserves more
+    // than the read side's drop-the-field rule would.
+    const bounded = kept.map((snapshot) =>
+      snapshot.tags
+        ? { ...snapshot, tags: boundedSnapshotTags(snapshot.tags).map((tag) => tag.slice(0, 128)) }
+        : snapshot,
+    );
+    this.history.set(this.historyPath(pageId), bounded);
+    const text = JSON.stringify({
+      version: 1,
+      snapshots: bounded.map(({ pageId: _pageId, ...rest }) => rest),
+    });
     return { op: 'write', path: this.historyPath(pageId), text };
   }
 
@@ -703,14 +1103,60 @@ export class VaultRepository implements WorkspaceRepository {
     // a version of an encrypted page is never kept as plain text
     if (isEncryptedText(text) || this.lastState?.pages[pageId]?.encrypted) return;
     const page = this.lastState?.pages[pageId];
-    const doc = page?.kind === 'canvas' ? safeCanvas(text) : markdownToDoc(readPageText(text).body);
+    const read = page?.kind === 'canvas' ? null : readPageText(text);
+    const doc = page?.kind === 'canvas' ? safeCanvas(text) : markdownToDoc(read!.body);
     if (!doc) return;
+    // patrol 1152 P1 + 1611 audit: stamp from the disk text, extra
+    // included — a kept disk version judged by memory's stamps
+    // could quote at the wrong level. The audit found the fallback
+    // still doing exactly that: a canvas page (no frontmatter read)
+    // and a broken-frontmatter file both kept external wording
+    // under the memory stamp, and a disk stamp claiming below the
+    // page's own level was trusted unreviewed (the applyExternal
+    // downgrade guard never sees this path). Fail closed: the
+    // kept version's stamp is the higher of the disk claim and the
+    // page's current level (unmarked = L3), written as an l-tag —
+    // tags are stamp-only, restore never writes them back. Canvas
+    // and unreadable frontmatter have no disk claim at all: L3.
+    const stampRank = (extra: Record<string, unknown>, tags: string[]): number | null => {
+      let best: number | null = null;
+      const consider = (rank: number) => {
+        if (best === null || rank > best) best = rank;
+      };
+      for (const [key, value] of Object.entries(extra)) {
+        if (key.toLowerCase() !== 'classification') continue;
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          if (entry === null || entry === undefined) continue;
+          const raw = String(entry).trim().toUpperCase();
+          if (!raw) continue;
+          consider(/^L[0-3]$/.test(raw) ? Number(raw[1]) : 3);
+        }
+      }
+      for (const tag of tags) {
+        const t = tag.trim().toLowerCase().replace(/^#/, '');
+        if (/^l[0-3]$/.test(t)) consider(Number(t[1]));
+      }
+      return best;
+    };
+    const disk = read && !read.error ? { extra: read.extra, tags: read.tags } : null;
+    const base = disk ?? (page ? { extra: page.extra, tags: page.tags } : null);
+    const pageRank = page ? (stampRank(page.extra, page.tags) ?? 3) : 0;
+    const diskRank = disk ? stampRank(disk.extra, disk.tags) : null;
+    const finalRank = disk ? Math.max(diskRank ?? 3, pageRank) : 3;
+    const tags = base ? [...base.tags] : [];
+    if (!tags.some((tag) => tag.trim().toLowerCase().replace(/^#/, '') === `l${finalRank}`))
+      tags.push(`l${finalRank}`);
     const snapshot: Snapshot = {
       id: this.newId(),
       pageId,
-      title: page?.title ?? '',
+      // the title as the file on disk had it, judged at the stamp
+      // above; memory's title only when the disk text had none
+      title: read && !read.error && read.title ? read.title : (page?.title ?? ''),
       doc,
       createdAt: Date.now(),
+      // the cover as the file on disk had it, not as memory last saw it
+      cover: read && !read.error ? read.cover : (page?.cover ?? null),
+      ...(base ? { extra: base.extra, tags } : { tags }),
     };
     const op = await this.historyOp(snapshot);
     if (op) await this.bridge.apply([op]);
@@ -721,16 +1167,112 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async allSnapshots(): Promise<Snapshot[]> {
-    const files = await this.bridge.listFiles(HISTORY_DIR).catch(() => []);
+    // patrol 1412 B2 + 1552 residual: the bridge contract is now
+    // "only a genuinely missing dir lists as []" (1452), so a
+    // listing failure is unreadable history and rethrows as-is —
+    // the old exists() check could not tell missing from
+    // unreachable (.morrow a plain file: list throws, exists says
+    // false) and swallowed the error back into an empty set
+    const files = await this.bridge.listFiles(HISTORY_DIR);
     const all: Snapshot[] = [];
     for (const file of files) {
       const id = basename(stripExtension(file.path));
-      all.push(...(await this.historyOf(id)));
+      // read the file that is actually there: gone.JSON is history
+      // too, and historyOf(id) alone would look for gone.json
+      all.push(...(await this.historyOf(id, file.path)));
     }
     return all;
   }
 
   // ---- images and files, stored in the attachments folder and referenced by their path
+
+  // Astra R4 (2026-12-22): remove files one result at a time and keep
+  // disk and the `others` index in agreement. A path leaves `others`
+  // only when its removal is confirmed — an ok result, or a failed /
+  // unknown outcome reconciled by the file actually being gone. The
+  // bridge stops a batch at the first failure, so paths with no result
+  // were never attempted (or the batch was rejected wholesale and the
+  // outcome is unknown): those are reconciled, then attempted on their
+  // own so one bad file cannot strand the rest. Only paths the caller
+  // named reach here — files this batch just wrote, or an explicit
+  // delete list — never a scan for unreferenced files, so cleaning up
+  // cannot delete a file another page references. Returns the failures
+  // with their paths; retained files stay in `others`, stay listed in
+  // Files, and can be removed from there once the cause is fixed.
+  private async removeAndReconcile(
+    paths: string[],
+  ): Promise<Array<{ path: string; message: string }>> {
+    const unique = [...new Set(paths)];
+    const failed: Array<{ path: string; message: string }> = [];
+    const gone = async (path: string): Promise<boolean> => {
+      try {
+        return !(await this.bridge.exists(path));
+      } catch {
+        return false; // cannot confirm: treat as still there
+      }
+    };
+    const attemptOne = async (path: string): Promise<string | null> => {
+      let message: string;
+      try {
+        const [result] = await this.bridge.apply([{ op: 'remove', path }]);
+        if (result?.ok) return null;
+        message = result ? result.message : 'the vault gave no result for the removal';
+      } catch (error) {
+        message = errorMessage(error);
+      }
+      return (await gone(path)) ? null : message;
+    };
+    let results: VaultOpResult[] | null = null;
+    let batchMessage = '';
+    try {
+      results = await this.bridge.apply(unique.map((path) => ({ op: 'remove' as const, path })));
+    } catch (error) {
+      batchMessage = errorMessage(error);
+    }
+    for (let i = 0; i < unique.length; i++) {
+      const path = unique[i]!;
+      const result = results?.[i];
+      if (result?.ok) {
+        this.others.delete(path);
+        continue;
+      }
+      if (result) {
+        // an explicit refusal is not retried blind; reconcile only
+        if (await gone(path)) this.others.delete(path);
+        else failed.push({ path, message: result.message });
+        continue;
+      }
+      if (results === null && (await gone(path))) {
+        this.others.delete(path);
+        continue;
+      }
+      const message = await attemptOne(path);
+      if (message === null) this.others.delete(path);
+      else
+        failed.push({
+          path,
+          message: batchMessage ? `${batchMessage}; retry: ${message}` : message,
+        });
+    }
+    if (unique.length) this.fileListeners.forEach((listener) => listener());
+    return failed;
+  }
+
+  private static cleanupDetail(failed: Array<{ path: string; message: string }>): string {
+    return failed.map((failure) => `${failure.path} (${failure.message})`).join(', ');
+  }
+
+  private static cleanupError(
+    text: string,
+    failed: Array<{ path: string; message: string }>,
+    cause?: unknown,
+  ): Error {
+    const error = new Error(text, cause === undefined ? undefined : { cause });
+    (error as Error & { failedPaths: string[] }).failedPaths = failed.map(
+      (failure) => failure.path,
+    );
+    return error;
+  }
 
   // the folder new files go in, for the page they were added to
   private attachmentFolder(place?: FilePlace): string {
@@ -745,17 +1287,51 @@ export class VaultRepository implements WorkspaceRepository {
 
   async putFiles(files: StoredFile[], place?: FilePlace): Promise<FileMeta[]> {
     const folder = this.attachmentFolder(place);
+    // S5: files added to an encrypted page are encrypted with its
+    // key under an opaque name. A locked encrypted page refuses —
+    // writing plaintext beside its ciphertext is the leak this
+    // closes. The key alone decides (protect sets it before the
+    // page flag flips), the flag only gates the locked case.
+    const ownerKey = place?.pageId ? this.keys.get(place.pageId) : undefined;
+    const owner = place?.pageId
+      ? (this.currentState() ?? this.lastState)?.pages[place.pageId]
+      : undefined;
+    if (!ownerKey && owner?.encrypted)
+      throw new Error('Unlock the page before adding files to it.');
     const metas: FileMeta[] = [];
+    try {
     for (const file of files) {
+      if (ownerKey) {
+        let path = '';
+        for (let attempt = 0; attempt < 8 && !path; attempt++) {
+          const random = [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
+          const candidate = joinPath(folder, `${random}${ENCRYPTED_FILE_SUFFIX}`);
+          if (!this.others.has(candidate) && !(await this.bridge.exists(candidate)))
+            path = candidate;
+        }
+        if (!path) throw new Error('Could not find a free name for the encrypted file.');
+        // the opaque name is chosen first: the v3 header binds it
+        const blob = await encryptFileBytes(
+          file.data,
+          file.meta.name,
+          file.meta.type,
+          ownerKey,
+          basename(path),
+        );
+        await this.bridge.createFile(path, blob.buffer as ArrayBuffer);
+        this.others.add(path);
+        this.reserved.add(pathKey(path));
+        this.reserved.add(pathKey(folder));
+        metas.push({ ...file.meta, id: path });
+        continue;
+      }
       const dot = file.meta.name.lastIndexOf('.');
-      const ext =
-        dot > 0
-          ? file.meta.name
-              .slice(dot)
-              .replace(/[^.A-Za-z0-9]/g, '')
-              .slice(0, 10)
-              .toLowerCase()
-          : '';
+      // wave23: "x.png." kept a trailing dot Windows strips, aliasing
+      // another file; only a clean extension survives
+      const rawExt = dot > 0 ? file.meta.name.slice(dot).toLowerCase() : '';
+      const ext = /^\.[a-z0-9]{1,9}$/.test(rawExt) ? rawExt : '';
       const base = safeFileName(dot > 0 ? file.meta.name.slice(0, dot) : file.meta.name, 80);
       let path = joinPath(folder, `${base}${ext}`);
       for (let n = 2; this.others.has(path) || (await this.bridge.exists(path)); n++) {
@@ -763,7 +1339,25 @@ export class VaultRepository implements WorkspaceRepository {
       }
       await this.bridge.createFile(path, file.data);
       this.others.add(path);
+      this.reserved.add(pathKey(path));
+      this.reserved.add(pathKey(folder));
       metas.push({ ...file.meta, id: path, name: basename(path) });
+    }
+    } catch (error) {
+      // NO-GO 4 / Astra R4+R5: a mid-batch failure removes the files
+      // already written in this batch instead of orphaning them
+      // without metas; a cleanup failure is reported with the paths
+      // that remain, and never replaces the original error
+      if (metas.length) {
+        const failed = await this.removeAndReconcile(metas.map((meta) => meta.id));
+        if (failed.length)
+          throw VaultRepository.cleanupError(
+            `${errorMessage(error)} Cleanup also failed; these files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+            failed,
+            error,
+          );
+      }
+      throw error;
     }
     return metas;
   }
@@ -774,21 +1368,115 @@ export class VaultRepository implements WorkspaceRepository {
 
   async getFile(id: FileId): Promise<StoredFile | null> {
     const path = this.currentFileId(id);
+    // wave23: references into .morrow/.trash are never attachments
+    if (isReservedRef(path)) return null;
     const data = await this.bridge.readBytes(path);
     if (!data) return null;
+    const bytes = new Uint8Array(data);
+    // S5: an encrypted blob reads only under an unlocked page's key
+    // (whichever page owns it — GCM rejects the rest); locked or
+    // tampered reads as missing, never as ciphertext or garbage
+    if (isEncryptedFileBytes(bytes)) {
+      for (const key of this.keys.values()) {
+        const opened = await decryptFileBytes(bytes, key, basename(path));
+        if (opened)
+          return {
+            meta: {
+              id: path,
+              name: opened.name,
+              type: opened.type,
+              size: opened.data.byteLength,
+              createdAt: 0,
+            },
+            data: opened.data,
+          };
+      }
+      return null;
+    }
+    const plain = unwrapPlainFileBytes(bytes);
+    if (plain)
+      return {
+        meta: {
+          id: path,
+          name: plain.name,
+          type: plain.type,
+          size: plain.data.byteLength,
+          createdAt: 0,
+        },
+        data: plain.data,
+      };
     return {
       meta: { id: path, name: basename(path), type: mimeOf(path), size: data.byteLength, createdAt: 0 },
       data,
     };
   }
 
+  // patrol 1732/1752 P2: name-only read. A v2/v3 blob seals its
+  // header at the front (v3 bound to the basename) and a plain
+  // container carries it there, so a bounded prefix suffices; only
+  // a legacy v1 blob not yet re-sealed on unlock still needs the
+  // full decrypt. Locked or tampered reads null, exactly like
+  // getFile.
+  async storedFileName(id: FileId): Promise<string | null> {
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) return null;
+    const prefix = this.bridge.readBytesPrefix
+      ? await this.bridge.readBytesPrefix(path, 64 * 1024).catch(() => null)
+      : null;
+    if (prefix) {
+      const bytes = new Uint8Array(prefix);
+      const plain = plainFileHeader(bytes);
+      if (plain) return plain.name;
+      if (hasSealedFileHeader(bytes)) {
+        for (const key of this.keys.values()) {
+          const header = await decryptFileHeader(bytes, key, basename(path));
+          if (header) return header.name;
+        }
+        return null;
+      }
+      if (!isEncryptedFileBytes(bytes)) return basename(path);
+      // v1: fall through to the whole-blob read
+    }
+    const file = await this.getFile(id);
+    return file?.meta.name ?? null;
+  }
+
   fileUrl(id: FileId): string | null {
-    return this.bridge.fileUrl(this.currentFileId(id));
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) return null;
+    // S5: no direct disk url for an encrypted blob — renderers fall
+    // back to decrypted bytes, which a locked page cannot produce
+    if (isEncryptedFilePath(path)) return null;
+    return this.bridge.fileUrl(path);
   }
 
   async replaceFile(id: FileId, data: ArrayBuffer): Promise<void> {
     if (!this.bridge.replaceFile) throw new Error('This vault cannot change files in place.');
-    await this.bridge.replaceFile(this.currentFileId(id), data);
+    const path = this.currentFileId(id);
+    if (isReservedRef(path)) throw new Error('That file is not an attachment.');
+    // S5: rewriting an encrypted attachment (a highlighted pdf)
+    // re-encrypts under the key that opened it, keeping its
+    // name/type; with no unlocked key it refuses instead of
+    // overwriting ciphertext with plaintext
+    const existing = await this.bridge.readBytes(path);
+    if (existing && isEncryptedFileBytes(new Uint8Array(existing))) {
+      for (const key of this.keys.values()) {
+        const opened = await decryptFileBytes(new Uint8Array(existing), key, basename(path));
+        if (opened) {
+          const blob = await encryptFileBytes(data, opened.name, opened.type, key, basename(path));
+          await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+          return;
+        }
+      }
+      throw new Error('Unlock the page before changing its encrypted file.');
+    }
+    const plain = existing ? unwrapPlainFileBytes(new Uint8Array(existing)) : null;
+    if (plain) {
+      const blob = wrapPlainFileBytes(data, plain.name, plain.type);
+      await this.bridge.replaceFile(path, blob.buffer as ArrayBuffer);
+      return;
+    }
+    await this.bridge.replaceFile(path, data);
   }
 
   // the files in every attachments folder: the vault's own, and those beside notes
@@ -819,12 +1507,18 @@ export class VaultRepository implements WorkspaceRepository {
   }
 
   async deleteFiles(ids: FileId[]): Promise<void> {
-    const paths = ids.map((id) => this.currentFileId(id));
-    const results = await this.bridge.apply(paths.map((path) => ({ op: 'remove', path })));
-    for (const path of paths) this.others.delete(path);
-    this.fileListeners.forEach((listener) => listener());
-    const failed = results.find((result) => !result.ok);
-    if (failed && !failed.ok) throw new Error(failed.message);
+    // wave23: deleting a page must never delete .morrow or .trash
+    // through a crafted file reference
+    const paths = ids.map((id) => this.currentFileId(id)).filter((path) => !isReservedRef(path));
+    if (paths.length === 0) return;
+    // Astra R4: reconcile disk and `others` per file first; only then
+    // report every path that could not be removed
+    const failed = await this.removeAndReconcile(paths);
+    if (failed.length)
+      throw VaultRepository.cleanupError(
+        `These files could not be removed and remain in the vault: ${VaultRepository.cleanupDetail(failed)}`,
+        failed,
+      );
   }
 
   close(): void {
@@ -868,15 +1562,22 @@ export class VaultRepository implements WorkspaceRepository {
     const latest = new Map<string, VaultChange>();
     for (const change of changes) {
       if (isHiddenPath(change.path)) continue;
+      // wave24: .morrow-move-* churn is this save's own step-aside,
+      // held watcher reports of it must not mint a duplicate page;
+      // a truly stranded one is recovered at load, not live
+      if (hasStrandedMoveSegment(change.path)) continue;
       latest.set(change.path, change);
     }
     const arrived: string[] = [];
     for (const change of latest.values()) {
       if (!change.other) continue;
-      if (change.text === null) this.others.delete(change.path);
-      else {
+      if (change.text === null) {
+        this.others.delete(change.path);
+        this.reserved.delete(pathKey(change.path));
+      } else {
         if (!this.others.has(change.path)) arrived.push(change.path);
         this.others.add(change.path);
+        this.reserved.add(pathKey(change.path));
       }
     }
     // a path that disappeared may have been a folder of pages
@@ -983,7 +1684,17 @@ export class VaultRepository implements WorkspaceRepository {
       if (ours !== undefined && change.mtime > 0 && change.mtime < ours) continue;
       const known = byFile.get(change.path.toLowerCase()) ?? moves.get(change.path);
       const reread = again.has(change.path);
-      if (known !== undefined && text === this.texts.get(known) && !moves.has(change.path) && !reread)
+      // wave24: checked before the unchanged-text shortcut — invalid
+      // bytes can lossy-render to exactly the current text (a file
+      // legitimately holding U+FFFD), and keeping the page writable
+      // would let the next save overwrite the original bytes
+      if (
+        known !== undefined &&
+        !change.invalidUtf8 &&
+        text === this.texts.get(known) &&
+        !moves.has(change.path) &&
+        !reread
+      )
         continue;
       const folder = stripExtension(change.path);
       const parentFolder = dirname(folder);
@@ -1010,6 +1721,14 @@ export class VaultRepository implements WorkspaceRepository {
       else if (dirname(this.layout.get(id)?.folder ?? '') === TRASH_DIR) page.trashedAt = null;
       layout.set(id, { file: change.path, folder });
       texts.set(id, text);
+      if (change.invalidUtf8) {
+        // shown read only with its old meta, lossy text never parsed;
+        // a page first seen this way is named for its file
+        pages.set(id, current ? page : { ...page, title: basename(folder) });
+        unreadable.add(id);
+        readable.delete(id);
+        continue;
+      }
       const read = this.readFile(change.path, text, page, state, layout);
       if (read.ok) {
         pages.set(id, read.page);
@@ -1071,6 +1790,10 @@ export class VaultRepository implements WorkspaceRepository {
       names.add(encodeURIComponent(name).toLowerCase());
     }
     for (const [id, text] of this.texts) {
+      // wave24: a locked page's stored text may be a lossy rendering
+      // of non-UTF-8 bytes; rereading it would parse that rendering
+      // and unlock the page over the original bytes
+      if (this.locked.has(id)) continue;
       if (!isPageFile(this.layout.get(id)?.file ?? '') || isEncryptedText(text)) continue;
       const lower = text.toLowerCase();
       for (const name of names)
@@ -1115,7 +1838,23 @@ export class VaultRepository implements WorkspaceRepository {
         if (!data) return { ok: false };
         return {
           ok: true,
-          page: { ...base, kind: 'canvas', title: name },
+          // S2: the file on disk decides encryption, not the retained
+          // meta — a plaintext swap must surface as plaintext (the
+          // session then quarantines its stamps), never as an
+          // "encrypted" page carrying a readable doc
+          // S9: the file's synthetic stamp is the canvas's extra;
+          // a stamp the file no longer carries does not ride along
+          page: {
+            ...base,
+            kind: 'canvas',
+            title: name,
+            encrypted: false,
+            extra: data.synthetic
+              ? { ...base.extra, synthetic: true }
+              : Object.fromEntries(
+                  Object.entries(base.extra).filter(([k]) => k.toLowerCase() !== 'synthetic'),
+                ),
+          },
           doc: canvasDoc(data),
           source: null,
         };
@@ -1127,6 +1866,7 @@ export class VaultRepository implements WorkspaceRepository {
     if (read.error) return { ok: false };
     const page: PageMeta = {
       ...base,
+      encrypted: false, // S2: file decides, see canvas branch above
       title: read.title ?? impliedTitle(name, dailyDate),
       icon: read.icon,
       cover: read.cover,
@@ -1179,12 +1919,27 @@ function linksTo(doc: DocNode, ids: Set<PageId>): boolean {
   return found;
 }
 
-// the vault paths of the pictures and files a page shows: in its words, as its cover, or on a canvas
-function fileRefsOf(doc: DocNode | undefined, cover: string | null, canvas: boolean): string[] {
-  const refs = cover && !cover.startsWith('gradient-') ? [cover] : [];
+// the vault paths of the pictures and files a page shows: in its
+// words, as its cover, on a canvas, or in a files property (wave29)
+function fileRefsOf(
+  doc: DocNode | undefined,
+  cover: string | null,
+  canvas: boolean,
+  propertyFiles: string[] = [],
+): string[] {
+  const refs = [...(cover && !isGradientCover(cover) ? [cover] : []), ...propertyFiles];
   if (!doc) return refs;
   if (canvas) {
-    for (const node of canvasFromDoc(doc).nodes) if (node.type === 'file') refs.push(node.file);
+    const data = canvasFromDoc(doc);
+    for (const node of data.nodes) if (node.type === 'file') refs.push(node.file);
+    for (const item of data.keptNodes ?? [])
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'file' &&
+        typeof (item as { file?: unknown }).file === 'string'
+      )
+        refs.push((item as { file: string }).file);
     return refs;
   }
   return [...refs, ...fileIdsInDoc(doc).filter(Boolean)];

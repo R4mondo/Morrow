@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import type { Command } from '../core/commands';
 import { automationValues } from '../core/automations';
-import { backRelationUpdates } from '../core/backRelations';
+import { backRelationUpdates, reconcileBackRelations, relationRenameUpdates } from '../core/backRelations';
+import { wikiMoveUpdates, wikiRenameUpdates } from '../core/renameLinks';
 import { dateKey } from '../core/daily';
 import { duplicateRow, formulaResult, rowsOf, setRelatedLookup } from '../core/database';
+import { effectiveLevel, explicitLevel } from '../shell/ai';
+import { isEffectivelyTrashed } from '../core/tree';
 import { displayTitle } from '../core/model';
 import type { PageId, PageMeta, WorkspaceState } from '../core/model';
 import type { Result } from '../core/result';
@@ -17,19 +20,59 @@ let session: WorkspaceSession | null = null;
 export function setSession(next: WorkspaceSession): void {
   session = next;
   // a formula's rollup() finds a relation's rows in the workspace open now
-  setRelatedLookup((titles, databaseId) => {
+  setRelatedLookup((titles, databaseId, requester) => {
     const state = next.getState();
     const wanted = new Set(titles.map((title) => title.trim().toLowerCase()).filter(Boolean));
     if (wanted.size === 0) return [];
     const candidates = databaseId
       ? rowsOf(state, databaseId)
       : Object.values(state.pages).filter((page) => page.trashedAt === null);
-    return candidates
-      .filter((page) => wanted.has(displayTitle(page).toLowerCase()))
-      .map((page) => {
-        const parent = page.parentId ? state.pages[page.parentId] : undefined;
-        return { page, database: parent?.kind === 'database' ? (parent.database ?? null) : null };
-      });
+    // patrol 1152 B4 + 1232 E2: a rollup result lands in the
+    // requesting row, so candidates classified above that row are
+    // out — an L3 row's value must not materialise into an L1 row.
+    // Rank is the row's own level raised by any ancestor's explicit
+    // stamp (an explicitly L3 container hides its rows, matching
+    // the MCP ancestor gate); unmarked ancestors do not count, or
+    // per-row stamps would mean nothing. An encrypted or unreadable
+    // ancestor raises to L3 outright.
+    const rank = (page: PageMeta): number => {
+      let best = Number(effectiveLevel(page, state).slice(1));
+      const seen = new Set<string>([page.id]);
+      let parentId = page.parentId;
+      while (parentId && !seen.has(parentId)) {
+        seen.add(parentId);
+        const parent = state.pages[parentId];
+        if (!parent) return 3;
+        if (parent.encrypted || next.unreadable.has(parent.id)) return 3;
+        const explicit = explicitLevel(parent);
+        if (explicit) best = Math.max(best, Number(explicit.slice(1)));
+        parentId = parent.parentId;
+      }
+      return best;
+    };
+    // patrol 1252 E2 symmetric side: the ceiling is the requester
+    // row's OWN level — its container's stamp hides the row, it does
+    // not raise what the row may pull in (an L1 row in an L3
+    // container pulled L3 values that a later downgrade exposed)
+    const ceiling = requester ? Number(effectiveLevel(requester, state).slice(1)) : 3;
+    return (
+      candidates
+        // 0612 P0-2: rollup must not pull values out of concealed rows
+        // (encrypted/unreadable/effectively trashed) into live pages or
+        // published HTML — same exclusion as site/backup row filters
+        .filter(
+          (page) =>
+            !page.encrypted &&
+            !next.unreadable.has(page.id) &&
+            !isEffectivelyTrashed(state.pages, page.id) &&
+            rank(page) <= ceiling,
+        )
+        .filter((page) => wanted.has(displayTitle(page).toLowerCase()))
+        .map((page) => {
+          const parent = page.parentId ? state.pages[page.parentId] : undefined;
+          return { page, database: parent?.kind === 'database' ? (parent.database ?? null) : null };
+        })
+    );
   });
 }
 
@@ -57,6 +100,10 @@ export function runAll(commands: Command[]): Result<WorkspaceState> {
     if (before) recordProperties(before);
     runAutomations(prior, result.value, commands);
     syncBackRelations(prior, commands);
+    syncRelationRenames(prior, commands);
+    syncWikiRenames(prior, commands);
+    syncWikiMoves(prior, commands);
+    syncReconcile(commands);
     checkNames(commands);
   }
   return result;
@@ -90,21 +137,111 @@ function checkNames(commands: Command[]): void {
   }
 }
 
-// a row linked or unlinked through a two-way relation is linked or unlinked on the other side too. these
-// changes go straight to the session, so they don't set off the same again
+// sync writes go straight to the session, so they don't set off the same
+// again. wave34: a holder that could not be read is dropped from the
+// batch instead of poisoning it — the session guard refuses the whole
+// executeAll, so one locked target used to skip every readable one too
+function applySync(commands: Command[]): void {
+  const readable = commands.filter(
+    (command) => !('id' in command) || !getSession().unreadable.has(command.id),
+  );
+  if (readable.length) getSession().executeAll(readable);
+}
+
+// a row linked or unlinked through a two-way relation is linked or unlinked on the other side too
 function syncBackRelations(prior: WorkspaceState, commands: Command[]): void {
   const ids = commands.flatMap((command) =>
     command.type === 'page.setProperties' ||
     command.type === 'page.setFields' ||
     command.type === 'page.create'
       ? [command.id]
-      : [],
+      : // wave33: a duplicated row carries its relation values with it,
+        // so the other side learns the copy's name the way a created
+        // row's links already reach it
+        command.type === 'page.duplicate'
+        ? [command.newId]
+        : [],
   );
-  if (!ids.length) return;
-  const updates = backRelationUpdates(prior, getState(), ids);
+  // wave34: an inserted row (import, backup restore) arrives with its
+  // relation values the same way — except a trashed one, which stays
+  // unlinked until restored (wave35 reconciles it then). A property
+  // write on a trashed row is the opposite: it is a deliberate edit,
+  // so the other side follows it into the trash and back out
+  const inserted = commands.flatMap((command) =>
+    command.type === 'pages.insert' ? command.pages.map((page) => page.id) : [],
+  );
+  if (!ids.length && !inserted.length) return;
+  const updates = backRelationUpdates(prior, getState(), [...ids, ...inserted], {
+    trashedRows: new Set(ids),
+  });
   if (!updates.length) return;
   const now = Date.now();
-  getSession().executeAll(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave35: a row arriving under a title relation values already name
+// dangling — restored, created, renamed to it, moved into the
+// database, inserted, duplicated — gets the back entries those
+// values imply, add-only; runs last so it sees the final titles
+function syncReconcile(commands: Command[]): void {
+  const ids = commands.flatMap((command) =>
+    command.type === 'page.restore' ||
+    command.type === 'page.create' ||
+    command.type === 'page.rename' ||
+    command.type === 'page.move'
+      ? [command.id]
+      : command.type === 'page.duplicate'
+        ? [command.newId]
+        : command.type === 'pages.insert'
+          ? command.pages.map((page) => page.id)
+          : [],
+  );
+  if (!ids.length) return;
+  const updates = reconcileBackRelations(getState(), ids);
+  if (!updates.length) return;
+  const now = Date.now();
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave30: relation values name their target row by title, so a rename
+// rewrites the values naming it or they dangle. these changes go
+// straight to the session, so they don't set off the same again
+function syncRelationRenames(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.rename' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = relationRenameUpdates(prior, getState(), ids);
+  if (!updates.length) return;
+  const now = Date.now();
+  applySync(updates.map(({ id, values }) => ({ type: 'page.setProperties', id, values, now })));
+}
+
+// wave31: unresolved [[links]] and the templateFor/repeat-into extra
+// values name their page by title, so a rename rewrites them or they
+// dangle. these changes go straight to the session, so they don't set
+// off the same again
+function syncWikiRenames(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.rename' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = wikiRenameUpdates(prior, getState(), ids);
+  if (!updates.docs.length && !updates.extras.length) return;
+  const now = Date.now();
+  applySync([
+    ...updates.docs.map(({ id, doc }) => ({ type: 'page.setDoc' as const, id, doc, now })),
+    ...updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })),
+  ]);
+}
+
+// wave32: repeat-into names its page by title path, so a move rewrites
+// it or the basename fallback can land on a same-named page. runs after
+// the rename sync so a batch rename+move builds on the rename rewrite;
+// straight to the session, so it doesn't set off the same again
+function syncWikiMoves(prior: WorkspaceState, commands: Command[]): void {
+  const ids = commands.flatMap((command) => (command.type === 'page.move' ? [command.id] : []));
+  if (!ids.length) return;
+  const updates = wikiMoveUpdates(prior, getState(), ids);
+  if (!updates.extras.length) return;
+  const now = Date.now();
+  applySync(updates.extras.map(({ id, extra }) => ({ type: 'page.setFields' as const, id, extra, now })));
 }
 
 // rows whose properties a command changed set off their database's automations, which set others
@@ -202,6 +339,7 @@ export function stepProperties(direction: 'undo' | 'redo'): boolean {
       { type: 'page.setFields' as const, id, properties, extra, now },
     ];
   });
+  const prior = getState();
   replaying = true;
   try {
     const result = getSession().executeAll(commands);
@@ -212,6 +350,10 @@ export function stepProperties(direction: 'undo' | 'redo'): boolean {
   } finally {
     replaying = false;
   }
+  // wave34: replaying property values is a property write like any
+  // other, so a relation link it restores or removes reaches the
+  // other side instead of leaving it stale
+  syncBackRelations(prior, commands);
   to.push(step);
   return true;
 }

@@ -16,7 +16,7 @@ import { displayTitle } from '../../core/model';
 import type { PageId } from '../../core/model';
 import { foldText } from '../../core/search';
 import { navigate, openPage } from '../router';
-import { useWorkspace } from '../workspace';
+import { getSession, useWorkspace } from '../workspace';
 import { TopBar } from './TopBar';
 import { t } from '../i18n';
 
@@ -65,7 +65,10 @@ export function GraphView({ focus }: { focus: PageId | null }) {
   const state = useWorkspace();
   const [options, setOptions] = useState<GraphOptions>(readOptions);
   const [query, setQuery] = useState('');
-  const graph = useMemo(() => buildGraph(state, { ...options, focus }), [state, options, focus]);
+  const graph = useMemo(
+    () => buildGraph(state, { ...options, focus }, getSession().unreadable),
+    [state, options, focus],
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 

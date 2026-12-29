@@ -190,9 +190,14 @@ describe('backup and restore', () => {
     const edited = run(state, { type: 'page.rename', id: 'garden', title: 'Edited', now: 99 });
     let n = 0;
     const plan = planRestore(edited, backup.value, () => `copy${n++}`);
-    expect(plan.skipped).toBe(3);
-    expect(plan.pages).toHaveLength(1);
+    // wave12: beds is identical but its parent restored as a copy, so it
+    // is copied under the copy too — skipping it left the restored tree
+    // missing that child; the original beds stays under the original
+    expect(plan.skipped).toBe(2);
+    expect(plan.pages).toHaveLength(2);
     expect(plan.pages[0]!.title).toBe('Garden plans (restored)');
+    const bedsCopy = plan.pages.find((page) => page.title.startsWith('Raised beds'))!;
+    expect(bedsCopy.parentId).toBe(plan.pages[0]!.id);
     const after = run(edited, { type: 'pages.insert', pages: plan.pages, docs: plan.docs });
     expect(after.pages.garden!.title).toBe('Edited');
     expect(after.pages.beds!.parentId).toBe('garden');

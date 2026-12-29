@@ -38,6 +38,7 @@ import {
   subGroups,
   moveGroup,
   propType,
+  concealLockedRows,
   rowsOf,
   TITLE_PROP,
   moveKey,
@@ -66,13 +67,14 @@ import type {
   ViewType,
 } from '../../../core/model';
 import { fileUrl } from '../../platform/attachments';
-import { newId, pickFiles, saveFile } from '../../platform/files';
-import { eventsToIcs, parseIcs } from '../../../core/ics';
+import { newId, pickFiles } from '../../platform/files';
+import { recordedImport, recordedSaveFile } from '../../platform/recordedSave';
+import { MAX_ICS_BYTES, applyIcsImport, eventsToIcs, parseIcsDetailed } from '../../../core/ics';
 import { toast } from '../../ui';
 import { openPage } from '../../router';
 import { createRowFromTemplate, trashRows } from '../../operations';
 import { databaseTemplates } from '../../../core/templates';
-import { getState, run, useWorkspace } from '../../workspace';
+import { getSession, getState, run, useWorkspace } from '../../workspace';
 import { usePreferences } from '../../platform/preferences';
 import { Menu } from '../Menu';
 import { Popover } from '../Popover';
@@ -133,7 +135,14 @@ export function DatabaseView({
     ownViews[0] ??
     database.views[0] ??
     null;
-  const allRows = useMemo(() => rowsOf(state, page.id), [state, page.id]);
+  // S6: locked rows render concealed in every view (table, board,
+  // calendar, timeline, dashboard, embedded) — masking at the
+  // source also keeps view filters/sorts/groups from oracling
+  // their retained values
+  const allRows = useMemo(
+    () => concealLockedRows(rowsOf(state, page.id), getSession().unreadable),
+    [state, page.id],
+  );
   const rows = useMemo(
     () => (view ? visibleRows(allRows, view, database) : allRows),
     [allRows, view, database],
@@ -172,6 +181,11 @@ export function DatabaseView({
     [view?.type, editable, rows, selected],
   );
 
+  // S6: a locked database renders nothing of its schema or rows,
+  // embedded in another page included — the retained definition
+  // must not bypass the page's own lock screen
+  if (getSession().unreadable.has(page.id))
+    return <p className="muted small">{t('encrypt.lockedHint')}</p>;
   if (!view) return null;
   // properties in the order of the view's columns, for cards and lists as well as the table
   const visible = viewColumns(view, database.properties).filter(
@@ -405,33 +419,56 @@ export function DatabaseView({
 
 // the rows with a date go out as a calendar file, all day events on their dates
 function exportIcs(dbId: PageId, propId: string, rows: PageMeta[]): void {
+  // wave47: an unreadable database/row keeps only stale retained
+  // title+date in-session (nothing at load) — neither goes out
+  if (getSession().unreadable.has(dbId)) return;
   const page = getState().pages[dbId];
-  const events = rows.flatMap((row) => {
-    const value = row.properties[propId];
-    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
-      ? [
-          {
-            uid: `${row.id}@morrow`,
-            date: value.slice(0, 10),
-            time: null,
-            title: displayTitle(row),
-            description: '',
-          },
-        ]
-      : [];
-  });
+  // wave48: an encrypted database is not exported as plain text,
+  // same gate (and feedback) as the page exports in operations.ts
+  if (page?.encrypted) {
+    toast(t('toasts.encryptedNotExported'), { tone: 'error' });
+    return;
+  }
+  const events = rows
+    .filter((row) => !row.encrypted && !getSession().unreadable.has(row.id))
+    .flatMap((row) => {
+      const value = row.properties[propId];
+      return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)
+        ? [
+            {
+              uid: `${row.id}@morrow`,
+              date: value.slice(0, 10),
+              time: null,
+              title: displayTitle(row),
+              description: '',
+            },
+          ]
+        : [];
+    });
   const name = page ? displayTitle(page) : 'Calendar';
-  saveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar');
+  void recordedSaveFile(`${name}.ics`, eventsToIcs(name, events), 'text/calendar', {
+    label: 'database calendar (.ics)',
+  });
 }
 
 // each event in a calendar file becomes a row on its date, with its notes as the row's text
 async function importIcs(dbId: PageId, propId: string): Promise<void> {
+  try {
   const [file] = await pickFiles('.ics,text/calendar', false);
   if (!file) return;
-  const events = parseIcs(await file.text());
-  for (const event of events.slice(0, 2000)) {
-    const id = createRow(dbId, { [propId]: event.date }, event.title || event.date);
-    if (id && event.description)
+  if (file.size > MAX_ICS_BYTES) {
+    toast('That calendar file is too large to import.', { tone: 'error' });
+    return;
+  }
+  await recordedImport('database calendar (.ics) import', async () => {
+  const parsed = parseIcsDetailed(await file.text());
+  // Astra R3: report actuals — createRow null is a failure, a failed
+  // description write is separate, truncation is not partial failure
+  const outcome = applyIcsImport(
+    parsed,
+    2000,
+    (event) => createRow(dbId, { [propId]: event.date }, event.title || event.date),
+    (id, event) =>
       run({
         type: 'page.setDoc',
         id,
@@ -442,9 +479,22 @@ async function importIcs(dbId: PageId, propId: string): Promise<void> {
             .split('\n')
             .map((line) => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })),
         },
-      });
+      }).ok,
+  );
+  const parts = [t('database.importedIcs', { count: outcome.created })];
+  if (outcome.failed > 0) parts.push(`${outcome.failed} event(s) could not be created.`);
+  if (outcome.descriptionFailed > 0)
+    parts.push(`${outcome.descriptionFailed} description(s) could not be saved.`);
+  if (outcome.truncated > 0)
+    parts.push(`Only the first 2000 of ${parsed.total} events were imported.`);
+  toast(parts.join(' '), outcome.failed || outcome.descriptionFailed ? { tone: 'error' } : undefined);
+  return `${outcome.created} rows, ${outcome.failed} failed, ${outcome.descriptionFailed} descriptions failed, ${outcome.truncated} truncated`;
+  });
+  } catch (error) {
+    // re-review 3c: a mid-import failure is declared, rows already
+    // created stay (they are ordinary rows the user can delete)
+    toast(`Calendar import failed part-way (${error instanceof Error ? error.message : String(error)}). Rows already created were kept.`, { tone: 'error' });
   }
-  toast(t('database.importedIcs', { count: events.length }));
 }
 
 // a new row from one of the database's templates, offered beside New when it has some. a row becomes one

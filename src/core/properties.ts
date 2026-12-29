@@ -74,11 +74,13 @@ export function adoptRows(
 ): Adoption {
   const next = structuredClone(database);
   for (const key of addKeys) {
+    if (reservedPropertyName(key)) continue;
     if (next.properties.some((prop) => prop.name.toLowerCase() === key.toLowerCase())) continue;
     const values = rows.map((row) => row.extra[findKey(row.extra, key) ?? key]);
     const type = inferFrontmatterType(values);
     if (type === null) continue;
-    const prop: PropDef = { id: newId(), name: key.slice(0, 200), type, options: [] };
+    // wave18: the whole key — a truncated name would not match the rows' frontmatter
+    const prop: PropDef = { id: newId(), name: key, type, options: [] };
     next.properties.push(prop);
   }
   const changed: RowFields[] = [];
@@ -99,6 +101,7 @@ export function releaseRow(
 ): Record<string, unknown> {
   const extra = { ...page.extra };
   for (const prop of database.properties) {
+    if (reservedPropertyName(prop.name)) continue;
     const value = writeProperty(prop, page.properties[prop.id]);
     if (value !== undefined && findKey(extra, prop.name) === undefined) extra[prop.name] = value;
   }

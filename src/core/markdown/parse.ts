@@ -4,6 +4,7 @@ import type { StateBlock, StateInline, Token } from 'markdown-it';
 import { BACKGROUND_HEX, calloutTone, COLORS, emptyDoc, nearestColor, TEXT_HEX } from '../model';
 import type { DocMark, DocNode, PageId } from '../model';
 import { inlineText } from '../doc';
+import { isEncryptedFilePath } from '../crypto';
 import {
   ALIGN_PATTERN,
   BOOKMARK_PATTERN,
@@ -15,6 +16,7 @@ import {
   LETTERS_COMMENT,
   LARGE_QUOTE_COMMENT,
   HEADER_COLUMN,
+  NO_HEADER_ROW,
   imageWidth,
   toggleLevel,
 } from './serialize';
@@ -47,7 +49,8 @@ md.block.ruler.before('fence', 'math_block', mathBlockRule, {
   alt: ['paragraph', 'reference', 'blockquote', 'list'],
 });
 
-const MAX_INPUT = 5_000_000;
+// past this the parser reads only the head; importers say so (wave16)
+export const MAX_MARKDOWN_INPUT = 5_000_000;
 // a checkbox is [ ] or [x], and notion's exports also write an empty box as [] or with a non-breaking space
 const TASK_PREFIX = /^\[([ \u00a0xX]?)\](?:\s+|$)/;
 // obsidian callouts and github alerts: > [!type]+ optional title
@@ -191,7 +194,7 @@ function takeBlockId(paragraph: DocNode): void {
 }
 
 export function markdownToDoc(source: string, options: ParseOptions = {}): DocNode {
-  const text = source.length > MAX_INPUT ? source.slice(0, MAX_INPUT) : source;
+  const text = source.length > MAX_MARKDOWN_INPUT ? source.slice(0, MAX_MARKDOWN_INPUT) : source;
   const tokens = md.parse(text.replace(/\r\n?/g, '\n'), {});
   const root: DocNode = { type: 'doc', content: [] };
   const stack: DocNode[] = [root];
@@ -220,6 +223,10 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
   // set by the comment morrow writes above a table whose first column is a header
   let headerColumn = false;
   let tableHasHeaderColumn = false;
+  // set by the comment above a table whose header row was toggled off:
+  // markdown still writes the --- line, the first row comes back as data
+  let noHeaderRow = false;
+  let tableHasNoHeaderRow = false;
   // the widths from a comment above a table, for its cells
   let columnWidths: number[] = [];
   let tableWidths: number[] = [];
@@ -230,6 +237,7 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
   for (const token of tokens) {
     if (token.type !== 'table_open' && token.type !== 'html_block') {
       headerColumn = false;
+      noHeaderRow = false;
       columnWidths = [];
       mergedCells = [];
     }
@@ -257,6 +265,8 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'table_open':
         tableHasHeaderColumn = headerColumn;
         headerColumn = false;
+        tableHasNoHeaderRow = noHeaderRow;
+        noHeaderRow = false;
         tableWidths = columnWidths;
         columnWidths = [];
         tableMerges = mergedCells;
@@ -269,7 +279,12 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'th_open':
       case 'td_open': {
         const index = (top().content ?? []).length;
-        const header = token.type === 'th_open' || (tableHasHeaderColumn && index === 0);
+        // the row is already pushed into the table, so the first row is
+        // the one that makes the table hold exactly one row
+        const firstRow = (stack[stack.length - 2]?.content ?? []).length === 1;
+        const header =
+          (token.type === 'th_open' && !(tableHasNoHeaderRow && firstRow)) ||
+          (tableHasHeaderColumn && index === 0);
         const width = tableWidths[index] ?? 0;
         open({
           type: header ? 'tableHeader' : 'tableCell',
@@ -300,6 +315,8 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'table_close':
         if (top().type === 'table') mergeCells(top(), tableMerges, tableWidths);
         tableMerges = [];
+        tableHasNoHeaderRow = false;
+        tableHasHeaderColumn = false;
         close();
         break;
       case 'inline': {
@@ -342,6 +359,10 @@ export function markdownToDoc(source: string, options: ParseOptions = {}): DocNo
       case 'html_block':
         if (token.content.trim() === HEADER_COLUMN) {
           headerColumn = true;
+          break;
+        }
+        if (token.content.trim() === NO_HEADER_ROW) {
+          noHeaderRow = true;
           break;
         }
         {
@@ -830,7 +851,10 @@ function inlineNodes(tokens: Token[], options: ParseOptions): DocNode[] {
         const title = String(token.attrGet('title') ?? '').trim();
         const sized = { ...(width ? { width } : {}), ...(title ? { caption: title } : {}) };
         const file = options.resolveFile?.(src) ?? null;
-        if (file?.image) out.push({ type: 'image', attrs: { fileId: file.fileId, alt, ...sized } });
+        // S5: an encrypted attachment's opaque name carries no image
+        // extension; the image syntax itself declares the node kind
+        if (file && (file.image || isEncryptedFilePath(file.fileId)))
+          out.push({ type: 'image', attrs: { fileId: file.fileId, alt, ...sized } });
         else if (file) add(alt || file.name, [{ type: 'link', attrs: { href: src, fileRef: file } }]);
         else out.push({ type: 'image', attrs: { fileId: null, src, alt, ...sized } });
         break;
@@ -990,7 +1014,12 @@ function liftMedia(node: DocNode): DocNode[] {
   // a lone link to a stored file is shown as an attachment
   const refs = new Set(meaningful.map((child) => fileRefOf(child)));
   const ref = refs.size === 1 ? [...refs][0] : undefined;
-  if (ref && meaningful.every((child) => fileRefOf(child) === ref)) return [mediaBlock(ref)];
+  if (ref && meaningful.every((child) => fileRefOf(child) === ref)) {
+    // S5: an encrypted attachment's file name is opaque; the link
+    // label (inside the encrypted page) carries the original name
+    const label = meaningful.map((child) => child.text ?? '').join('').trim();
+    return [mediaBlock(ref, label || undefined)];
+  }
   if (!meaningful.some((child) => child.type === 'image' || fileRefOf(child)?.embed)) {
     return [{ ...node, content: children.map(plainFileLink) }];
   }
@@ -1023,10 +1052,19 @@ function liftMedia(node: DocNode): DocNode[] {
   return out.length ? out : [{ ...node, content: [] }];
 }
 
-function mediaBlock(ref: { fileId: string; name: string; image: boolean }): DocNode {
+function mediaBlock(
+  ref: { fileId: string; name: string; image: boolean },
+  label?: string,
+): DocNode {
   return ref.image
     ? { type: 'image', attrs: { fileId: ref.fileId, alt: '' } }
-    : { type: 'fileAttachment', attrs: { fileId: ref.fileId, name: ref.name } };
+    : {
+        type: 'fileAttachment',
+        attrs: {
+          fileId: ref.fileId,
+          name: isEncryptedFilePath(ref.fileId) && label ? label.slice(0, 500) : ref.name,
+        },
+      };
 }
 
 // a link to a file inside a sentence stays an ordinary link to it

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { PageId } from '../core/model';
 
 export type SettingsSection =
-  'general' | 'language' | 'appearance' | 'assistant' | 'sync' | 'vault' | 'plugins' | 'about';
+  'general' | 'language' | 'appearance' | 'assistant' | 'sync' | 'vault' | 'about';
 
 export type Dialog =
   | { kind: 'settings'; section?: SettingsSection }
@@ -34,8 +34,7 @@ export type Dialog =
   | { kind: 'template'; parentId: PageId | null }
   | { kind: 'encrypt'; pageId: PageId }
   | { kind: 'pair' }
-  | { kind: 'capture' }
-  | { kind: 'sessionManager' };
+  | { kind: 'capture' };
 
 // a question asked before something that can't be undone. it opens over whatever dialog is showing, such
 // as settings, which is still there once it is answered

@@ -1,8 +1,4 @@
 import type { Mermaid } from 'mermaid';
-import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import type { Root } from 'react-dom/client';
-import { EmbeddedAgentButton, EmbeddedAgentChat } from '../assistant/EmbeddedAgentBlock';
 import { onPagesChange, renderBase } from './bases';
 import {
   Extension,
@@ -271,14 +267,14 @@ const InlineMathDollar = Extension.create({
 export function mathExtensions() {
   return [
     InlineMath.configure({
-      katexOptions: { throwOnError: false, strict: false, output: 'html' },
+      katexOptions: { throwOnError: false, strict: false, output: 'html', trust: false },
       onClick: (node, pos) => {
         const view = currentView(node);
         if (view) editMath(view, node, pos);
       },
     }),
     BlockMath.configure({
-      katexOptions: { throwOnError: false, displayMode: true, strict: false, output: 'html' },
+      katexOptions: { throwOnError: false, displayMode: true, strict: false, output: 'html', trust: false },
       onClick: (node, pos) => {
         const view = currentView(node);
         if (view) editMath(view, node, pos);
@@ -322,8 +318,6 @@ export const CODE_LANGUAGES = [
   ...lowlight.listLanguages(),
   'mermaid',
   'base',
-  'agent-client',
-  'agent-button',
 ].sort();
 
 // how a language is named in the list, typescript as TypeScript
@@ -348,8 +342,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
   ini: 'INI',
   makefile: 'Makefile',
   plaintext: 'Plain text',
-  'agent-client': 'Agent chat',
-  'agent-button': 'Agent button',
   base: 'Base',
   mermaid: 'Mermaid',
   bash: 'Bash',
@@ -365,7 +357,7 @@ export function setCodeLanguage(view: EditorView, pos: number, language: string)
   const node = view.state.doc.nodeAt(pos);
   if (!node || node.type.name !== 'codeBlock') return;
   view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: language || null }));
-  if (!['mermaid', 'base', 'agent-client', 'agent-button'].includes(language))
+  if (!['mermaid', 'base'].includes(language))
     setPreferences({ codeLanguage: language });
 }
 
@@ -454,7 +446,7 @@ function previewDocument(source: string, host: HTMLElement): string {
   const style = getComputedStyle(host);
   // the same colour scheme as the page around it, otherwise the frame paints a background of its own
   const scheme = getComputedStyle(document.documentElement).colorScheme || 'normal';
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style>
 :root { color-scheme: ${scheme}; }
 html, body { background: transparent; }
 body { margin: 0; padding: 12px; font-family: ${style.fontFamily}; font-size: ${style.fontSize}; line-height: 1.5; color: ${style.color}; overflow-wrap: anywhere; }
@@ -576,21 +568,15 @@ export const CodeBlock = CodeBlockLowlight.extend({
       // mermaid draws a diagram, a base shows the pages it finds, an html block set to show its
       // preview draws its page, all from the text in the block
       const isBase = () => current.attrs.language === 'base';
-      const isAgentClient = () => current.attrs.language === 'agent-client';
-      const isAgentButton = () => current.attrs.language === 'agent-button';
-      const isAgentBlock = () => isAgentClient() || isAgentButton();
       const isPreview = () => current.attrs.language === 'html' && current.attrs.preview === true;
       const isMermaid = () =>
-        current.attrs.language === 'mermaid' || isBase() || isPreview() || isAgentBlock();
+        current.attrs.language === 'mermaid' || isBase() || isPreview();
       let preview: ReturnType<typeof createPreviewFrame> | null = null;
-      let agentRoot: Root | null = null;
-      let agentKind: 'chat' | 'button' | null = null;
       const layout = () => {
         const mermaid = isMermaid();
         dom.classList.toggle('is-mermaid', mermaid);
         dom.classList.toggle('is-base', isBase());
         dom.classList.toggle('is-preview', isPreview());
-        dom.classList.toggle('is-agent-block', isAgentBlock());
         dom.classList.toggle('hide-code', mermaid && !showCode);
         diagram.hidden = !mermaid;
         toggle.hidden = !mermaid;
@@ -600,47 +586,14 @@ export const CodeBlock = CodeBlockLowlight.extend({
             ? t('editor.editBase')
             : isPreview()
               ? t('editor.editHtml')
-              : isAgentBlock()
-                ? t('acp.editBlock')
-                : t('editor.editDiagram');
+              : t('editor.editDiagram');
       };
       const draw = () => {
         if (!isMermaid()) {
           drawn = '';
-          if (agentRoot) {
-            agentRoot.unmount();
-            agentRoot = null;
-            agentKind = null;
-          }
           return;
         }
         const source = current.textContent;
-        if (isAgentBlock()) {
-          const wantKind = isAgentClient() ? 'chat' : 'button';
-          if (source === drawn && agentRoot && agentKind === wantKind) return;
-          drawn = source;
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(() => {
-            if (!agentRoot || agentKind !== wantKind) {
-              agentRoot?.unmount();
-              diagram.replaceChildren();
-              agentRoot = createRoot(diagram);
-              agentKind = wantKind;
-            }
-            diagram.classList.remove('is-error');
-            agentRoot.render(
-              wantKind === 'chat'
-                ? createElement(EmbeddedAgentChat, { source })
-                : createElement(EmbeddedAgentButton, { source }),
-            );
-          }, 200);
-          return;
-        }
-        if (agentRoot) {
-          agentRoot.unmount();
-          agentRoot = null;
-          agentKind = null;
-        }
         if (source === drawn && (!isPreview() || preview)) return;
         if (timer) clearTimeout(timer);
         if (isPreview()) {
@@ -722,11 +675,6 @@ export const CodeBlock = CodeBlockLowlight.extend({
           ours(mutation.target) || (mutation.type === 'attributes' && mutation.target === dom),
         destroy: () => {
           if (timer) clearTimeout(timer);
-          if (agentRoot) {
-            const root = agentRoot;
-            agentRoot = null;
-            setTimeout(() => root.unmount(), 0);
-          }
           stopWatching();
           stopPages();
         },

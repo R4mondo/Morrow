@@ -79,9 +79,14 @@ export function tasksHidden(pages: WorkspaceState['pages'], id: PageId): boolean
   return !!page && (page.hideTasks || ancestorsOf(pages, id).some((ancestor) => ancestor.hideTasks));
 }
 
-export function collectTasks(state: WorkspaceState): TaskRef[] {
+// wave47: an unreadable page's retained doc and an encrypted page
+// (unlocked in-session) stay out, as in flashcards/bases — their
+// task text otherwise leaks into Tasks and the plaintext tasks
+// .ics, while the same page at load contributes nothing
+export function collectTasks(state: WorkspaceState, unreadable: ReadonlySet<PageId> = new Set()): TaskRef[] {
   const result: TaskRef[] = [];
   for (const page of activePages(state.pages)) {
+    if (page.encrypted || unreadable.has(page.id)) continue;
     if (tasksHidden(state.pages, page.id)) continue;
     const doc = state.docs[page.id];
     if (doc) result.push(...tasksInDoc(page.id, doc));

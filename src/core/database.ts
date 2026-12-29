@@ -22,6 +22,7 @@ import type {
 import { computeFormula } from './formula';
 import type { FormulaValue } from './formula';
 import { childrenOf } from './tree';
+import { isReservedRef } from './vault/paths';
 
 // pseudo properties every row has
 export const TITLE_PROP = 'title';
@@ -188,9 +189,114 @@ export function rowsOf(state: WorkspaceState, databaseId: PageId): PageMeta[] {
   return childrenOf(state.pages, databaseId);
 }
 
+// S6: a locked row (encrypted and locked, or unreadable) keeps its
+// retained title/values in memory when it was locked in-session.
+// Database views render rows as given, so the view layer masks
+// locked rows at the source: identity and order stay (the row can
+// still be opened to its unlock screen), title/values/extra/tags/
+// icon/cover do not — and view filters, sorts and groups then run
+// over the masked row, so they cannot oracle its values. An
+// unlocked encrypted row is not in the unreadable set and renders
+// normally.
+export function concealLockedRows(
+  rows: PageMeta[],
+  unreadable: ReadonlySet<PageId>,
+): PageMeta[] {
+  if (unreadable.size === 0) return rows;
+  return rows.map((row) =>
+    unreadable.has(row.id)
+      ? {
+          ...row,
+          title: '',
+          properties: {},
+          extra: {},
+          tags: [],
+          icon: null,
+          cover: null,
+        }
+      : row,
+  );
+}
+
 export function findDatabaseOf(state: WorkspaceState, page: PageMeta): PageMeta | null {
   const parent = page.parentId ? state.pages[page.parentId] : undefined;
   return parent?.kind === 'database' && parent.database ? parent : null;
+}
+
+// wave29: a files property's values are vault file paths the row
+// opens, but only the parent database's definition says which
+// properties are files — a text or relation value that looks like a
+// path is not a file reference. Every collector (backup, garbage
+// collection, delete-forever, snapshots) went by doc and cover alone,
+// so the file was left out of backups, listed unused while in use,
+// and never collected with its row. Reserved refs are not attachments
+// (wave23) and never count.
+export function fileValuesOf(
+  properties: Record<string, PropValue> | undefined,
+  propIds: Iterable<string>,
+): string[] {
+  const ids: string[] = [];
+  for (const propId of propIds) {
+    const value = properties?.[propId];
+    const list = Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : [];
+    for (const item of list)
+      if (typeof item === 'string' && item && !isReservedRef(item)) ids.push(item);
+  }
+  return ids;
+}
+
+export function filesPropIds(database: DatabaseDef | null | undefined): string[] {
+  return (database?.properties ?? []).filter((prop) => prop.type === 'files').map((prop) => prop.id);
+}
+
+export function fileIdsInProperties(
+  database: DatabaseDef | null | undefined,
+  properties: Record<string, PropValue> | undefined,
+): string[] {
+  return fileValuesOf(properties, filesPropIds(database));
+}
+
+// rewrites a row's files values through map: a string is the new id,
+// null unlinks the value, undefined keeps it as it is. The shape is
+// preserved (a lone string stays a string) unless unlinking empties
+// it, which lands on null the way removing the last file in the cell
+// does. Other properties are untouched, and the input is not mutated.
+export function mapPropertyFileIds(
+  database: DatabaseDef | null | undefined,
+  properties: Record<string, PropValue>,
+  map: (fileId: string) => string | null | undefined,
+): { properties: Record<string, PropValue>; dropped: string[] } {
+  const dropped: string[] = [];
+  let next = properties;
+  for (const propId of filesPropIds(database)) {
+    const value = properties[propId];
+    if (typeof value === 'string' && value) {
+      const mapped = map(value);
+      if (mapped === undefined || mapped === value) continue;
+      if (mapped === null) dropped.push(value);
+      next = { ...next, [propId]: mapped };
+    } else if (Array.isArray(value) && value.length > 0) {
+      const kept: string[] = [];
+      let changed = false;
+      for (const item of value) {
+        if (typeof item !== 'string' || !item) {
+          kept.push(item as string);
+          continue;
+        }
+        const mapped = map(item);
+        if (mapped === undefined) kept.push(item);
+        else if (mapped === null) {
+          dropped.push(item);
+          changed = true;
+        } else {
+          kept.push(mapped);
+          if (mapped !== item) changed = true;
+        }
+      }
+      if (changed) next = { ...next, [propId]: kept.length ? kept : null };
+    }
+  }
+  return { properties: next, dropped };
 }
 
 export function valueOf(page: PageMeta, propId: string, database?: DatabaseDef): PropValue {
@@ -207,6 +313,9 @@ export function valueOf(page: PageMeta, propId: string, database?: DatabaseDef):
 export type RelatedLookup = (
   titles: string[],
   database: string | undefined,
+  // patrol 1152 B4: the row asking — a rollup must not pull values
+  // from a row classified above the row the result lands in
+  requester?: PageMeta,
 ) => Array<{
   page: PageMeta;
   database: DatabaseDef | null;
@@ -284,7 +393,7 @@ export function formulaResult(
     if (!relation) throw new Error(`There is no relation called ${relationName}`);
     const raw = page.properties[relation.id];
     const titles = (Array.isArray(raw) ? raw : raw ? [String(raw)] : []).map(String);
-    const related = relatedLookup ? relatedLookup(titles, relation.relation) : [];
+    const related = relatedLookup ? relatedLookup(titles, relation.relation, page) : [];
     const wanted = targetName.trim().toLowerCase();
     const values = related.map(({ page: other, database: otherDatabase }): FormulaValue => {
       if (!wanted || ['title', 'name'].includes(wanted)) return displayTitle(other);
@@ -610,7 +719,8 @@ export function optionsFromValues(from: PropDef, values: PropValue[], newId: () 
       if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
     }
   }
-  return [...names.values()].slice(0, 200).map((name, index) => newOption(name, index, newId));
+  // wave17: no cap — options past it converted their rows to null
+  return [...names.values()].map((name, index) => newOption(name, index, newId));
 }
 
 // picks the most fitting type for a column of text values, used when importing csv files
@@ -691,6 +801,15 @@ export function tableIntoDatabase(
     if (column === titleColumn) return null;
     const name = rawName.trim() || `Column ${column + 1}`;
     const existing = properties.find((prop) => prop.name.toLowerCase() === name.toLowerCase());
+    // 0612 P0-1: never fill a reserved column (classification/synthetic
+    // stamps) from imported rows
+    if (
+      existing &&
+      ['title', 'icon', 'kind', 'tags', 'tag', 'database', 'cover', 'aliases', 'classification', 'synthetic'].includes(
+        name.toLowerCase(),
+      )
+    )
+      return null;
     // a formula works its value out, and a column of nothing adds nothing
     if (existing) return existing.type === 'formula' ? null : existing;
     const values = rows.map((row) => row[column] ?? '');
@@ -740,13 +859,31 @@ export function tableIntoDatabase(
 // builds a database schema for csv columns, the first column is the row title
 export function databaseFromTable(header: string[], rows: string[][], newId: () => string): DatabaseDef {
   // frontmatter keys are case sensitive, so Tags is a property while tags stays morrow's own
-  const reserved = new Set(['title', 'icon', 'kind', 'tags', 'tag', 'database', 'aliases']);
+  // wave6: classification/synthetic columns would overwrite the row
+  // page's own stamp on vault write-back (managed wins extra)
+  const reserved = new Set([
+    'title',
+    'icon',
+    'kind',
+    'tags',
+    'tag',
+    'database',
+    'aliases',
+    'classification',
+    'synthetic',
+  ]);
   const used = new Set<string>();
   const properties: PropDef[] = [];
   header.slice(1).forEach((rawName, offset) => {
     const column = offset + 1;
     let name = rawName.trim() || `Column ${column + 1}`;
-    for (let n = 2; used.has(name.toLowerCase()) || reserved.has(name); n++)
+    for (
+      let n = 2;
+      used.has(name.toLowerCase()) ||
+      reserved.has(name) ||
+      ['classification', 'synthetic'].includes(name.toLowerCase());
+      n++
+    )
       name = `${rawName.trim() || 'Column'} ${n}`;
     used.add(name.toLowerCase());
     const values = rows.map((row) => row[column] ?? '');

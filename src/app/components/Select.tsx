@@ -105,6 +105,9 @@ function SelectList<T extends string>({
   }, [at]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    // composing keys belong to the IME: Enter confirms the candidate and
+    // arrows walk its list (isComposing / keyCode 229, as in shell/ime.ts)
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;

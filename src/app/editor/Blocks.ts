@@ -184,6 +184,11 @@ export function setFindQuery(
   query: string,
   regex = getFindState(state).regex,
   caseSensitive = getFindState(state).caseSensitive ?? false,
+  // patrol2032: revealing a match opens folded toggles — a doc
+  // change. On a read-only page (trash, reading mode) searching
+  // must not rewrite the page, so the caller passes editable and
+  // reveal only happens then; matches still light up.
+  editable = true,
 ): void {
   const matches = findMatches(state, query, regex, caseSensitive);
   const from = state.selection.from;
@@ -194,7 +199,7 @@ export function setFindQuery(
   // a new search numbers its matches again, so a range picked for the last one goes
   const tr = state.tr.setMeta(findKey, { query, regex, caseSensitive, matches, current, range: null });
   const match = matches[current];
-  dispatch(match ? revealAt(tr, match.from) : tr);
+  dispatch(match && editable ? revealAt(tr, match.from) : tr);
 }
 
 // narrows the search to matches first to last, or back to all of them with null. the first of them is the
@@ -203,6 +208,7 @@ export function setFindRange(
   state: EditorState,
   dispatch: (tr: Transaction) => void,
   range: { first: number; last: number } | null,
+  editable = true,
 ): void {
   const find = getFindState(state);
   const next: FindState = { ...find, range };
@@ -211,10 +217,15 @@ export function setFindRange(
   const current = indexes.includes(find.current) ? find.current : (indexes[0] ?? 0);
   const tr = state.tr.setMeta(findKey, { ...next, current });
   const match = find.matches[current];
-  dispatch(match ? revealAt(tr, match.from) : tr);
+  dispatch(match && editable ? revealAt(tr, match.from) : tr);
 }
 
-export function stepFind(state: EditorState, dispatch: (tr: Transaction) => void, direction: 1 | -1): void {
+export function stepFind(
+  state: EditorState,
+  dispatch: (tr: Transaction) => void,
+  direction: 1 | -1,
+  editable = true,
+): void {
   const find = getFindState(state);
   const indexes = workingIndexes(find);
   if (indexes.length === 0) return;
@@ -224,10 +235,15 @@ export function stepFind(state: EditorState, dispatch: (tr: Transaction) => void
       ? indexes[direction === 1 ? 0 : indexes.length - 1]!
       : indexes[(at + direction + indexes.length) % indexes.length]!;
   const match = find.matches[current]!;
+  // patrol2032: revealAt rewrites the doc (opens the toggle), so
+  // the selection must be built on tr.doc, not the pre-reveal
+  // state.doc — the old doc threw RangeError and the folded match
+  // was unreachable by stepping.
+  const tr = editable ? revealAt(state.tr, match.from) : state.tr;
   dispatch(
-    revealAt(state.tr, match.from)
+    tr
       .setMeta(findKey, { ...find, current })
-      .setSelection(TextSelection.create(state.doc, match.from, match.to))
+      .setSelection(TextSelection.create(tr.doc, match.from, match.to))
       .scrollIntoView(),
   );
 }
