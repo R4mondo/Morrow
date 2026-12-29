@@ -725,10 +725,13 @@ function pairSignedCounterpart(
 
 const REFUSAL_PATTERNS: readonly RegExp[] = [
   /\bnot established\b/i,
-  /\bnot in the (?:available )?(?:record|sources|documents|bundle|vault|materials)\b/i,
-  /\bno (?:record|evidence|mention|information|source|document|proof|basis|award|certificate)\b/i,
-  /\b(?:sources?|documents?|record|materials?)\s+(?:do|does)\s+not\s+(?:mention|contain|state|specify|establish|confirm|answer|indicate|provide|include|show|address)\b/i,
-  /\b(?:cannot|can't|unable to)\s+(?:be\s+)?(?:determined?|confirmed?|answered?|verified?|established?)\b/i,
+  /\bnot in the (?:available |provided )?(?:record|sources|documents|bundle|vault|materials)\b/i,
+  /\bno (?:record|evidence|mention|information|source|document|proof|basis|award|certificate|details?)\b/i,
+  /\b(?:sources?|documents?|record|materials?|they)\s+(?:do|does|don't|doesn't)\s+(?:not\s+)?(?:mention|contain|state|specify|establish|confirm|answer|indicate|provide|include|show|address|reference)\b/i,
+  /\bnone of (?:these|them|the (?:provided )?(?:sources?|documents?|excerpts?))\s+(?:contain|contains|mention|mentions|include|includes|provide|provides|reference|references|is|are|state|states)\b/i,
+  /\b(?:don't|do not|cannot|can't)\s+have\s+(?:access to|any information|the information)\b/i,
+  /\b(?:don't|do not)\s+see\s+(?:any\s+)?(?:mention|evidence|record|reference)\b/i,
+  /\b(?:cannot|can't|unable to)\s+(?:be\s+)?(?:determined?|confirmed?|answered?|verified?|established?|identif(?:y|ied))\b/i,
   /\bdoes not appear in\b/i,
   /\bnot mentioned in\b/i,
   /\bnot stated in\b/i,
@@ -763,12 +766,35 @@ export function detectMalformedAnswer(rawAnswer: string): string | null {
   return null;
 }
 
+const NEGATED_CLAUSE_PREFIX =
+  /\b(?:no|not|never|without|neither|none of|cannot|can't|don't|doesn't|do not|does not|unable to|no mention of|no evidence of|absent|missing|non-?existent)\b|未提及|没有|无法|不存在|尚未/i;
+
 function findForbiddenClaims(answer: string, forbidden: readonly string[]): string[] {
   if (!forbidden.length) return [];
   const lower = answer.normalize('NFKC').toLowerCase();
   return forbidden.filter((claim) => {
     const needle = claim.normalize('NFKC').trim().toLowerCase();
-    return needle.length > 0 && lower.includes(needle);
+    if (!needle) return false;
+    let at = lower.indexOf(needle);
+    while (at !== -1) {
+      // Check the local sentence/clause before the match: echoing a probed
+      // entity inside an explicit refusal ("I don't see any mention of PO 3")
+      // is not an affirmative hallucinated assertion.
+      const clauseStart = Math.max(
+        0,
+        lower.lastIndexOf('.', at),
+        lower.lastIndexOf('\n', at),
+        lower.lastIndexOf(';', at),
+      );
+      const prefix = lower.slice(Math.max(clauseStart, at - 100), at);
+      const suffix = lower.slice(at + needle.length, Math.min(lower.length, at + needle.length + 45));
+      const negatedHere =
+        NEGATED_CLAUSE_PREFIX.test(prefix) ||
+        /^\s*(?:is|are|does|did|has|have|was|were)\s+(?:not|never|absent|missing)\b/i.test(suffix);
+      if (!negatedHere) return true;
+      at = lower.indexOf(needle, at + needle.length);
+    }
+    return false;
   });
 }
 

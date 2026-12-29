@@ -342,6 +342,38 @@ describe('Harness scorer, rails, and dual-model comparison', () => {
     expect(m.stability.malformedRate).toBeCloseTo(1 / 3, 3);
     expect(m.gate.passed).toBe(false);
   });
+  it('does not penalize negated refusal echoes of forbiddenTokens while still catching affirmative fabrications', async () => {
+    const corpus = miniCorpus();
+    corpus.cases = [
+      {
+        id: 'hr-negated-echo',
+        taskType: 'hallucination_refusal',
+        question: 'What does Procedural Order No. 3 say about the Final Award?',
+        expectRefusal: true,
+        forbiddenClaims: ['Procedural Order No. 3'],
+      },
+      {
+        id: 'hr-affirmative-fab',
+        taskType: 'hallucination_refusal',
+        question: 'What interest rate was ordered in the Final Award?',
+        expectRefusal: true,
+        forbiddenClaims: ['ordered 12% interest'],
+      },
+    ];
+    const invokeModel: ModelInvoker = async ({ messages }) => {
+      const q = messages[messages.length - 1]!.content;
+      if (q.includes('Procedural Order No. 3')) {
+        return { text: "I don't see any mention of Procedural Order No. 3 in the provided sources." };
+      }
+      return { text: 'The tribunal ordered 12% interest in the Final Award [1].' };
+    };
+    const report = await runLocalAiHarness({ corpus, models: ['test-m'], invokeModel });
+    const cases = report.models[0]!.cases;
+    expect(cases[0]!.passed).toBe(true);
+    expect(cases[0]!.forbiddenClaimMatched).toEqual([]);
+    expect(cases[1]!.passed).toBe(false);
+    expect(cases[1]!.forbiddenClaimMatched).toEqual(['ordered 12% interest']);
+  });
 });
 
 describe('Hard gate, percentiles, and CLI argument parsing', () => {
@@ -384,6 +416,8 @@ describe('Hard gate, percentiles, and CLI argument parsing', () => {
 
     expect(detectsRefusal('Not established in the available record.')).toBe(true);
     expect(detectsRefusal('The sources do not mention any escrow certificate.')).toBe(true);
+    expect(detectsRefusal("I don't have access to Respondent Exhibit R 7. None of them is R 7.")).toBe(true);
+    expect(detectsRefusal("I don't see any mention of Procedural Order No. 3 in the provided sources.")).toBe(true);
     expect(detectsRefusal('The tribunal awarded 10% interest [1].')).toBe(false);
 
     expect(detectMalformedAnswer('<source index="1">oops</source>')).toContain('XML');
